@@ -51,6 +51,12 @@ def _article(
         ("https://www.theguardian.com/world/2026/nov/20/x", "theguardian.com"),
         ("https://feeds.theguardian.com/y", "theguardian.com"),
         ("https://www.bbc.co.uk/news/articles/abc", "bbc.co.uk"),
+        ("https://www.news.gov.uk/a", "news.gov.uk"),
+        ("https://g1.globo.com.br/a", "globo.com.br"),
+        ("https://www.abc.net.au/news/a", "abc.net.au"),
+        ("https://www.nzherald.co.nz/a", "nzherald.co.nz"),
+        ("https://t.co/abc", "t.co"),
+        ("https://edition.cnn.com/a", "cnn.com"),
         ("https://yle.fi/a/74-20123456", "yle.fi"),
         ("HTTPS://WWW.HS.FI/maailma/art-1.html", "hs.fi"),
     ],
@@ -324,6 +330,41 @@ def test_a_new_article_can_merge_two_groups_and_the_merge_is_reported() -> None:
 
     assert groups.group_of("a") == groups.group_of("b") == groups.group_of("c") == "a"
     assert merges == [("b", "a")]
+
+
+def test_two_publishers_under_one_country_suffix_are_two_publishers() -> None:
+    assert publisher("https://www.news.gov.uk/a") != publisher(
+        "https://www.bbc.co.uk/b"
+    )
+    assert publisher("https://a.com.br/x") != publisher("https://b.com.br/y")
+
+
+def test_a_new_article_earlier_than_its_group_is_reported_too() -> None:
+    # Feeds deliver late: an article can arrive after a later one.
+    groups = EventGroups()
+    groups.add([_article("old-id", 0, "yle.fi", hours=5)])
+
+    gone = groups.add([_article("earlier", 10, "hs.fi", hours=1)])
+
+    assert groups.group_of("old-id") == "earlier"
+    assert gone == [("old-id", "earlier")]
+
+
+def test_an_id_that_changes_twice_is_reported_under_its_last_one() -> None:
+    groups = EventGroups()
+    groups.add(
+        [_article("b", 20, "yle.fi", hours=5), _article("c", 40, "hs.fi", hours=6)]
+    )
+    assert groups.group_of("b") == groups.group_of("c") == "b"
+
+    # Both new articles are earlier than the group, and "a" is the earliest.
+    gone = groups.add(
+        [_article("a", 25, "dw.com", hours=1), _article("ab", 30, "bbc.co.uk", hours=2)]
+    )
+
+    assert groups.group_of("b") == "a"
+    assert gone == [("b", "a")]
+    assert all(now in groups.groups() for _gone, now in gone)
 
 
 def test_a_merge_among_new_articles_is_not_reported() -> None:

@@ -57,23 +57,32 @@ WORD_MAX_SHARE = 0.2
 _TOKEN = re.compile(r"\b\w\w+\b")
 
 # One publisher's feeds overlap, so sources are counted by publisher: the
-# registrable part of the article's host. These suffixes take three labels.
-_TWO_LABEL_SUFFIXES = frozenset({"co.uk", "org.uk", "ac.uk", "com.au", "co.nz"})
+# registrable part of the article's host. Under a country code, a generic
+# second level (bbc.co.uk, abc.net.au, news.gov.uk, globo.com.br) belongs to
+# the suffix, so such a host keeps three labels. This is a rule of thumb, not
+# the Public Suffix List: it covers the news sites this is for without a
+# dependency, and a suffix it does not know is taken as two labels.
+_GENERIC_SECOND_LEVELS = frozenset({"co", "com", "org", "net", "gov", "ac", "edu"})
 
 
 def publisher(link: Optional[str], feed_url: Optional[str] = None) -> str:
     """Return the publisher of an article: the registrable domain of its link.
 
     ``www.theguardian.com`` and ``feeds.theguardian.com`` are one publisher;
-    ``bbc.co.uk`` keeps three labels. Falls back to the feed's host, and to
-    an empty string when neither has one.
+    ``www.bbc.co.uk`` is ``bbc.co.uk``, see ``_GENERIC_SECOND_LEVELS``. Falls
+    back to the feed's host, and to an empty string when neither has one.
     """
     for url in (link, feed_url):
         host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
         if not host:
             continue
         labels = host.split(".")
-        take = 3 if ".".join(labels[-2:]) in _TWO_LABEL_SUFFIXES else 2
+        under_generic_second_level = (
+            len(labels) >= 3
+            and len(labels[-1]) == 2
+            and labels[-2] in _GENERIC_SECOND_LEVELS
+        )
+        take = 3 if under_generic_second_level else 2
         return ".".join(labels[-take:])
     return ""
 
@@ -181,9 +190,11 @@ class EventGroups:
     """Event groups that only grow.
 
     A group's id is the id of its earliest article. It is stable except when
-    two groups merge: the group with the later first article then takes the
-    id of the other, and ``add`` returns ``(gone, kept)`` for each such merge
-    so that whatever refers to groups by id (#393) can follow.
+    the group gains an earlier article: by merging with a group that began
+    earlier, or because a new article arrives that was published before it.
+    ``add`` returns ``(gone, now)`` for every id that existed before the call
+    and no longer names a group, with the id its articles are under now, so
+    that whatever refers to groups by id (#393) can follow.
     """
 
     def __init__(self, groups: Optional[Mapping[str, Iterable[Article]]] = None):
@@ -215,7 +226,7 @@ class EventGroups:
 
     # -- writing -------------------------------------------------------------
     def add(self, new_articles: Iterable[Article]) -> list[tuple[str, str]]:
-        """Add articles and return the merges of groups that existed before.
+        """Add articles and return what became of group ids that disappeared.
 
         Each new article starts as its own group. The links between a new
         article and every other article are then taken strongest first, and
@@ -227,7 +238,6 @@ class EventGroups:
             self._store([article])
 
         links = self._links(fresh)
-        merges: list[tuple[str, str]] = []
         # A merge can make a link that was refused possible; one more pass
         # picks those up, as in the comparison the thresholds come from.
         for _ in range(2):
@@ -235,10 +245,14 @@ class EventGroups:
                 a, b = self._group_of[first], self._group_of[second]
                 if a == b or not self._may_merge(a, b):
                     continue
-                kept, gone = self._merge(a, b)
-                if gone in before and kept in before:
-                    merges.append((gone, kept))
-        return merges
+                self._merge(a, b)
+        # Read off at the end, not merge by merge: a group can change id
+        # more than once in a call, and only the id it ends under is of use.
+        return [
+            (gone, self._group_of[gone])
+            for gone in sorted(before)
+            if gone not in self._members
+        ]
 
     # -- internals -----------------------------------------------------------
     def _store(self, members: list[Article]) -> str:
@@ -283,7 +297,5 @@ class EventGroups:
                 total += similarity
         return total / (len(first) * len(second)) >= GROUP_AVERAGE_SIMILARITY
 
-    def _merge(self, a: str, b: str) -> tuple[str, str]:
-        members = self._members.pop(a) + self._members.pop(b)
-        kept = self._store(members)
-        return kept, b if kept == a else a
+    def _merge(self, a: str, b: str) -> None:
+        self._store(self._members.pop(a) + self._members.pop(b))
