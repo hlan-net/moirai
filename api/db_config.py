@@ -4,8 +4,13 @@ This module provides centralized CouchDB connection configuration
 to avoid code duplication across the application.
 """
 
+import logging
 import os
 from urllib.parse import quote
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_ARTICLE_EXPIRATION_DAYS = 30
 
 
 def get_couchdb_uri():
@@ -37,3 +42,28 @@ def get_couchdb_uri():
         couchdb_uri += "/"
 
     return couchdb_uri
+
+
+def get_article_expiration_days() -> int:
+    """Return how many days an article is kept, from ARTICLE_EXPIRATION_DAYS.
+
+    Ingestion skips entries older than this and the cleanup deletes
+    unreferenced articles older than this, so both read it here. A value
+    that is not a whole number of at least 1 falls back to the default: a
+    zero or negative limit would make the cleanup delete every article.
+    """
+    raw = os.environ.get("ARTICLE_EXPIRATION_DAYS")
+    if raw is None or raw.strip() == "":
+        return DEFAULT_ARTICLE_EXPIRATION_DAYS
+    try:
+        days = int(raw)
+    except ValueError:
+        days = 0
+    if days < 1:
+        logger.warning(
+            "ARTICLE_EXPIRATION_DAYS=%r is not a whole number of at least 1; using %s",
+            raw,
+            DEFAULT_ARTICLE_EXPIRATION_DAYS,
+        )
+        return DEFAULT_ARTICLE_EXPIRATION_DAYS
+    return days

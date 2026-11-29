@@ -10,11 +10,14 @@ from urllib.parse import quote
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from api.db_config import get_couchdb_uri
+from api.db_config import get_article_expiration_days, get_couchdb_uri
 
 logger = logging.getLogger(__name__)
 
 ARTICLE_PAGE_SIZE = 1000
+
+# An unreferenced transient issue (an Event) is deleted after this many days.
+TRANSIENT_ISSUE_MAX_AGE_DAYS = 365
 
 
 def iter_doc_pages(
@@ -151,7 +154,9 @@ def _process_issues(issues, linked_issue_ids, now):
         age = now - dt
 
         should_delete = (
-            issue_id not in linked_issue_ids and age.days > 365 and status != "eternal"
+            issue_id not in linked_issue_ids
+            and age.days > TRANSIENT_ISSUE_MAX_AGE_DAYS
+            and status != "eternal"
         )
 
         if should_delete:
@@ -169,8 +174,8 @@ def _process_issues(issues, linked_issue_ids, now):
     return issues_deleted, issues_kept, active_article_links
 
 
-def _process_articles(articles, active_article_links, now):
-    """Process articles for cleanup and return deletion count."""
+def _process_articles(articles, active_article_links, now, expiration_days):
+    """Delete unreferenced articles older than `expiration_days`; return the count."""
     articles_deleted = 0
 
     for article in articles:
@@ -183,7 +188,7 @@ def _process_articles(articles, active_article_links, now):
             dt = dt.replace(tzinfo=datetime.timezone.utc)
         age = now - dt
 
-        should_delete = link not in active_article_links and age.days > 30
+        should_delete = link not in active_article_links and age.days > expiration_days
         if should_delete:
             logger.info(
                 "Cleanup: Deleting orphaned article %s (Age: %s days, Link: %s)",
@@ -222,9 +227,14 @@ def run_cleanup():
         len(active_article_links),
     )
 
+    expiration_days = get_article_expiration_days()
+    logger.info("Cleanup: Articles expire after %s days.", expiration_days)
+
     articles_deleted = 0
     for articles in iter_doc_pages("articles"):
-        articles_deleted += _process_articles(articles, active_article_links, now)
+        articles_deleted += _process_articles(
+            articles, active_article_links, now, expiration_days
+        )
 
     logger.info(
         "Cleanup: Finished. Deleted %s issues and %s articles.",

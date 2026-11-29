@@ -6,6 +6,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### The cleanup deletes articles by `ARTICLE_EXPIRATION_DAYS` (#394)
+The daily cleanup deleted unreferenced articles older than a hard-coded 30 days; `ARTICLE_EXPIRATION_DAYS` was read only at ingestion, so changing it changed what was stored, not what was deleted. Both now read the value in one place (`get_article_expiration_days()` in `api/db_config.py`, default 30). A value that is not a whole number of at least 1 falls back to the default, since a zero limit would delete every article. The Helm chart passed the variable to the API only; the worker and the scheduler, which run the cleanup, now receive it too, from the same `api.articleExpirationDays`. The 365 days of an unreferenced Event stay a constant, now named (`TRANSIENT_ISSUE_MAX_AGE_DAYS`).
+
 ### Article search is answered from an index (#387)
 Search (#377) tested every article by loading it. In production (30 000 articles) a search took 19 to 30 seconds, longer than the 10 second request timeout, and the request was then repeated up to three times: a search for a word that matched nothing never completed. Narrowing it would not have helped, since articles expire after 30 days and nearly all of them are inside any useful time window.
 

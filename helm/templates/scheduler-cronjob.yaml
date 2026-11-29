@@ -31,6 +31,8 @@ spec:
               env:
               - name: ENVIRONMENT
                 value: {{ .Values.environment | quote }}
+              - name: ARTICLE_EXPIRATION_DAYS
+                value: {{ .Values.api.articleExpirationDays | quote }}
               {{- if .Values.scheduler.maxWorkers }}
               - name: SCHEDULER_MAX_WORKERS
                 value: {{ .Values.scheduler.maxWorkers | quote }}

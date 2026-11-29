@@ -1,7 +1,10 @@
 """Unit tests for paginated article cleanup in tasks/cleanup_task.py."""
 
+import datetime
 import json
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from tasks import cleanup_task
 
@@ -63,3 +66,67 @@ def test_run_cleanup_processes_articles_page_by_page(
 
     mock_pages.assert_called_once_with("articles")
     assert mock_process.call_count == 2
+
+
+NOW = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)
+
+
+def _article(doc_id: str, age_days: int) -> dict:
+    published = NOW - datetime.timedelta(days=age_days, hours=1)
+    return {
+        "_id": doc_id,
+        "_rev": "1-a",
+        "link": f"http://news/{doc_id}",
+        "published": published.isoformat(),
+    }
+
+
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_process_articles_deletes_by_the_given_limit(mock_delete) -> None:
+    articles = [_article("old", 10), _article("recent", 5)]
+
+    deleted = cleanup_task._process_articles(articles, set(), NOW, 7)
+
+    assert deleted == 1
+    mock_delete.assert_called_once_with("articles", "old", "1-a")
+
+
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_process_articles_keeps_an_article_a_kept_issue_refers_to(mock_delete) -> None:
+    articles = [_article("referenced", 400)]
+
+    deleted = cleanup_task._process_articles(
+        articles, {"http://news/referenced"}, NOW, 7
+    )
+
+    assert deleted == 0
+    mock_delete.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(None, 30), ("7", 7), ("60", 60), ("", 30), ("0", 30), ("-5", 30), ("soon", 30)],
+)
+@patch("tasks.cleanup_task._process_articles", return_value=0)
+@patch("tasks.cleanup_task.iter_doc_pages")
+@patch("tasks.cleanup_task.get_all_docs", return_value=[])
+def test_run_cleanup_reads_the_limit_from_the_environment(
+    _issues, mock_pages, mock_process, monkeypatch, value, expected
+) -> None:
+    if value is None:
+        monkeypatch.delenv("ARTICLE_EXPIRATION_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", value)
+    mock_pages.return_value = iter([[{"_id": "a"}]])
+
+    cleanup_task.run_cleanup()
+
+    assert mock_process.call_args.args[3] == expected
+
+
+def test_ingestion_and_cleanup_share_the_limit(monkeypatch) -> None:
+    from tasks.article_processor import ArticleProcessor
+
+    monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "14")
+
+    assert ArticleProcessor().expiration_days == 14
