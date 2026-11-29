@@ -144,7 +144,7 @@ def test_process_articles_uses_the_exact_age_like_ingestion(mock_delete) -> None
     mock_delete.assert_called_once_with("articles", "just-over", "1-a")
 
 
-@pytest.mark.parametrize("value", ["", "  ", "0", "soon"])
+@pytest.mark.parametrize("value", ["", "  ", "0", "soon", "1000000000"])
 def test_an_invalid_limit_is_logged(monkeypatch, caplog, value) -> None:
     from api.db_config import get_article_expiration_days
 
@@ -165,3 +165,30 @@ def test_an_unset_limit_is_the_default_without_a_warning(monkeypatch, caplog) ->
         assert get_article_expiration_days() == 30
 
     assert caplog.text == ""
+
+
+def test_the_largest_limit_a_timedelta_holds_is_accepted(monkeypatch) -> None:
+    from api.db_config import MAX_ARTICLE_EXPIRATION_DAYS, get_article_expiration_days
+
+    monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", str(MAX_ARTICLE_EXPIRATION_DAYS))
+
+    days = get_article_expiration_days()
+
+    assert days == 999_999_999
+    # Both readers build this; it must not overflow.
+    assert datetime.timedelta(days=days).days == days
+
+
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_a_limit_too_large_for_a_timedelta_does_not_break_the_cleanup(
+    mock_delete, monkeypatch
+) -> None:
+    from api.db_config import get_article_expiration_days
+
+    monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "1000000000")
+
+    deleted = cleanup_task._process_articles(
+        [_article("old", 40)], set(), NOW, get_article_expiration_days()
+    )
+
+    assert deleted == 1
