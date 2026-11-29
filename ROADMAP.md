@@ -53,7 +53,7 @@ Since v0.12.0 the UI is the Stream page, Login and Settings (#375). The views th
 |---|---|---|
 | #376 | **Side column** for a conversation about an article, or for an event or a trend, beside the stream | Shipped in v0.12.1 |
 | #377 | **Search** from the Stream page, for a logged-in reader | Shipped in v0.12.1 |
-| #378 | **A flag on a story covered by several sources**: it opens the side column with the story's articles as links, and a conversation that knows their summaries and sources. Each article keeps its own row | Open |
+| #378 | **A flag on an article whose story is covered by several sources**: it opens the side column with the story's articles as links, and a conversation that knows their summaries and sources. Each article keeps its own row | Open |
 | #379 | **Share an article to Bluesky**, with the post text reviewed before sending | Open |
 | #309 | **Convergence feed**: an RSS output of subjects several sources pick up, alongside `stream.rss` | Idea, not scheduled |
 
