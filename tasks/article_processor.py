@@ -1,14 +1,13 @@
 import feedparser
 import hashlib
 import json
-import os
 import requests
 import logging
 from typing import Any, Optional
 from datetime import datetime, timedelta, timezone
 from langdetect import detect, DetectorFactory
 from langdetect.lang_detect_exception import LangDetectException
-from api.db_config import get_couchdb_uri
+from api.db_config import get_article_expiration_days, get_couchdb_uri
 from api.db_constants import ARTICLE_SEARCH_BACKFILL_FIELDS
 from api.extensions import get_redis_client
 from api.userspace_ops import get_default_userspace
@@ -34,7 +33,7 @@ def _ensure_text_fields(article: dict) -> None:
 class ArticleProcessor:
     def __init__(self):
         self.couchdb_url = get_couchdb_uri() + "articles"
-        self.expiration_days = int(os.environ.get("ARTICLE_EXPIRATION_DAYS", 30))
+        self.expiration_days = get_article_expiration_days()
 
     def detect_language(self, text):
         """Detect language of a given text."""
