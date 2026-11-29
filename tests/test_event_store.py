@@ -1,0 +1,184 @@
+"""Unit tests for tasks/event_store.py (#378), on a stand-in for Redis."""
+
+from datetime import datetime, timedelta, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from tasks import event_store
+from tasks.event_groups import Article, EventGroups, WordWeights, normalise
+
+NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+SPACE = "23452b08-0000-4000-8000-000000000001"
+
+
+class FakeRedis:
+    """The few Redis commands the store uses, with string values."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, str] = {}
+        self.ttl: dict[str, int] = {}
+        self.sorted: dict[str, dict[str, float]] = {}
+
+    def setex(self, key, seconds, value):
+        self.values[key] = value
+        self.ttl[key] = seconds
+
+    def get(self, key):
+        return self.values.get(key)
+
+    def mget(self, keys):
+        return [self.values.get(key) for key in keys]
+
+    def zadd(self, key, mapping):
+        self.sorted.setdefault(key, {}).update(mapping)
+
+    @staticmethod
+    def _bound(value):
+        text = str(value)
+        if text == "-inf":
+            return float("-inf"), False
+        if text == "+inf":
+            return float("inf"), False
+        if text.startswith("("):
+            return float(text[1:]), True
+        return float(text), False
+
+    def zrangebyscore(self, key, low, high):
+        (lo, lo_open), (hi, hi_open) = self._bound(low), self._bound(high)
+        members = self.sorted.get(key, {})
+        return [
+            m
+            for m, s in sorted(members.items(), key=lambda item: item[1])
+            if (s > lo if lo_open else s >= lo) and (s < hi if hi_open else s <= hi)
+        ]
+
+    def zremrangebyscore(self, key, low, high):
+        for member in self.zrangebyscore(key, low, high):
+            del self.sorted[key][member]
+
+
+@pytest.fixture
+def redis():
+    fake = FakeRedis()
+    with patch("tasks.event_store.get_redis_client", return_value=fake):
+        yield fake
+
+
+def _article(doc_id: str, hours_ago: float = 0, source: str = "yle.fi") -> Article:
+    return Article(
+        id=doc_id,
+        published=NOW - timedelta(hours=hours_ago),
+        publisher=source,
+        embedding=normalise([1.0, 2.0, 3.0]),
+        words={"storm": 0.6, "port": 0.8},
+    )
+
+
+def test_an_article_comes_back_as_it_was_stored(redis) -> None:
+    article = _article("a", hours_ago=2)
+
+    assert event_store.save_article(SPACE, article)
+    (loaded,) = event_store.load_window(SPACE, now=NOW)
+
+    assert loaded.id == "a"
+    assert loaded.published == article.published
+    assert loaded.publisher == "yle.fi"
+    assert loaded.words == {"storm": 0.6, "port": 0.8}
+    # Stored as 32-bit floats: equal to about seven digits.
+    assert loaded.embedding == pytest.approx(article.embedding, abs=1e-6)
+
+
+def test_the_window_is_ordered_by_time_and_kept_per_userspace(redis) -> None:
+    event_store.save_article(SPACE, _article("new", hours_ago=1))
+    event_store.save_article(SPACE, _article("old", hours_ago=30))
+    event_store.save_article("another-userspace", _article("theirs"))
+
+    assert [a.id for a in event_store.load_window(SPACE, now=NOW)] == ["old", "new"]
+
+
+def test_an_article_expires_when_it_can_no_longer_link_or_merge(redis) -> None:
+    lifetime = event_store.ARTICLE_TTL
+    event_store.save_article(SPACE, _article("a"))
+    event_store.save_article(SPACE, _article("too-old", hours_ago=1))
+
+    assert redis.ttl[f"events:article:{SPACE}:a"] == int(lifetime.total_seconds())
+    later = NOW + lifetime - timedelta(minutes=30)
+    assert [a.id for a in event_store.load_window(SPACE, now=later)] == ["a"]
+    # The index is cleaned as it is read.
+    assert "too-old" not in redis.sorted[f"events:window:{SPACE}"]
+
+
+def test_a_record_that_has_expired_or_is_damaged_is_skipped(redis) -> None:
+    for name in ("gone", "broken", "fine"):
+        event_store.save_article(SPACE, _article(name))
+    del redis.values[f"events:article:{SPACE}:gone"]
+    redis.values[f"events:article:{SPACE}:broken"] = "{not json"
+
+    assert [a.id for a in event_store.load_window(SPACE, now=NOW)] == ["fine"]
+
+
+def test_a_naive_time_is_taken_as_utc(redis) -> None:
+    naive = Article("a", NOW.replace(tzinfo=None), "yle.fi", normalise([1.0, 0.0]), {})
+
+    event_store.save_article(SPACE, naive)
+
+    assert event_store.load_window(SPACE, now=NOW)[0].published == NOW
+
+
+def test_stored_articles_can_be_grouped(redis) -> None:
+    event_store.save_article(SPACE, _article("a", hours_ago=3, source="yle.fi"))
+    event_store.save_article(SPACE, _article("b", hours_ago=1, source="bbc.co.uk"))
+
+    groups = EventGroups()
+    groups.add(event_store.load_window(SPACE, now=NOW))
+
+    assert groups.group_of("a") == groups.group_of("b")
+    assert groups.is_flagged("a")
+
+
+def test_word_weights_come_back_with_the_time_they_were_fitted(redis) -> None:
+    weights = WordWeights.fit(["storm closes port", "election debate"])
+
+    assert event_store.save_weights(SPACE, weights, fitted_at=NOW)
+    loaded, fitted_at = event_store.load_weights(SPACE)
+
+    assert fitted_at == NOW
+    assert loaded.vector("storm closes port") == weights.vector("storm closes port")
+
+
+def test_no_weights_stored_yet(redis) -> None:
+    assert event_store.load_weights(SPACE) is None
+
+
+def test_without_redis_nothing_is_stored_and_nothing_fails() -> None:
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        assert event_store.save_article(SPACE, _article("a")) is False
+        assert event_store.load_window(SPACE, now=NOW) == []
+        assert event_store.save_weights(SPACE, WordWeights.fit([])) is False
+        assert event_store.load_weights(SPACE) is None
+
+
+def test_a_failing_redis_is_logged_not_raised() -> None:
+    broken = MagicMock()
+    for command in (
+        "setex",
+        "zadd",
+        "get",
+        "mget",
+        "zrangebyscore",
+        "zremrangebyscore",
+    ):
+        getattr(broken, command).side_effect = ConnectionError("redis is away")
+
+    with patch("tasks.event_store.get_redis_client", return_value=broken):
+        assert event_store.save_article(SPACE, _article("a")) is False
+        assert event_store.load_window(SPACE, now=NOW) == []
+        assert event_store.save_weights(SPACE, WordWeights.fit([])) is False
+        assert event_store.load_weights(SPACE) is None
+
+
+def test_no_userspace_means_nothing_to_store_under(redis) -> None:
+    assert event_store.save_article("", _article("a")) is False
+    assert event_store.load_window("", now=NOW) == []
+    assert redis.values == {}

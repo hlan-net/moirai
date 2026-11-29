@@ -1,0 +1,163 @@
+"""Short-lived working storage for event groups (issue #378).
+
+The grouping in ``tasks.event_groups`` compares a new article with the
+articles of the last few days. What it needs of each (when it was published,
+by whom, its embedding, its weighted words) is kept here, in Redis, and not
+on the article documents: articles are the highest-volume documents, and a
+write to one shows in the changes feed that other workers listen to.
+
+Everything here can be computed again from the articles, so it expires by
+itself (``ARTICLE_TTL``) and a missing or failing Redis only means there is
+nothing to compare with: every function then returns empty-handed instead
+of raising.
+
+Keys, per userspace:
+    events:article:<userspace>:<article id>   one article, JSON, with a TTL
+    events:window:<userspace>                 sorted set of article ids by time
+    events:weights:<userspace>                the word weights, JSON
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import struct
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from api.extensions import get_redis_client
+from tasks.event_groups import GROUP_MAX_SPAN, LINK_WINDOW, Article, WordWeights
+
+logger = logging.getLogger(__name__)
+
+# An article is read while it can still link (LINK_WINDOW) and its group can
+# still merge (GROUP_MAX_SPAN); it is kept that long, and no longer.
+ARTICLE_TTL = LINK_WINDOW + GROUP_MAX_SPAN
+# Word weights are refitted about once a day; kept longer so that a missed
+# refit leaves week-old weights, which the comparison found nearly harmless.
+WEIGHTS_TTL = timedelta(days=14)
+
+
+def _article_key(userspace: str, article_id: str) -> str:
+    return f"events:article:{userspace}:{article_id}"
+
+
+def _window_key(userspace: str) -> str:
+    return f"events:window:{userspace}"
+
+
+def _weights_key(userspace: str) -> str:
+    return f"events:weights:{userspace}"
+
+
+def _pack(embedding: tuple[float, ...]) -> str:
+    """An embedding as base64 of 32-bit floats: a quarter of its JSON size."""
+    return base64.b64encode(struct.pack(f"<{len(embedding)}f", *embedding)).decode()
+
+
+def _unpack(text: str) -> tuple[float, ...]:
+    raw = base64.b64decode(text)
+    return struct.unpack(f"<{len(raw) // 4}f", raw)
+
+
+def _utc(moment: datetime) -> datetime:
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=timezone.utc)
+    return moment
+
+
+def save_article(userspace: str, article: Article) -> bool:
+    """Keep an article for comparison until it can no longer link or merge."""
+    client = get_redis_client()
+    if client is None or not userspace:
+        return False
+    published = _utc(article.published)
+    record = json.dumps(
+        {
+            "published": published.isoformat(),
+            "publisher": article.publisher,
+            "embedding": _pack(article.embedding),
+            "words": dict(article.words),
+        }
+    )
+    try:
+        client.setex(
+            _article_key(userspace, article.id),
+            int(ARTICLE_TTL.total_seconds()),
+            record,
+        )
+        client.zadd(_window_key(userspace), {article.id: published.timestamp()})
+        return True
+    except Exception as exc:  # Redis being away must not stop ingestion
+        logger.warning("Could not store article %s for grouping: %s", article.id, exc)
+        return False
+
+
+def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]:
+    """The stored articles young enough to link or merge, oldest first."""
+    client = get_redis_client()
+    if client is None or not userspace:
+        return []
+    now = _utc(now or datetime.now(timezone.utc))
+    oldest = (now - ARTICLE_TTL).timestamp()
+    try:
+        client.zremrangebyscore(_window_key(userspace), "-inf", f"({oldest}")
+        ids = client.zrangebyscore(_window_key(userspace), oldest, "+inf")
+        if not ids:
+            return []
+        records = client.mget([_article_key(userspace, i) for i in ids])
+    except Exception as exc:
+        logger.warning("Could not read the articles stored for grouping: %s", exc)
+        return []
+
+    articles = []
+    for article_id, record in zip(ids, records):
+        if record is None:
+            continue  # expired between the two reads, or evicted
+        try:
+            data = json.loads(record)
+            articles.append(
+                Article(
+                    id=article_id,
+                    published=datetime.fromisoformat(data["published"]),
+                    publisher=data["publisher"],
+                    embedding=_unpack(data["embedding"]),
+                    words=data.get("words") or {},
+                )
+            )
+        except (ValueError, KeyError, TypeError, struct.error) as exc:
+            logger.warning("Skipping a damaged grouping record %s: %s", article_id, exc)
+    return articles
+
+
+def save_weights(
+    userspace: str, weights: WordWeights, fitted_at: Optional[datetime] = None
+) -> bool:
+    client = get_redis_client()
+    if client is None or not userspace:
+        return False
+    fitted_at = _utc(fitted_at or datetime.now(timezone.utc))
+    record = json.dumps({"fitted_at": fitted_at.isoformat(), **weights.to_dict()})
+    try:
+        client.setex(_weights_key(userspace), int(WEIGHTS_TTL.total_seconds()), record)
+        return True
+    except Exception as exc:
+        logger.warning("Could not store the word weights: %s", exc)
+        return False
+
+
+def load_weights(userspace: str) -> Optional[tuple[WordWeights, datetime]]:
+    """The stored word weights and when they were fitted, or None."""
+    client = get_redis_client()
+    if client is None or not userspace:
+        return None
+    try:
+        record = client.get(_weights_key(userspace))
+        if record is None:
+            return None
+        data = json.loads(record)
+        return WordWeights.from_dict(data), datetime.fromisoformat(data["fitted_at"])
+    except Exception as exc:
+        logger.warning("Could not read the word weights: %s", exc)
+        return None
