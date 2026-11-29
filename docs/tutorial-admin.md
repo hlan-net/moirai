@@ -383,7 +383,8 @@ done
 
 #### Clean Old Articles
 ```bash
-# Articles older than 30 days are auto-deleted based on ARTICLE_EXPIRATION_DAYS
+# Articles older than ARTICLE_EXPIRATION_DAYS (30 by default) are auto-deleted,
+# unless an issue that is kept refers to them
 # To manually delete, use CouchDB query
 curl -X POST http://localhost:5984/articles/_find \
   -H "Content-Type: application/json" \

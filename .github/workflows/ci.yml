@@ -64,6 +64,12 @@ jobs:
       run: |
         conda run --name moirai black --check --diff .
 
+    # The Helm templates are Go templates, so the YAML hook cannot read them;
+    # this is their check. tests/test_helm_chart.py renders the chart as well.
+    - name: Lint the Helm chart
+      run: |
+        helm lint ./helm
+
     - name: Run tests
       env:
         COUCHDB_USER: admin

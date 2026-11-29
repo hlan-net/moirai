@@ -15,8 +15,9 @@ api:
     port: 8088
     targetPort: 8088
   enableProdStartup: "true"
-  # Days an article is kept. Passed to the API, the worker and the scheduler:
-  # ingestion skips older entries and the cleanup deletes older articles.
+  # Days an article is kept. Passed to the API, the worker, the scheduler and
+  # the MCP server: ingestion skips older entries and the cleanup deletes older
+  # articles.
   articleExpirationDays: 30
   resources:
     requests:
