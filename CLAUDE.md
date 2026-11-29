@@ -191,6 +191,8 @@ Required: `COUCHDB_URI`, `COUCHDB_USER`, `COUCHDB_PASSWORD`, `ADMIN_USERNAME`, `
 
 Notable optional: `DEFAULT_USERSPACE` (UUID of the single implicit userspace; defaults to the only document in `userspaces`), `ALLOW_PUBLIC_READ`, `ARTICLE_EXPIRATION_DAYS` (default 30), `MODEL_NAME`, `DEFAULT_LLM_PROVIDER` (ollama/openai/gemini/aisa), `METRICS_PORT` (default 9000), `OTEL_TRACES_EXPORTER` (`none` (default), `console` or `otlp`, with `OTEL_EXPORTER_OTLP_ENDPOINT`), `DISABLE_CSRF`, `DISABLE_RATE_LIMIT`.
 
+Event groups (#378, not wired in yet): `EVENT_EMBEDDING_ENABLED` (default off; a workload loads the embedding model only when true), `EMBEDDING_MODEL_DIR` (default `/data/models`; the model is downloaded there at first use, so it should be a persistent volume), `EMBEDDING_THREADS` (default 2). The rules live in `tasks/event_groups.py`, the embedding in `tasks/event_embedding.py`; their thresholds belong to that model.
+
 AISA (in-cluster OpenAI-compatible proxy, additive to the direct providers): `AISA_BASE_URL`, `AISA_API_KEY` or `AISA_API_KEY_FILE`, `AISA_MODEL`. The standard Secret contract names `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL` are also accepted. Resolution lives in `api/llm/aisa.py`; the Helm chart maps the AISA Secret with `aisa.enabled=true`. See `docs/llm-configuration.md`.
 
 ### Version and Build Metadata

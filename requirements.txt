@@ -42,3 +42,6 @@ langdetect==1.0.9
 redis==8.1.0
 gunicorn==27.0.1
 atproto==0.0.75
+# Embeddings for event groups (#378): ONNX, no GPU. The model is downloaded
+# at run time (EMBEDDING_MODEL_DIR), never built into the image.
+fastembed==0.9.1
