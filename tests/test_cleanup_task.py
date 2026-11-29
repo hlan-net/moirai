@@ -71,8 +71,8 @@ def test_run_cleanup_processes_articles_page_by_page(
 NOW = datetime.datetime(2026, 11, 29, tzinfo=datetime.timezone.utc)
 
 
-def _article(doc_id: str, age_days: int) -> dict:
-    published = NOW - datetime.timedelta(days=age_days, hours=1)
+def _article(doc_id: str, age_days: int, hours: int = 1) -> dict:
+    published = NOW - datetime.timedelta(days=age_days, hours=hours)
     return {
         "_id": doc_id,
         "_rev": "1-a",
@@ -130,3 +130,38 @@ def test_ingestion_and_cleanup_share_the_limit(monkeypatch) -> None:
     monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "14")
 
     assert ArticleProcessor().expiration_days == 14
+
+
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_process_articles_uses_the_exact_age_like_ingestion(mock_delete) -> None:
+    # Ingestion rejects an entry older than timedelta(days=limit); the cleanup
+    # must not keep the same article until the next whole day.
+    articles = [_article("just-over", 7, hours=1), _article("just-under", 6, hours=23)]
+
+    deleted = cleanup_task._process_articles(articles, set(), NOW, 7)
+
+    assert deleted == 1
+    mock_delete.assert_called_once_with("articles", "just-over", "1-a")
+
+
+@pytest.mark.parametrize("value", ["", "  ", "0", "soon"])
+def test_an_invalid_limit_is_logged(monkeypatch, caplog, value) -> None:
+    from api.db_config import get_article_expiration_days
+
+    monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", value)
+
+    with caplog.at_level("WARNING", logger="api.db_config"):
+        assert get_article_expiration_days() == 30
+
+    assert "ARTICLE_EXPIRATION_DAYS" in caplog.text
+
+
+def test_an_unset_limit_is_the_default_without_a_warning(monkeypatch, caplog) -> None:
+    from api.db_config import get_article_expiration_days
+
+    monkeypatch.delenv("ARTICLE_EXPIRATION_DAYS", raising=False)
+
+    with caplog.at_level("WARNING", logger="api.db_config"):
+        assert get_article_expiration_days() == 30
+
+    assert caplog.text == ""

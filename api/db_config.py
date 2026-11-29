@@ -53,7 +53,7 @@ def get_article_expiration_days() -> int:
     zero or negative limit would make the cleanup delete every article.
     """
     raw = os.environ.get("ARTICLE_EXPIRATION_DAYS")
-    if raw is None or raw.strip() == "":
+    if raw is None:
         return DEFAULT_ARTICLE_EXPIRATION_DAYS
     try:
         days = int(raw)

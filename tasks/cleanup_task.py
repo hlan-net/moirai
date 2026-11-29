@@ -188,7 +188,11 @@ def _process_articles(articles, active_article_links, now, expiration_days):
             dt = dt.replace(tzinfo=datetime.timezone.utc)
         age = now - dt
 
-        should_delete = link not in active_article_links and age.days > expiration_days
+        # The exact age, as at ingestion: `age.days` would keep an article
+        # until the next whole day.
+        should_delete = link not in active_article_links and age > datetime.timedelta(
+            days=expiration_days
+        )
         if should_delete:
             logger.info(
                 "Cleanup: Deleting orphaned article %s (Age: %s days, Link: %s)",
