@@ -115,7 +115,7 @@ services:
       - redis # Added dependency on redis
 
   mcp-inspector:
-    image: ghcr.io/modelcontextprotocol/inspector:2.16.0
+    image: ghcr.io/modelcontextprotocol/inspector:2.17.0
     ports:
       - "6274:6274"
       - "6277:6277"
