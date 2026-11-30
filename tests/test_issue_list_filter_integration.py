@@ -74,6 +74,21 @@ def userspace():
         )
 
 
+def test_the_api_list_reads_past_a_page(userspace) -> None:
+    """The pages follow `_id` and together hold the whole list."""
+    from api import routes
+
+    selector = {"userspace": userspace}
+    with patch("api.routes.ISSUE_LIST_PAGE", 2):
+        found = routes._all_issues(without_automatic_events(selector))
+        everything = routes._all_issues({})
+
+    ids = [d["_id"] for d in found if d["_id"].startswith(userspace)]
+    assert sorted(ids) == ids
+    assert {i[len(userspace) + 1 :] for i in ids} == {"made", "trend", "imported"}
+    assert not [d for d in everything if d["_id"].startswith("_design/")]
+
+
 def _found(userspace: str, selector: dict) -> set[str]:
     docs = query_couchdb("issues", selector, limit=1000, raise_on_error=True)
     prefix = f"{userspace}-"

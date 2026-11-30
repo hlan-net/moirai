@@ -88,7 +88,7 @@ ERROR_LIMIT_INTEGER = "limit must be an integer"
 ERROR_QUERY_REQUIRED = "Query parameter 'q' is required"
 # Upper bound on the public issues the Mythology page lists in one response.
 MYTHOLOGY_PUBLIC_ISSUES_LIMIT = 1000
-ISSUE_LIST_LIMIT = 1000
+ISSUE_LIST_PAGE = 1000
 
 # Mongo Constants are now imported from api.db_constants
 
@@ -721,7 +721,7 @@ def _filter_issues_by_feed(selector, resolved_feed_url):
     if not links:
         return []
 
-    issues = query_couchdb("issues", selector=selector, limit=ISSUE_LIST_LIMIT)
+    issues = _all_issues(selector)
     link_set = set(links)
     return [
         issue
@@ -729,6 +729,30 @@ def _filter_issues_by_feed(selector, resolved_feed_url):
         if not (issue.get("premises") or [])
         or any((p or {}).get("id") in link_set for p in issue.get("premises", []))
     ]
+
+
+def _all_issues(selector: dict) -> list[dict]:
+    """Every Issue that matches the selector, read a page at a time.
+
+    The pages follow `_id`, so an Issue written or deleted between two pages
+    neither repeats nor pushes another out of the answer. A page that cannot
+    be read raises `requests.RequestException`: a part of the list is not
+    returned as the whole of it.
+    """
+    issues: list[dict] = []
+    after = None  # in CouchDB's collation null sorts before every id
+    while True:
+        page = query_couchdb(
+            "issues",
+            selector={"$and": [selector, {"_id": {MONGO_GT: after}}]},
+            sort=[{"_id": "asc"}],
+            limit=ISSUE_LIST_PAGE,
+            raise_on_error=True,
+        )
+        issues.extend(page)
+        if len(page) < ISSUE_LIST_PAGE:
+            return issues
+        after = page[-1]["_id"]
 
 
 def _wants_automatic_events() -> bool:
@@ -758,19 +782,16 @@ def list_issues():
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
 
-    if feed_filter:
-        resolved_feed_url = _resolve_feed_url(feed_filter)
-        filtered_issues = _filter_issues_by_feed(selector, resolved_feed_url)
-        return jsonify(filtered_issues)
-
     # A query, not a read of the whole database: the filter runs in CouchDB,
-    # and the design documents of the indexes stay out of the answer.
-    issues = query_couchdb(
-        "issues",
-        selector=selector or {"_id": {MONGO_GT: None}},
-        limit=ISSUE_LIST_LIMIT,
-    )
-    return jsonify(issues)
+    # and the design documents of the indexes stay out of the answer. The
+    # answer is still the whole list, read in pages.
+    try:
+        if feed_filter:
+            resolved_feed_url = _resolve_feed_url(feed_filter)
+            return jsonify(_filter_issues_by_feed(selector, resolved_feed_url))
+        return jsonify(_all_issues(selector))
+    except requests.exceptions.RequestException:
+        abort(503, description="The issues could not be read.")
 
 
 @api_blueprint.route("/issues", methods=["POST"])

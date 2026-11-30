@@ -19,6 +19,7 @@ os.environ.setdefault("ADMIN_USERNAME", "admin")
 os.environ.setdefault("ADMIN_PASSWORD", "test_password_123")
 
 import pytest  # noqa: E402
+import requests  # noqa: E402
 from flask import g  # noqa: E402
 
 from api.db_constants import (  # noqa: E402
@@ -84,9 +85,12 @@ def api_query():
 
 
 def _issue_selector(query: MagicMock) -> dict:
+    """What the list asked of the Issues, without the paging condition."""
     calls = [c for c in query.call_args_list if c.args[0] == "issues"]
     assert len(calls) == 1
-    return calls[0].kwargs["selector"]
+    asked, paging = calls[0].kwargs["selector"]["$and"]
+    assert paging == {"_id": {"$gt": None}}
+    return asked
 
 
 def test_the_api_list_leaves_automatic_events_out(api_query) -> None:
@@ -97,14 +101,47 @@ def test_the_api_list_leaves_automatic_events_out(api_query) -> None:
     assert _issue_selector(api_query) == MADE_BY_SOMEBODY
 
 
-def test_the_api_list_filters_in_the_query_with_a_limit(api_query) -> None:
+def test_the_api_list_filters_in_the_query(api_query) -> None:
     app.test_client().get("/api/issues?longevity=transient&status=active")
 
-    call = api_query.call_args
-    assert call.kwargs["selector"] == {
+    assert _issue_selector(api_query) == {
         "$and": [{"longevity": "transient", "status": "active"}, MADE_BY_SOMEBODY]
     }
-    assert call.kwargs["limit"] == 1000
+
+
+def test_the_api_list_reads_every_page(api_query) -> None:
+    """The list is not cut at a page: the next page starts after the last id."""
+    pages = [
+        [{"_id": f"a{i:04d}"} for i in range(1000)],
+        [{"_id": "b0000"}],
+    ]
+    api_query.side_effect = lambda *args, **kwargs: pages.pop(0)
+
+    res = app.test_client().get("/api/issues")
+
+    assert res.status_code == 200
+    assert len(res.get_json()) == 1001
+    first, second = (c.kwargs for c in api_query.call_args_list)
+    assert first["sort"] == second["sort"] == [{"_id": "asc"}]
+    assert first["limit"] == second["limit"] == 1000
+    assert first["raise_on_error"] is True
+    assert second["selector"]["$and"][1] == {"_id": {"$gt": "a0999"}}
+
+
+def test_the_api_list_is_an_error_when_a_page_fails(api_query) -> None:
+    """A part of the list is not returned as the whole of it."""
+    pages = [[{"_id": f"a{i:04d}"} for i in range(1000)]]
+
+    def answer(*args, **kwargs):
+        if pages:
+            return pages.pop(0)
+        raise requests.exceptions.ConnectionError("down")
+
+    api_query.side_effect = answer
+
+    res = app.test_client().get("/api/issues")
+
+    assert res.status_code == 503
 
 
 def test_the_api_list_does_not_read_the_whole_database(api_query) -> None:
@@ -120,15 +157,13 @@ def test_the_api_list_shows_them_when_asked(api_query) -> None:
     assert _issue_selector(api_query) == {"longevity": "transient"}
 
 
-def test_the_api_list_without_filters_still_has_a_selector_when_asked(
+def test_the_api_list_without_filters_asks_for_everything_when_asked(
     api_query,
 ) -> None:
-    """Mango refuses an empty selector."""
+    """The paging condition alone is the query; CouchDB accepts it (integration)."""
     app.test_client().get("/api/issues?include_automatic=1")
 
-    selector = _issue_selector(api_query)
-    assert selector
-    assert not _mentions_origin(selector)
+    assert _issue_selector(api_query) == {}
 
 
 def test_the_api_list_by_feed_leaves_them_out(api_query) -> None:
@@ -136,7 +171,8 @@ def test_the_api_list_by_feed_leaves_them_out(api_query) -> None:
         [{"link": "https://a.example/1"}] if db_name == "articles" else []
     )
 
-    res = app.test_client().get("/api/issues?feed_url=https://a.example/rss")
+    with patch("api.routes._resolve_feed_url", return_value="https://a.example/rss"):
+        res = app.test_client().get("/api/issues?feed_url=https://a.example/rss")
 
     assert res.status_code == 200
     assert _filtered(_issue_selector(api_query))
