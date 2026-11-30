@@ -260,6 +260,7 @@ def test_the_fallback_counts_publishers_as_the_view_does() -> None:
                 {"id": "b", "publisher": "news.example"},
                 {"id": "c", "publisher": "news.example"},
                 {"id": "d"},
+                {"id": "e", "publisher": ""},
             ]
         },
     }
@@ -268,6 +269,19 @@ def test_the_fallback_counts_publishers_as_the_view_does() -> None:
 
     assert summary["origin"] == "event_group"
     assert summary["sources"] == 2
+
+
+def test_an_event_field_on_an_issue_somebody_made_gives_no_count() -> None:
+    issue = {
+        "_id": "ev-1",
+        "logos": "Storm",
+        "premises": [{"type": "message", "id": A}],
+        "event": {"articles": [{"id": "a", "publisher": "example.com"}]},
+    }
+
+    (summary,) = enrichment._build_article_issue_map([issue])[A]
+
+    assert summary["sources"] is None
 
 
 def test_an_issue_made_by_somebody_has_no_source_count() -> None:

@@ -497,7 +497,11 @@ def _event_articles(context, user_id, role):
     shown = members[:EVENT_CONTEXT_ARTICLES]
     docs = {
         doc["_id"]: doc
-        for doc in fetch_docs_by_ids("articles", [m["id"] for m in shown])
+        # A failed read raises, and the chat goes on without the articles:
+        # an empty answer would read as "none of them exists any more".
+        for doc in fetch_docs_by_ids(
+            "articles", [m["id"] for m in shown], raise_on_error=True
+        )
         if isinstance(doc, dict) and doc.get("_id")
     }
     articles = []

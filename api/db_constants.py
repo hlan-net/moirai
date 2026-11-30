@@ -51,9 +51,10 @@ function (doc) {
   if (!Array.isArray(doc.premises)) { return; }
   var publishers = {};
   var sources = null;
-  if (doc.event && Array.isArray(doc.event.articles)) {
+  if (doc.origin === 'event_group' && doc.event &&
+      Array.isArray(doc.event.articles)) {
     doc.event.articles.forEach(function (article) {
-      if (article && typeof article.publisher === 'string') {
+      if (article && typeof article.publisher === 'string' && article.publisher) {
         publishers[article.publisher] = true;
       }
     });

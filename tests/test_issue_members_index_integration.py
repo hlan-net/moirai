@@ -209,16 +209,19 @@ def test_the_view_counts_the_publishers_of_an_automatic_event(issues) -> None:
                 {"id": "2", "publisher": "news.example"},
                 {"id": "3", "publisher": "news.example"},
                 {"id": "4"},
+                {"id": "5", "publisher": ""},
                 None,
             ]
         },
     )
+    # Somebody's Issue with an `event` field of its own gets no count.
     made = write(
         "made",
         type="issue",
         logos="Storm",
         longevity="transient",
         premises=[_message(a)],
+        event={"articles": [{"id": "1", "publisher": "example.com"}]},
     )
 
     rows = query_view_keys(
