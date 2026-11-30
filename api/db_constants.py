@@ -34,3 +34,34 @@ ARTICLE_SEARCH_GAPS_SELECTOR = {
         )
     ]
 }
+
+# Which Issues hold an article, or another Issue (#378). The stream asks this
+# for every page of articles. A view answers it from an index, by the links
+# of the page; without it CouchDB reads every Issue to test its premises,
+# which grows with the Events the grouping makes. The value is what the
+# stream shows of an Issue, so no Issue document is loaded.
+ISSUE_MEMBERS_DESIGN_DOC = "members"
+ISSUE_MEMBERS_VIEW = "by_member"
+ISSUE_MEMBERS_VIEWS = {
+    ISSUE_MEMBERS_VIEW: {
+        "map": """
+function (doc) {
+  if (!Array.isArray(doc.premises)) { return; }
+  var summary = {
+    logos: doc.logos || null,
+    longevity: doc.longevity || null,
+    status: doc.status || null
+  };
+  var seen = {};
+  doc.premises.forEach(function (premise) {
+    if (!premise || typeof premise.id !== 'string') { return; }
+    if (premise.type !== 'message' && premise.type !== 'issue') { return; }
+    var key = premise.type + ' ' + premise.id;
+    if (seen[key]) { return; }
+    seen[key] = true;
+    emit([premise.type, premise.id], summary);
+  });
+}
+""".strip()
+    }
+}

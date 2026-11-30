@@ -10,6 +10,8 @@ from api.db_constants import (
     ARTICLE_SEARCH_GAPS_SELECTOR,
     ARTICLE_SEARCH_INDEX,
     ARTICLE_SEARCH_INDEX_FIELDS,
+    ISSUE_MEMBERS_DESIGN_DOC,
+    ISSUE_MEMBERS_VIEWS,
     MONGO_GT,
 )
 from api.passwords import hash_password
@@ -290,6 +292,9 @@ def init_db():
         "users",
         "feed_content",
         "userspaces",
+        # Was made only by the MCP server's start-up; the members view below
+        # and the event group worker (#378) need it wherever start-up runs.
+        "issues",
     ]
     for db in allowed_dbs:
         ensure_db(db)
@@ -346,6 +351,9 @@ def init_db():
         "health",
         FEED_HEALTH_VIEWS,
     )
+
+    # Which Issues hold an article: what the stream asks for every page (#378).
+    ensure_design_doc("issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEWS)
 
     return
 

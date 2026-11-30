@@ -1,8 +1,13 @@
 import logging
 import json
 import redis.exceptions
-from api.db import query_couchdb, fetch_from_couchdb
-from api.db_constants import MONGO_ELEM_MATCH, MONGO_IN
+from api.db import query_couchdb, fetch_from_couchdb, query_view_keys
+from api.db_constants import (
+    ISSUE_MEMBERS_DESIGN_DOC,
+    ISSUE_MEMBERS_VIEW,
+    MONGO_ELEM_MATCH,
+    MONGO_IN,
+)
 from api.extensions import get_redis_client
 
 logger = logging.getLogger(__name__)
@@ -24,9 +29,15 @@ def enrich_articles_with_issues(articles):
     if not article_links:
         return articles
 
-    issues, (feed_title_map, feed_favicon_map) = _fetch_related_data(article_links)
-
-    article_issue_map = _build_article_issue_map(issues, _fetch_parent_issues(issues))
+    article_issue_map = _article_issue_map_from_index(article_links)
+    if article_issue_map is None:
+        # No index to ask (a database start-up has not reached, or a failed
+        # request): read the Issues, as before the index.
+        issues = _fetch_issues_of(article_links)
+        article_issue_map = _build_article_issue_map(
+            issues, _fetch_parent_issues(issues)
+        )
+    feed_title_map, feed_favicon_map = _feed_mappings()
 
     _apply_enrichment(
         articles,
@@ -78,20 +89,74 @@ def invalidate_feed_mappings_cache():
         logger.warning(f"Failed to invalidate feed mappings cache: {e}")
 
 
-def _fetch_related_data(article_links):
-    """Fetches issues and feeds based on article links."""
-    # Batch fetch issues containing these article links in premises
-    issues = []
-    if article_links:
-        issues = query_couchdb(
-            "issues",
-            selector={
-                "premises": {MONGO_ELEM_MATCH: {"id": {MONGO_IN: article_links}}}
-            },
-            limit=1000,
-        )
+def _member_rows(member_type, member_ids):
+    """Rows of the members view: the Issues that hold these articles or Issues."""
+    return query_view_keys(
+        "issues",
+        ISSUE_MEMBERS_DESIGN_DOC,
+        ISSUE_MEMBERS_VIEW,
+        [[member_type, member_id] for member_id in member_ids],
+    )
 
-    # Try to get feed mappings from cache first
+
+def _summary_of_row(row):
+    value = row.get("value") or {}
+    return {
+        "id": row.get("id"),
+        "logos": value.get("logos"),
+        "longevity": value.get("longevity"),
+        "status": value.get("status"),
+    }
+
+
+def _article_issue_map_from_index(article_links):
+    """Article link -> the Issues that hold it, read from the members view.
+
+    The Issues that hold the article itself, then the ones that hold one of
+    those (the trends of events, one level up), each once and only if it
+    has a name. None when the view cannot answer.
+    """
+    rows = _member_rows("message", article_links)
+    if rows is None:
+        return None
+
+    article_issue_map = {}
+    links_by_issue = {}
+    for row in rows:
+        link, summary = row["key"][1], _summary_of_row(row)
+        links_by_issue.setdefault(summary["id"], []).append(link)
+        if summary["logos"]:
+            _add_issue_once(article_issue_map, link, summary)
+
+    parent_rows = _member_rows("issue", sorted(links_by_issue))
+    if parent_rows is None:
+        return None
+    for row in parent_rows:
+        summary = _summary_of_row(row)
+        if not summary["logos"]:
+            continue
+        for link in links_by_issue.get(row["key"][1], []):
+            _add_issue_once(article_issue_map, link, summary)
+    return article_issue_map
+
+
+def _fetch_issues_of(article_links):
+    """The Issues with one of these article links among their premises.
+
+    CouchDB reads every Issue to answer this; used when the members view
+    cannot be asked.
+    """
+    if not article_links:
+        return []
+    return query_couchdb(
+        "issues",
+        selector={"premises": {MONGO_ELEM_MATCH: {"id": {MONGO_IN: article_links}}}},
+        limit=1000,
+    )
+
+
+def _feed_mappings():
+    """Feed url -> title and favicon, from the cache or the database."""
     feed_title_map, feed_favicon_map = _get_cached_feed_mappings()
 
     if feed_title_map is None or feed_favicon_map is None:
@@ -109,7 +174,7 @@ def _fetch_related_data(article_links):
         # Cache for next time
         _cache_feed_mappings(feed_title_map, feed_favicon_map)
 
-    return issues, (feed_title_map, feed_favicon_map)
+    return feed_title_map, feed_favicon_map
 
 
 def _fetch_parent_issues(issues):

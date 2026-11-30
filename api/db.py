@@ -388,6 +388,46 @@ def update_user(user_id, updates):
     return update_couchdb_doc("users", user_id, user)
 
 
+def query_view_keys(
+    db_name: str, design_doc: str, view_name: str, keys: list
+) -> list[dict] | None:
+    """The rows of a view for these keys, or None when the view cannot answer.
+
+    None when the view does not exist (a database that start-up has not
+    reached yet) or the request fails, so that a caller can fall back to
+    another way of asking. An empty list means the view answered: no rows.
+    """
+    if db_name not in ALLOWED_DBS:
+        abort(400, description=ERROR_INVALID_DB_NAME)
+    if not keys:
+        return []
+
+    safe_db_name = urllib.parse.quote(db_name, safe="")
+    safe_design_doc = urllib.parse.quote(design_doc, safe="")
+    safe_view_name = urllib.parse.quote(view_name, safe="")
+    url = (
+        f"{get_couchdb_uri()}{safe_db_name}/_design/{safe_design_doc}"
+        f"/_view/{safe_view_name}"
+    )
+    try:
+        response = _request(
+            "POST",
+            url,
+            json={"keys": keys},
+            headers={"Content-Type": "application/json"},
+        )
+        if response.status_code == 404:
+            logger.warning(
+                "CouchDB view not found: %s/%s in %s", design_doc, view_name, db_name
+            )
+            return None
+        response.raise_for_status()
+        return response.json().get("rows", [])
+    except (requests.exceptions.RequestException, ValueError):
+        logger.exception("Error querying CouchDB view %s/%s", design_doc, view_name)
+        return None
+
+
 def query_couchdb_view(db_name, design_doc, view_name, group=True):
     """Query a MapReduce view."""
     if db_name not in ALLOWED_DBS:
