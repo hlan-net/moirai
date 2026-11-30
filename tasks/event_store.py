@@ -57,7 +57,11 @@ def _pack(embedding: tuple[float, ...]) -> str:
 
 
 def _unpack(text: str) -> tuple[float, ...]:
-    raw = base64.b64decode(text)
+    # Strict: by default b64decode drops characters it does not know, and
+    # damaged text would come back as a shorter or empty embedding.
+    raw = base64.b64decode(text, validate=True)
+    if not raw or len(raw) % 4:
+        raise ValueError("not a sequence of 32-bit floats")
     return struct.unpack(f"<{len(raw) // 4}f", raw)
 
 
@@ -67,12 +71,35 @@ def _utc(moment: datetime) -> datetime:
     return moment
 
 
-def save_article(userspace: str, article: Article) -> bool:
-    """Keep an article for comparison until it can no longer link or merge."""
+def _words(value: object) -> dict[str, float]:
+    """The weighted words of a stored record, or ValueError if it is not that."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("words is not a mapping")
+    for word, weight in value.items():
+        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+            raise ValueError(f"the weight of {word!r} is not a number")
+    return value
+
+
+def save_article(
+    userspace: str, article: Article, now: Optional[datetime] = None
+) -> bool:
+    """Keep an article for comparison until it can no longer link or merge.
+
+    Its lifetime counts from when it was published, not from now: an article
+    that arrives late is kept only for what is left, and one already too old
+    to link or merge is not stored at all.
+    """
     client = get_redis_client()
     if client is None or not userspace:
         return False
     published = _utc(article.published)
+    now = _utc(now or datetime.now(timezone.utc))
+    remaining = int((published + ARTICLE_TTL - now).total_seconds())
+    if remaining <= 0:
+        return False
     record = json.dumps(
         {
             "published": published.isoformat(),
@@ -84,7 +111,7 @@ def save_article(userspace: str, article: Article) -> bool:
     try:
         client.setex(
             _article_key(userspace, article.id),
-            int(ARTICLE_TTL.total_seconds()),
+            min(remaining, int(ARTICLE_TTL.total_seconds())),
             record,
         )
         client.zadd(_window_key(userspace), {article.id: published.timestamp()})
@@ -112,9 +139,11 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
         return []
 
     articles = []
+    missing = []
     for article_id, record in zip(ids, records):
         if record is None:
-            continue  # expired between the two reads, or evicted
+            missing.append(article_id)  # expired early, or evicted
+            continue
         try:
             data = json.loads(record)
             articles.append(
@@ -123,11 +152,18 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
                     published=datetime.fromisoformat(data["published"]),
                     publisher=data["publisher"],
                     embedding=_unpack(data["embedding"]),
-                    words=data.get("words") or {},
+                    words=_words(data.get("words")),
                 )
             )
         except (ValueError, KeyError, TypeError, struct.error) as exc:
             logger.warning("Skipping a damaged grouping record %s: %s", article_id, exc)
+    if missing:
+        # The index has no lifetime of its own; without this it would keep
+        # the ids of evicted records until their scores age out.
+        try:
+            client.zrem(_window_key(userspace), *missing)
+        except Exception as exc:
+            logger.warning("Could not clean the grouping index: %s", exc)
     return articles
 
 

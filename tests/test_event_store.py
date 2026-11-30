@@ -53,6 +53,10 @@ class FakeRedis:
             if (s > lo if lo_open else s >= lo) and (s < hi if hi_open else s <= hi)
         ]
 
+    def zrem(self, key, *members):
+        for member in members:
+            self.sorted.get(key, {}).pop(member, None)
+
     def zremrangebyscore(self, key, low, high):
         for member in self.zrangebyscore(key, low, high):
             del self.sorted[key][member]
@@ -78,7 +82,7 @@ def _article(doc_id: str, hours_ago: float = 0, source: str = "yle.fi") -> Artic
 def test_an_article_comes_back_as_it_was_stored(redis) -> None:
     article = _article("a", hours_ago=2)
 
-    assert event_store.save_article(SPACE, article)
+    assert event_store.save_article(SPACE, article, now=NOW)
     (loaded,) = event_store.load_window(SPACE, now=NOW)
 
     assert loaded.id == "a"
@@ -90,17 +94,17 @@ def test_an_article_comes_back_as_it_was_stored(redis) -> None:
 
 
 def test_the_window_is_ordered_by_time_and_kept_per_userspace(redis) -> None:
-    event_store.save_article(SPACE, _article("new", hours_ago=1))
-    event_store.save_article(SPACE, _article("old", hours_ago=30))
-    event_store.save_article("another-userspace", _article("theirs"))
+    event_store.save_article(SPACE, _article("new", hours_ago=1), now=NOW)
+    event_store.save_article(SPACE, _article("old", hours_ago=30), now=NOW)
+    event_store.save_article("another-userspace", _article("theirs"), now=NOW)
 
     assert [a.id for a in event_store.load_window(SPACE, now=NOW)] == ["old", "new"]
 
 
 def test_an_article_expires_when_it_can_no_longer_link_or_merge(redis) -> None:
     lifetime = event_store.ARTICLE_TTL
-    event_store.save_article(SPACE, _article("a"))
-    event_store.save_article(SPACE, _article("too-old", hours_ago=1))
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+    event_store.save_article(SPACE, _article("too-old", hours_ago=1), now=NOW)
 
     assert redis.ttl[f"events:article:{SPACE}:a"] == int(lifetime.total_seconds())
     later = NOW + lifetime - timedelta(minutes=30)
@@ -111,7 +115,7 @@ def test_an_article_expires_when_it_can_no_longer_link_or_merge(redis) -> None:
 
 def test_a_record_that_has_expired_or_is_damaged_is_skipped(redis) -> None:
     for name in ("gone", "broken", "fine"):
-        event_store.save_article(SPACE, _article(name))
+        event_store.save_article(SPACE, _article(name), now=NOW)
     del redis.values[f"events:article:{SPACE}:gone"]
     redis.values[f"events:article:{SPACE}:broken"] = "{not json"
 
@@ -121,14 +125,18 @@ def test_a_record_that_has_expired_or_is_damaged_is_skipped(redis) -> None:
 def test_a_naive_time_is_taken_as_utc(redis) -> None:
     naive = Article("a", NOW.replace(tzinfo=None), "yle.fi", normalise([1.0, 0.0]), {})
 
-    event_store.save_article(SPACE, naive)
+    event_store.save_article(SPACE, naive, now=NOW)
 
     assert event_store.load_window(SPACE, now=NOW)[0].published == NOW
 
 
 def test_stored_articles_can_be_grouped(redis) -> None:
-    event_store.save_article(SPACE, _article("a", hours_ago=3, source="yle.fi"))
-    event_store.save_article(SPACE, _article("b", hours_ago=1, source="bbc.co.uk"))
+    event_store.save_article(
+        SPACE, _article("a", hours_ago=3, source="yle.fi"), now=NOW
+    )
+    event_store.save_article(
+        SPACE, _article("b", hours_ago=1, source="bbc.co.uk"), now=NOW
+    )
 
     groups = EventGroups()
     groups.add(event_store.load_window(SPACE, now=NOW))
@@ -182,3 +190,80 @@ def test_no_userspace_means_nothing_to_store_under(redis) -> None:
     assert event_store.save_article("", _article("a")) is False
     assert event_store.load_window("", now=NOW) == []
     assert redis.values == {}
+
+
+def test_the_lifetime_counts_from_publication_not_from_storing(redis) -> None:
+    lifetime = int(event_store.ARTICLE_TTL.total_seconds())
+
+    assert event_store.save_article(SPACE, _article("late", hours_ago=48), now=NOW)
+
+    assert redis.ttl[f"events:article:{SPACE}:late"] == lifetime - 48 * 3600
+
+
+def test_an_article_already_too_old_is_not_stored(redis) -> None:
+    hours = event_store.ARTICLE_TTL.total_seconds() / 3600 + 1
+
+    assert (
+        event_store.save_article(SPACE, _article("old", hours_ago=hours), now=NOW)
+        is False
+    )
+    assert redis.values == {} and redis.sorted == {}
+
+
+def test_an_article_dated_in_the_future_gets_the_full_lifetime_at_most(redis) -> None:
+    event_store.save_article(SPACE, _article("ahead", hours_ago=-5), now=NOW)
+
+    assert redis.ttl[f"events:article:{SPACE}:ahead"] == int(
+        event_store.ARTICLE_TTL.total_seconds()
+    )
+
+
+def test_a_missing_record_is_removed_from_the_index(redis) -> None:
+    event_store.save_article(SPACE, _article("evicted"), now=NOW)
+    event_store.save_article(SPACE, _article("kept"), now=NOW)
+    del redis.values[f"events:article:{SPACE}:evicted"]
+
+    event_store.load_window(SPACE, now=NOW)
+
+    assert list(redis.sorted[f"events:window:{SPACE}"]) == ["kept"]
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("words", []),
+        ("words", "storm"),
+        ("words", {"storm": "heavy"}),
+        ("words", {"storm": True}),
+        ("embedding", "!!!"),
+        ("embedding", ""),
+        ("embedding", "AAAAAAA="),  # five bytes: not whole 32-bit floats
+        ("published", "yesterday"),
+    ],
+)
+def test_a_record_with_a_damaged_field_is_skipped(redis, field, value) -> None:
+    import json
+
+    event_store.save_article(SPACE, _article("bad"), now=NOW)
+    event_store.save_article(SPACE, _article("good"), now=NOW)
+    key = f"events:article:{SPACE}:bad"
+    record = json.loads(redis.values[key])
+    record[field] = value
+    redis.values[key] = json.dumps(record)
+
+    loaded = event_store.load_window(SPACE, now=NOW)
+
+    assert [a.id for a in loaded] == ["good"]
+    EventGroups().add(loaded)  # what is returned can always be grouped
+
+
+def test_a_record_without_words_is_an_article_without_words(redis) -> None:
+    import json
+
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+    key = f"events:article:{SPACE}:a"
+    record = json.loads(redis.values[key])
+    del record["words"]
+    redis.values[key] = json.dumps(record)
+
+    assert event_store.load_window(SPACE, now=NOW)[0].words == {}
