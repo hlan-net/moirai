@@ -38,6 +38,10 @@ ARTICLE_TTL = LINK_WINDOW + GROUP_MAX_SPAN
 # Word weights are refitted about once a day; kept longer so that a missed
 # refit leaves week-old weights, which the comparison found nearly harmless.
 WEIGHTS_TTL = timedelta(days=14)
+# The length of an embedding of the model in tasks.event_embedding. Similarity
+# is a dot product, which would quietly compare only the first numbers of two
+# embeddings of different lengths, so every stored one must have this length.
+EMBEDDING_DIMENSIONS = 384
 
 
 def _article_key(userspace: str, article_id: str) -> str:
@@ -63,6 +67,8 @@ def _unpack(text: str) -> tuple[float, ...]:
     raw = base64.b64decode(text, validate=True)
     if not raw or len(raw) % 4:
         raise ValueError("not a sequence of 32-bit floats")
+    if len(raw) // 4 != EMBEDDING_DIMENSIONS:
+        raise ValueError(f"not an embedding of {EMBEDDING_DIMENSIONS} numbers")
     values = struct.unpack(f"<{len(raw) // 4}f", raw)
     if not all(math.isfinite(value) for value in values):
         # NaN compares false with everything: the article would stay in the
@@ -110,6 +116,14 @@ def save_article(
     """
     client = get_redis_client()
     if client is None or not userspace:
+        return False
+    if len(article.embedding) != EMBEDDING_DIMENSIONS:
+        logger.warning(
+            "Not storing article %s: its embedding has %s numbers, not %s",
+            article.id,
+            len(article.embedding),
+            EMBEDDING_DIMENSIONS,
+        )
         return False
     published = _utc(article.published)
     now = _utc(now or datetime.now(timezone.utc))

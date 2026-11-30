@@ -10,6 +10,20 @@ from tasks.event_groups import Article, EventGroups, WordWeights, normalise
 
 NOW = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
 SPACE = "23452b08-0000-4000-8000-000000000001"
+DIMENSIONS = event_store.EMBEDDING_DIMENSIONS
+
+
+def _embedding(*head: float) -> tuple[float, ...]:
+    """A unit embedding of the model's length that starts with the given numbers."""
+    return normalise(list(head) + [0.0] * (DIMENSIONS - len(head)))
+
+
+def _packed(*head: float) -> str:
+    import base64
+    import struct
+
+    values = list(head) + [0.0] * (DIMENSIONS - len(head))
+    return base64.b64encode(struct.pack(f"<{DIMENSIONS}f", *values)).decode()
 
 
 class FakeRedis:
@@ -74,7 +88,7 @@ def _article(doc_id: str, hours_ago: float = 0, source: str = "yle.fi") -> Artic
         id=doc_id,
         published=NOW - timedelta(hours=hours_ago),
         publisher=source,
-        embedding=normalise([1.0, 2.0, 3.0]),
+        embedding=_embedding(1.0, 2.0, 3.0),
         words={"storm": 0.6, "port": 0.8},
     )
 
@@ -123,7 +137,7 @@ def test_a_record_that_has_expired_or_is_damaged_is_skipped(redis) -> None:
 
 
 def test_a_naive_time_is_taken_as_utc(redis) -> None:
-    naive = Article("a", NOW.replace(tzinfo=None), "yle.fi", normalise([1.0, 0.0]), {})
+    naive = Article("a", NOW.replace(tzinfo=None), "yle.fi", _embedding(1.0), {})
 
     event_store.save_article(SPACE, naive, now=NOW)
 
@@ -238,8 +252,9 @@ def test_a_missing_record_is_removed_from_the_index(redis) -> None:
         ("embedding", "!!!"),
         ("embedding", ""),
         ("embedding", "AAAAAAA="),  # five bytes: not whole 32-bit floats
-        ("embedding", "AADAfwAAgD8="),  # NaN, 1.0
-        ("embedding", "AACAfwAAgD8="),  # infinity, 1.0
+        ("embedding", _packed(float("nan"), 1.0)),
+        ("embedding", _packed(float("inf"), 1.0)),
+        ("embedding", "AACAPwAAAEA="),  # two numbers: another model's length
         ("words", {"storm": float("nan")}),
         ("words", {"storm": float("inf")}),
         ("published", "yesterday"),
@@ -341,3 +356,16 @@ def test_weights_that_are_read_can_always_weight_a_text(redis) -> None:
 
     assert fitted_at == NOW
     assert weights.vector("Storm closes the port, new word")
+
+
+def test_an_embedding_of_another_length_is_not_stored(redis) -> None:
+    short = Article("a", NOW, "yle.fi", normalise([1.0, 2.0, 3.0]), {})
+
+    assert event_store.save_article(SPACE, short, now=NOW) is False
+    assert redis.values == {} and redis.sorted == {}
+
+
+def test_a_stored_embedding_keeps_the_models_length(redis) -> None:
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+
+    assert len(event_store.load_window(SPACE, now=NOW)[0].embedding) == DIMENSIONS
