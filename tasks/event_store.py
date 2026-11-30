@@ -184,6 +184,28 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
     return articles
 
 
+def _count(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("a count is not a whole number")
+    return value
+
+
+def _weights(data: object) -> WordWeights:
+    """The stored word weights, or ValueError if the record is not that.
+
+    Checked here so that damaged weights are refused when they are read and
+    not when a text is weighted with them, deep in ingestion.
+    """
+    if not isinstance(data, dict):
+        raise ValueError("the weights record is not a mapping")
+    frequency = data.get("document_frequency")
+    if not isinstance(frequency, dict):
+        raise ValueError("document_frequency is not a mapping")
+    for count in frequency.values():
+        _count(count)
+    return WordWeights(_count(data.get("document_count")), frequency)
+
+
 def save_weights(
     userspace: str, weights: WordWeights, fitted_at: Optional[datetime] = None
 ) -> bool:
@@ -210,7 +232,7 @@ def load_weights(userspace: str) -> Optional[tuple[WordWeights, datetime]]:
         if record is None:
             return None
         data = json.loads(record)
-        return WordWeights.from_dict(data), datetime.fromisoformat(data["fitted_at"])
+        return _weights(data), _utc(datetime.fromisoformat(data["fitted_at"]))
     except Exception as exc:
         logger.warning("Could not read the word weights: %s", exc)
         return None

@@ -294,3 +294,50 @@ def test_a_stored_time_without_an_offset_is_taken_as_utc(redis) -> None:
 
     assert {a.id: a.published for a in loaded} == {"a": NOW, "b": NOW}
     EventGroups().add(loaded)  # aware and naive times would not compare
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"document_frequency": []},
+        {"document_frequency": {"storm": "often"}},
+        {"document_frequency": {"storm": 1.5}},
+        {"document_frequency": {"storm": -1}},
+        {"document_frequency": {"storm": True}},
+        {"document_count": "many"},
+        {"document_count": None},
+        {"document_count": -3},
+        {"fitted_at": "last week"},
+        {"fitted_at": None},
+    ],
+)
+def test_damaged_word_weights_are_refused_when_read(redis, change) -> None:
+    import json
+
+    event_store.save_weights(SPACE, WordWeights.fit(["storm closes port"]), NOW)
+    key = f"events:weights:{SPACE}"
+    redis.values[key] = json.dumps({**json.loads(redis.values[key]), **change})
+
+    assert event_store.load_weights(SPACE) is None
+
+
+@pytest.mark.parametrize("record", ["[]", '"weights"', "{not json", "null"])
+def test_a_weights_record_of_the_wrong_shape_is_refused(redis, record) -> None:
+    redis.values[f"events:weights:{SPACE}"] = record
+
+    assert event_store.load_weights(SPACE) is None
+
+
+def test_weights_that_are_read_can_always_weight_a_text(redis) -> None:
+    import json
+
+    event_store.save_weights(SPACE, WordWeights.fit(["storm closes port"]), NOW)
+    key = f"events:weights:{SPACE}"
+    record = json.loads(redis.values[key])
+    record["fitted_at"] = "2026-11-30T12:00:00"  # no offset
+    redis.values[key] = json.dumps(record)
+
+    weights, fitted_at = event_store.load_weights(SPACE)
+
+    assert fitted_at == NOW
+    assert weights.vector("Storm closes the port, new word")
