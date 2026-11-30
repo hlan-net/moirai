@@ -8,6 +8,8 @@ of type ``message``), ``born_at``, ``passed_at``, ``longevity`` and the status
 import os
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 os.environ.setdefault("ADMIN_PASSWORD", "test_password")
 os.environ.setdefault(
     "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
@@ -272,9 +274,11 @@ def test_the_api_removes_a_member_of_an_issue_not_yet_renamed() -> None:
         g.user_role = "admin"
         return True, ""
 
+    request, uri = _CouchDB(OLD).patch()
     with (
+        request,
+        uri,
         patch("api.auth.verify_request_auth", side_effect=as_admin),
-        patch("api.routes.fetch_from_couchdb", return_value=dict(OLD)),
         patch("api.routes.update_couchdb_doc", return_value=True) as write,
     ):
         res = app.test_client().delete(
@@ -288,6 +292,35 @@ def test_the_api_removes_a_member_of_an_issue_not_yet_renamed() -> None:
 
 
 # --- the readers that see an Issue not yet renamed (#408) ------------------------
+
+
+class _CouchDB:
+    """CouchDB below ``api.db``, holding Issues as stored: what a reader sees."""
+
+    def __init__(self, *docs: dict) -> None:
+        self.docs = {d["_id"]: dict(d) for d in docs}
+        self.finds: list[dict] = []
+
+    def __call__(self, method, url, json=None, **kwargs):
+        response = MagicMock(status_code=200)
+        if url.endswith("/_find"):
+            self.finds.append(json)
+            response.json.return_value = {"docs": list(self.docs.values())}
+        elif url.endswith("/_all_docs"):
+            rows = [{"doc": dict(d)} for d in self.docs.values()]
+            response.json.return_value = {"rows": rows}
+        else:
+            doc = self.docs.get(url.rsplit("/", 1)[1])
+            response.status_code = 200 if doc else 404
+            response.json.return_value = dict(doc) if doc else {}
+        return response
+
+    def patch(self):
+        return (
+            patch("api.db._request", side_effect=self),
+            patch("api.db.get_couchdb_uri", return_value="http://db/"),
+        )
+
 
 OLD_EVENT = {
     "_id": "ev-1",
@@ -313,7 +346,8 @@ OLD_EVENT = {
 def test_the_grouping_reads_an_event_not_yet_renamed_with_the_new_names() -> None:
     from tasks.event_issues import CouchIssues, is_untouched
 
-    with patch("tasks.event_issues.query_couchdb", return_value=[dict(OLD_EVENT)]):
+    request, uri = _CouchDB(OLD_EVENT).patch()
+    with request, uri:
         (found,) = CouchIssues().find(USERSPACE, init.datetime.datetime(2026, 11, 1))
 
     assert found["title"] == found["event"]["title"] == "Storm"
@@ -328,8 +362,10 @@ def test_the_grouping_keeps_the_title_of_an_event_not_yet_renamed() -> None:
         members = latest["members"] + [{"type": "article", "id": "https://b.x/2"}]
         return {"members": members, "event": {**latest["event"]}}
 
+    request, uri = _CouchDB(OLD_EVENT).patch()
     with (
-        patch("tasks.event_issues.fetch_from_couchdb", return_value=dict(OLD_EVENT)),
+        request,
+        uri,
         patch("tasks.event_issues.update_couchdb_doc", return_value=True) as write,
     ):
         assert CouchIssues().update("ev-1", add_one)
@@ -350,9 +386,11 @@ def test_the_issue_list_answers_with_the_new_names() -> None:
     )
     from main import app
 
+    request, uri = _CouchDB(OLD).patch()
     with (
+        request,
+        uri,
         patch("api.routes.check_public_read_access", return_value=True),
-        patch("api.routes.query_couchdb", return_value=[dict(OLD)]),
     ):
         listed = app.test_client().get("/api/issues").get_json()
 
@@ -378,9 +416,49 @@ def test_each_round_of_the_scheduler_loop_renames() -> None:
         patch.object(scheduler, "rename_issue_fields") as rename,
         patch.object(scheduler.time, "sleep", side_effect=Stop),
     ):
-        try:
+        # The mocked sleep ends the loop after its first round.
+        with pytest.raises(Stop):
             scheduler.scheduler_loop(600)
-        except Stop:
-            pass
 
     rename.assert_called_once_with()
+
+
+def test_the_mythology_page_answers_with_the_new_names() -> None:
+    from main import app
+
+    db = _CouchDB(OLD)
+    request, uri = db.patch()
+    with request, uri, patch("api.routes.count_docs", return_value=1):
+        body = app.test_client().get("/api/mythology").get_json()
+
+    (find,) = db.finds
+    asked = find["fields"]
+    assert {"logos", "premises", "longevity", "born_at"} <= set(asked)
+    (issue,) = body["public_issues"]
+    assert (issue["title"], issue["kind"], issue["status"]) == (
+        "Storm",
+        "trend",
+        "closed",
+    )
+    assert issue["members_count"] == 3
+    assert issue["created_at"] == OLD["born_at"]
+
+
+def test_only_the_issues_database_is_read_with_the_new_names() -> None:
+    from api import db as api_db
+
+    article = {"_id": "a1", "title": "T", "logos": "not an Issue field here"}
+    couch = _CouchDB(OLD, article)
+    request, uri = couch.patch()
+    with request, uri:
+        issue = api_db.fetch_from_couchdb("issues", "i1")
+        (by_id,) = [
+            d for d in api_db.fetch_docs_by_ids("issues", ["i1"]) if d["_id"] == "i1"
+        ]
+        read_article = api_db.fetch_from_couchdb("articles", "a1")
+        api_db.query_couchdb("articles", {}, fields=["title"])
+
+    assert issue["title"] == "Storm" and "logos" not in issue
+    assert read_article == article
+    assert couch.finds[-1]["fields"] == ["title"]  # not widened for articles
+    assert by_id["kind"] == "trend"

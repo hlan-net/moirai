@@ -61,7 +61,6 @@ from api.issue_fields import (
     MEMBERS,
     TITLE,
     article_member,
-    rename_issue,
 )
 from tasks.event_groups import Article, EventGroups, normalise
 from tasks.event_store import pack_embedding
@@ -493,9 +492,8 @@ class CouchIssues:
             raise RuntimeError(
                 f"{len(found)} event Issues in the window: more than can be read"
             )
-        # With the new field names, even if written by a pod of the previous
-        # release and not yet renamed (#408).
-        return [rename_issue(doc) or doc for doc in found]
+        # api.db reads an Issue not yet renamed with the new names (#408).
+        return found
 
     def create(self, doc: dict) -> bool:
         try:
@@ -516,9 +514,8 @@ class CouchIssues:
                 latest = fetch_from_couchdb("issues", issue_id)
                 if not isinstance(latest, dict) or "_rev" not in latest:
                     return False
-                # Not yet renamed (#408): changed and written back with the
-                # new names, so the grouping's title and the members stay.
-                latest = rename_issue(latest) or latest
+                # An Issue not yet renamed is read with the new names
+                # (api.db, #408) and so written back whole with them.
                 updates = change(dict(latest))
                 if updates is None:
                     return False

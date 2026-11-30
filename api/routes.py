@@ -72,7 +72,6 @@ from api.issue_fields import (
     article_member,
     kind_of,
     new_issue,
-    rename_issue,
 )
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
@@ -764,8 +763,7 @@ def _all_issues(selector: dict) -> list[dict]:
             limit=ISSUE_LIST_PAGE,
             raise_on_error=True,
         )
-        # With the new names even if not yet renamed in the database (#408).
-        issues.extend(rename_issue(doc) or doc for doc in page)
+        issues.extend(page)
         if len(page) < ISSUE_LIST_PAGE:
             return issues
         after = page[-1]["_id"]
@@ -847,8 +845,6 @@ def get_issue(issue_id):
     # An issue of a userspace the caller may not use is reported as missing.
     if not issue or not _may_read_issue(issue):
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
-    # With the new names even if not yet renamed in the database (#408).
-    issue = rename_issue(issue) or issue
     if request.args.get("expand") == "issues":
         issue["nested_issues"] = _nested_issue_summaries(issue)
     return jsonify(issue)
@@ -892,9 +888,7 @@ def _nested_issue_summaries(issue: dict) -> list[dict]:
     children = query_couchdb(
         "issues", selector={"_id": {MONGO_IN: held_ids}}, limit=len(held_ids)
     )
-    children_by_id = {
-        child.get("_id"): rename_issue(child) or child for child in children
-    }
+    children_by_id = {child.get("_id"): child for child in children}
 
     summaries = []
     for held_id in held_ids:
@@ -940,9 +934,8 @@ def remove_issue_member(issue_id):
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404)
-    # Written with the old names by a pod of the previous release and not yet
-    # renamed (#408): the whole document is written back with the new names.
-    issue = rename_issue(issue) or issue
+    # Read with the new names even if stored with the old (api/db.py, #408),
+    # so the whole document is written back with the new names.
 
     members = issue.get(MEMBERS)
     if not isinstance(members, list):
@@ -995,6 +988,7 @@ def get_mythology():
             "status",
             CREATED_AT,
             MEMBERS,
+            # The old names too, for an Issue not yet renamed (#408).
         ],
     )
 
@@ -1557,10 +1551,7 @@ def search_issues_endpoint():
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
 
-    issues = [
-        rename_issue(doc) or doc
-        for doc in query_couchdb("issues", selector=selector, limit=limit)
-    ]
+    issues = query_couchdb("issues", selector=selector, limit=limit)
 
     results = []
     for issue in issues:
