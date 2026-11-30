@@ -74,12 +74,12 @@ def _weights_key(userspace: str) -> str:
     return f"events:weights:{userspace}"
 
 
-def _pack(embedding: tuple[float, ...]) -> str:
+def pack_embedding(embedding: tuple[float, ...]) -> str:
     """An embedding as base64 of 32-bit floats: a quarter of its JSON size."""
     return base64.b64encode(struct.pack(f"<{len(embedding)}f", *embedding)).decode()
 
 
-def _unpack(text: str) -> tuple[float, ...]:
+def unpack_embedding(text: str) -> tuple[float, ...]:
     # Strict: by default b64decode drops characters it does not know, and
     # damaged text would come back as a shorter or empty embedding.
     raw = base64.b64decode(text, validate=True)
@@ -152,7 +152,7 @@ def save_article(
         {
             "published": published.isoformat(),
             "publisher": article.publisher,
-            "embedding": _pack(article.embedding),
+            "embedding": pack_embedding(article.embedding),
             "words": dict(article.words),
         }
     )
@@ -199,7 +199,7 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
                     id=article_id,
                     published=_utc(datetime.fromisoformat(data["published"])),
                     publisher=_publisher(data["publisher"]),
-                    embedding=_unpack(data["embedding"]),
+                    embedding=unpack_embedding(data["embedding"]),
                     words=_words(data.get("words")),
                 )
             )
