@@ -24,12 +24,12 @@ from typing import Iterable, Mapping, Optional
 
 import requests
 
-from api.db import fetch_docs_by_ids
+from api.db import fetch_docs_by_ids, query_couchdb
+from api.db_constants import ARTICLE_SEARCH_INDEX
 from api.db_config import get_couchdb_uri
 from api.extensions import get_redis_client
 from api.userspace_ops import get_default_userspace
 from tasks import event_issues, event_store
-from tasks.cleanup_task import iter_doc_pages
 from tasks.event_embedding import article_text, embed_article, embedding_enabled
 from tasks.event_groups import Article, WordWeights, publisher
 from tasks.sections import STREAM_CACHE_KEYS
@@ -38,6 +38,11 @@ logger = logging.getLogger(__name__)
 
 # Word weights are fitted again when they are older than this.
 WEIGHTS_MAX_AGE = timedelta(hours=24)
+# What they are fitted from: the articles of this long, this many at most.
+# The comparison of #378 fitted them from a month of articles.
+WEIGHTS_CORPUS_AGE = timedelta(days=30)
+WEIGHTS_CORPUS_ARTICLES = 40000
+WEIGHTS_QUERY_SECONDS = 120
 # Articles taken from the changes feed in one round.
 BATCH = 100
 # After this many rounds that could not be completed the batch is passed
@@ -76,13 +81,30 @@ def _is_article(doc: Mapping) -> bool:
     )
 
 
-def fit_weights(userspace: str) -> Optional[WordWeights]:
-    """Word weights from every stored article of the userspace, or None."""
-    texts = []
-    for page in iter_doc_pages("articles"):
-        for doc in page:
-            if _is_article(doc) and _userspace(doc) == userspace:
-                texts.append(article_text(doc.get("title"), doc.get("summary")))
+def fit_weights(now: datetime) -> Optional[WordWeights]:
+    """Word weights from the stored articles of the last weeks, or None.
+
+    Read from the search index, which holds title and summary, so no
+    article document is loaded; bounded in time and in number. Not limited
+    to a userspace: the index does not hold it, and how rare a word is in
+    the news is much the same for everyone.
+    """
+    try:
+        rows = query_couchdb(
+            "articles",
+            selector={"published": {"$gte": (now - WEIGHTS_CORPUS_AGE).isoformat()}},
+            sort=[{"published": "desc"}],
+            fields=["title", "summary"],
+            limit=WEIGHTS_CORPUS_ARTICLES,
+            use_index=ARTICLE_SEARCH_INDEX,
+            timeout=WEIGHTS_QUERY_SECONDS,
+            retry=False,
+            raise_on_error=True,
+        )
+    except Exception as exc:
+        logger.warning("Could not read articles to fit word weights from: %s", exc)
+        return None
+    texts = [article_text(row.get("title"), row.get("summary")) for row in rows]
     if not texts:
         return None
     return WordWeights.fit(texts)
@@ -98,7 +120,7 @@ def current_weights(userspace: str, now: datetime) -> Optional[WordWeights]:
     if stored is not None and now - stored[1] <= WEIGHTS_MAX_AGE:
         return stored[0]
     started = time.monotonic()
-    fitted = fit_weights(userspace)
+    fitted = fit_weights(now)
     if fitted is None:
         logger.warning("No articles to fit word weights from; using the old ones")
         return stored[0] if stored is not None else None
@@ -178,41 +200,27 @@ def _new_articles(
 
 
 def group_userspace(userspace: str, docs: list[Mapping], now: datetime) -> bool:
-    """Group the new articles of one userspace; False when to try again."""
+    """Group the new articles of one userspace; False when to try again.
+
+    Before a new article is stored it is put on the waiting list. From then
+    on it is grouped again by every run until a run completes, whatever
+    fails in between, so a round that is given up or passed over loses
+    nothing: the store shows the article as known, and the list as not done.
+    """
     new = _new_articles(userspace, docs, now)
     if new is None:
         return False
-    if not new:
-        return True
     with event_store.grouping_lock(userspace) as held:
         if not held:
             logger.warning("The grouping of %s is held by another run", userspace)
             return False
-        for article in new:
-            if not event_store.save_article(userspace, article, now):
-                return False
         try:
-            issues = event_issues.CouchIssues().find(
-                userspace, now - event_store.ARTICLE_TTL
-            )
-            # The new articles are read back with the rest, so what is
-            # grouped is what the next run will read.
-            window = event_store.load_window(userspace, now)
-            again = event_store.load_waiting(userspace) | {a.id for a in new}
-            groups = event_issues.load_groups(window, issues, again)
-            groups.add([a for a in window if a.id in again])
-            outcome = event_issues.sync(
-                userspace, groups, issues, _sources, event_issues.CouchIssues(), now
-            )
+            outcome = _group(userspace, new, now)
         except Exception as exc:
-            # The articles are stored; they are not new the next time, so
-            # they wait with the others.
             logger.warning("Could not group the articles of %s: %s", userspace, exc)
-            event_store.save_waiting(
-                userspace, event_store.load_waiting(userspace) | {a.id for a in new}
-            )
-            return True
-        event_store.save_waiting(userspace, outcome.waiting)
+            return False
+    if outcome is None:
+        return True
     if outcome.written:
         _invalidate_stream_cache()
     logger.info(
@@ -224,6 +232,39 @@ def group_userspace(userspace: str, docs: list[Mapping], now: datetime) -> bool:
         len(outcome.waiting),
     )
     return True
+
+
+def _group(
+    userspace: str, new: list[Article], now: datetime
+) -> Optional[event_issues.Outcome]:
+    """One run under the lock; None when there was nothing to group.
+
+    Raises when Redis or CouchDB fails: a read that failed must not be taken
+    for an empty answer, which would make Issues a second time.
+    """
+    waiting = event_store.load_waiting(userspace, strict=True)
+    again = waiting | {article.id for article in new}
+    if not again:
+        return None
+    if new:
+        if not event_store.save_waiting(userspace, again):
+            raise event_store.StoreUnavailable("the waiting list was not saved")
+        for article in new:
+            if not event_store.save_article(userspace, article, now):
+                raise event_store.StoreUnavailable(f"{article.id} was not stored")
+    issues = event_issues.CouchIssues().find(userspace, now - event_store.ARTICLE_TTL)
+    # The new articles are read back with the rest, so what is grouped is
+    # what the next run will read.
+    window = event_store.load_window(userspace, now, strict=True)
+    groups = event_issues.load_groups(window, issues, again)
+    groups.add([article for article in window if article.id in again])
+    outcome = event_issues.sync(
+        userspace, groups, issues, _sources, event_issues.CouchIssues(), now
+    )
+    # If this fails the longer list stays, and its articles are only grouped
+    # once more than needed.
+    event_store.save_waiting(userspace, outcome.waiting)
+    return outcome
 
 
 def group_articles(docs: Iterable[Mapping], now: Optional[datetime] = None) -> bool:
@@ -267,8 +308,8 @@ class EventGroupWorker(threading.Thread):
             res = requests.get(self._seq_url, timeout=10)
             if res.status_code == 200:
                 return res.json().get("value", "now")
-        except (requests.exceptions.RequestException, ValueError) as exc:
-            logger.error("EventGroupWorker: could not load last_seq: %s", exc)
+        except (requests.exceptions.RequestException, ValueError):
+            logger.exception("EventGroupWorker: could not load last_seq")
         return "now"
 
     def _save_seq(self, seq: str) -> None:
@@ -280,8 +321,8 @@ class EventGroupWorker(threading.Thread):
             res = requests.put(self._seq_url, json=doc, timeout=10)
             if res.status_code not in (200, 201):
                 logger.error("EventGroupWorker: last_seq not saved: %s", res.text)
-        except (requests.exceptions.RequestException, ValueError) as exc:
-            logger.error("EventGroupWorker: could not save last_seq: %s", exc)
+        except (requests.exceptions.RequestException, ValueError):
+            logger.exception("EventGroupWorker: could not save last_seq")
 
     def process_changes(self) -> None:
         """One round: long-poll the feed, group what it shows, move on."""
@@ -301,8 +342,8 @@ class EventGroupWorker(threading.Thread):
                 time.sleep(10)
                 return
             data = response.json()
-        except (requests.exceptions.RequestException, ValueError) as exc:
-            logger.error("EventGroupWorker: changes feed error: %s", exc)
+        except (requests.exceptions.RequestException, ValueError):
+            logger.exception("EventGroupWorker: changes feed error")
             time.sleep(5)
             return
 

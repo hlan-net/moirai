@@ -70,8 +70,8 @@ def world():
         patch("tasks.event_worker.embed_article", side_effect=embed) as model,
         patch("tasks.event_worker.fetch_docs_by_ids", side_effect=by_ids),
         patch(
-            "tasks.event_worker.iter_doc_pages",
-            side_effect=lambda db: iter([list(articles.values())]),
+            "tasks.event_worker.query_couchdb",
+            side_effect=lambda db, **query: list(articles.values()),
         ) as pages,
         patch("tasks.event_worker.get_default_userspace", return_value=SPACE),
         patch("tasks.event_issues.CouchIssues", return_value=couch),
@@ -101,10 +101,8 @@ def test_two_publishers_on_one_event_become_an_issue(world) -> None:
     (issue,) = world.couch.issues()
     assert issue["userspace"] == SPACE
     assert issue["logos"] == "Storm"
-    assert [m["publisher"] for m in issue["event"]["articles"]] == [
-        "yle.fi",
-        "bbc.co.uk",
-    ]
+    publishers = [m["publisher"] for m in issue["event"]["articles"]]
+    assert publishers == ["yle.fi", "bbc.co.uk"]
     assert [p["id"] for p in issue["premises"]] == [
         "https://www.yle.fi/a",
         "https://www.bbc.co.uk/b",
@@ -263,17 +261,103 @@ def test_while_another_run_holds_the_lock_the_batch_is_tried_again(world) -> Non
     assert event_store.stored_ids(SPACE, ["a"]) == {"a"}
 
 
-def test_articles_whose_grouping_failed_wait_and_are_grouped_later(world) -> None:
+def test_articles_whose_grouping_failed_are_grouped_when_tried_again(world) -> None:
+    a, b = _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2)
     world.couch.find_fails = True
-    assert _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2)) is True
+    assert _arrive(world, a, b) is False
     assert world.couch.issues() == []
+    # Stored, so no longer new; on the list, so not forgotten.
+    assert event_store.stored_ids(SPACE, ["a", "b"]) == {"a", "b"}
     assert event_store.load_waiting(SPACE) == {"a", "b"}
 
     world.couch.find_fails = False
-    _arrive(world, _doc("x", "hs.fi", 1, title="Vote"))  # an unrelated article
+    assert _arrive(world, a, b) is True  # the same batch, tried again
 
     (issue,) = world.couch.issues()
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b"]
+    assert event_store.load_waiting(SPACE) == set()
+
+
+def test_articles_of_a_batch_that_was_passed_over_are_grouped_later(world) -> None:
+    world.couch.find_fails = True
+    _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2))
+
+    world.couch.find_fails = False
+    _arrive(world, _doc("x", "hs.fi", 1, title="Vote"))  # the feed has moved on
+
+    (issue,) = world.couch.issues()
+    assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b"]
+
+
+class Flaky(FakeRedis):
+    """A Redis whose named command fails while the test says so."""
+
+    failing = ""
+
+    def __getattribute__(self, name):
+        if name == object.__getattribute__(self, "failing"):
+            raise ConnectionError(f"redis is away at {name}")
+        return object.__getattribute__(self, name)
+
+
+@pytest.mark.parametrize("command", ["mget", "zrangebyscore", "get", "set"])
+def test_a_redis_that_fails_in_the_middle_loses_nothing(world, command) -> None:
+    flaky = Flaky()
+    with (
+        patch("tasks.event_store.get_redis_client", return_value=flaky),
+        patch("tasks.event_worker.get_redis_client", return_value=flaky),
+    ):
+        _arrive(world, _doc("a", "yle.fi", 3))  # weights fitted, one article in
+        b = _doc("b", "bbc.co.uk", 2)
+        flaky.failing = command
+
+        assert _arrive(world, b) is False
+        assert world.couch.issues() == []  # no Issue from a half-read window
+
+        flaky.failing = ""
+        assert _arrive(world, b) is True
+
+    (issue,) = world.couch.issues()
+    assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b"]
+
+
+def test_a_waiting_list_that_cannot_be_read_is_not_written_over(world) -> None:
+    event_store.save_waiting(SPACE, ["earlier"])
+    flaky = Flaky()
+    flaky.values, flaky.ttl, flaky.sorted = (
+        world.redis.values,
+        world.redis.ttl,
+        world.redis.sorted,
+    )
+    flaky.failing = "get"
+
+    with patch("tasks.event_store.get_redis_client", return_value=flaky):
+        # Weights cannot be read either, so they are fitted; then the list fails.
+        assert _arrive(world, _doc("a", "yle.fi", 3)) is False
+
+    assert event_store.load_waiting(SPACE) == {"earlier"}
+
+
+def test_the_list_that_stays_when_it_cannot_be_shortened_is_the_longer_one(
+    world,
+) -> None:
+    saves = []
+    real = event_store.save_waiting
+
+    def save(userspace, ids):
+        saves.append(set(ids))
+        return real(userspace, ids) if len(saves) == 1 else False
+
+    with patch("tasks.event_store.save_waiting", side_effect=save):
+        done = _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2))
+
+    assert done is True
+    assert saves == [{"a", "b"}, set()]
+    assert len(world.couch.issues()) == 1
+    assert event_store.load_waiting(SPACE) == {"a", "b"}  # grouped once more, no harm
+
+    _arrive(world, _doc("x", "hs.fi", 1, title="Vote"))
+    assert len(world.couch.issues()) == 1
     assert event_store.load_waiting(SPACE) == set()
 
 
@@ -300,6 +384,7 @@ def test_weights_are_fitted_once_and_then_read_from_the_store(world) -> None:
     weights, fitted_at = event_store.load_weights(SPACE)
     assert fitted_at == NOW
     assert weights.document_count == 1  # "a" was the only article then
+    assert "a" in world.articles
 
 
 def test_weights_are_fitted_again_when_a_day_old(world) -> None:
@@ -312,19 +397,30 @@ def test_weights_are_fitted_again_when_a_day_old(world) -> None:
     assert event_store.load_weights(SPACE)[0].document_count == 2
 
 
-def test_weights_are_fitted_from_the_articles_of_the_userspace_only(world) -> None:
-    world.articles["elsewhere"] = _doc("elsewhere", "svt.se", userspace=OTHER)
-    world.articles["_design/x"] = {"_id": "_design/x"}
-
+def test_weights_are_fitted_from_a_bounded_read_of_the_search_index(world) -> None:
     _arrive(world, _doc("a", "yle.fi", 3))
 
-    assert event_store.load_weights(SPACE)[0].document_count == 1
+    (call,) = world.pages.call_args_list
+    assert call.args == ("articles",)
+    query = call.kwargs
+    since = (NOW - event_worker.WEIGHTS_CORPUS_AGE).isoformat()
+    assert query["selector"] == {"published": {"$gte": since}}
+    assert query["fields"] == ["title", "summary"]  # both are in the index
+    assert query["use_index"] == "idx_search_text"
+    assert query["limit"] == event_worker.WEIGHTS_CORPUS_ARTICLES
+    assert query["raise_on_error"] is True
+
+
+def test_a_failed_read_gives_no_new_weights(world) -> None:
+    world.pages.side_effect = RuntimeError("CouchDB is away")
+
+    assert event_worker.fit_weights(NOW) is None
 
 
 def test_old_weights_are_used_when_a_new_fit_cannot_be_made(world) -> None:
     old = WordWeights.fit(["storm closes port"])
     event_store.save_weights(SPACE, old, NOW - timedelta(days=3))
-    world.pages.side_effect = lambda db: iter([])
+    world.pages.side_effect = lambda db, **query: []
 
     weights = event_worker.current_weights(SPACE, NOW)
 
@@ -332,7 +428,7 @@ def test_old_weights_are_used_when_a_new_fit_cannot_be_made(world) -> None:
 
 
 def test_without_any_weights_the_batch_is_tried_again(world) -> None:
-    world.pages.side_effect = lambda db: iter([])
+    world.pages.side_effect = lambda db, **query: []
 
     assert event_worker.group_articles([_doc("a", "yle.fi", 3)], NOW) is False
 

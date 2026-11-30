@@ -20,7 +20,8 @@ import pytest
 import redis as redis_library
 import requests
 
-from tasks import event_store, event_worker
+from api.db_constants import ARTICLE_SEARCH_INDEX, ARTICLE_SEARCH_INDEX_FIELDS
+from tasks import event_store, event_worker, init
 from tasks.event_groups import normalise
 
 COUCHDB = os.environ.get("EVENT_ISSUES_TEST_COUCHDB_URI", "")
@@ -56,11 +57,19 @@ def space():
     with (
         patch("api.db.get_couchdb_uri", return_value=COUCHDB),
         patch("tasks.event_worker.get_couchdb_uri", return_value=COUCHDB),
-        patch("tasks.cleanup_task.get_couchdb_uri", return_value=COUCHDB),
+        patch("tasks.init.get_couchdb_uri", return_value=COUCHDB),
+        patch("tasks.init.ensure_db"),
         patch("tasks.event_store.get_redis_client", return_value=client),
         patch("tasks.event_worker.get_redis_client", return_value=client),
         patch("tasks.event_worker.embed_article", return_value=STORM),
     ):
+        # The word weights are read from the search index, as start-up makes it.
+        init.create_index(
+            "articles",
+            ARTICLE_SEARCH_INDEX_FIELDS,
+            ARTICLE_SEARCH_INDEX,
+            ddoc=ARTICLE_SEARCH_INDEX,
+        )
         yield userspace
     for db in ("articles", "issues"):
         for doc in _find(db, userspace):
@@ -77,6 +86,7 @@ def _store_article(userspace: str, name: str, host: str, hours_ago: float) -> st
         "_id": f"{userspace}-{name}",
         "title": f"Storm closes the port ({host})",
         "summary": "<p>Ships wait at sea.</p>",
+        "content": "",
         "link": f"https://www.{host}/{name}",
         "feed_url": f"https://www.{host}/rss",
         "published": (NOW - timedelta(hours=hours_ago)).isoformat(),
@@ -111,7 +121,9 @@ def test_articles_from_the_feed_become_an_issue_in_couchdb(space) -> None:
         "https://www.bbc.co.uk/b",
     ]
     assert event_store.stored_ids(space, [first, second]) == {first, second}
-    assert event_store.load_weights(space) is not None
+    weights, _fitted_at = event_store.load_weights(space)
+    assert weights.document_count >= 2  # read from the search index
+    assert weights.document_frequency["storm"] >= 2
     assert event_store.load_waiting(space) == set()
 
     # A third article, and the first one written to again (as an annotation is).

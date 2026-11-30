@@ -551,9 +551,12 @@ def test_the_lock_is_held_inside_and_free_after(redis) -> None:
 
 
 def test_the_lock_is_freed_when_the_run_fails(redis) -> None:
-    with pytest.raises(ValueError):
+    def run() -> None:
         with event_store.grouping_lock(SPACE):
             raise ValueError("the run broke")
+
+    with pytest.raises(ValueError):
+        run()
 
     assert redis.held == set()
 
@@ -575,3 +578,48 @@ def test_no_lock_without_redis_or_when_it_fails() -> None:
     with patch("tasks.event_store.get_redis_client", return_value=broken):
         with event_store.grouping_lock(SPACE) as held:
             assert held is False
+
+
+# --- telling "unknown" from "nothing" -----------------------------------------
+
+
+def test_strict_reads_answer_as_usual_when_redis_works(redis) -> None:
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+    event_store.save_waiting(SPACE, ["a"])
+
+    assert [a.id for a in event_store.load_window(SPACE, NOW, strict=True)] == ["a"]
+    assert event_store.load_waiting(SPACE, strict=True) == {"a"}
+    assert event_store.load_window("empty", NOW, strict=True) == []
+    assert event_store.load_waiting("empty", strict=True) == set()
+
+
+def test_strict_reads_raise_without_redis() -> None:
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_window(SPACE, NOW, strict=True)
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_waiting(SPACE, strict=True)
+
+
+@pytest.mark.parametrize("command", ["zremrangebyscore", "zrangebyscore", "mget"])
+def test_a_strict_read_of_the_window_raises_when_redis_fails(redis, command) -> None:
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+
+    with patch.object(redis, command, side_effect=ConnectionError("away")):
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_window(SPACE, NOW, strict=True)
+        relaxed = event_store.load_window(SPACE, NOW)
+
+    assert relaxed == []
+
+
+def test_a_strict_read_of_the_waiting_list_raises_when_redis_fails(redis) -> None:
+    with patch.object(redis, "get", side_effect=ConnectionError("away")):
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_waiting(SPACE, strict=True)
+
+
+def test_a_damaged_waiting_record_is_empty_even_when_strict(redis) -> None:
+    redis.values[f"events:waiting:{SPACE}"] = "{not json"
+
+    assert event_store.load_waiting(SPACE, strict=True) == set()

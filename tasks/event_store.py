@@ -69,6 +69,10 @@ return removed
 """
 
 
+class StoreUnavailable(RuntimeError):
+    """Redis is missing or failing, where a caller asked to be told."""
+
+
 def _article_key(userspace: str, article_id: str) -> str:
     return f"events:article:{userspace}:{article_id}"
 
@@ -184,10 +188,19 @@ def save_article(
         return False
 
 
-def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]:
-    """The stored articles young enough to link or merge, oldest first."""
+def load_window(
+    userspace: str, now: Optional[datetime] = None, strict: bool = False
+) -> list[Article]:
+    """The stored articles young enough to link or merge, oldest first.
+
+    When Redis is missing or failing the answer is empty, as when nothing is
+    stored. With ``strict`` that raises ``StoreUnavailable`` instead, for a
+    caller that would do harm by taking "unknown" for "nothing".
+    """
     client = get_redis_client()
     if client is None or not userspace:
+        if strict:
+            raise StoreUnavailable("no Redis to read the stored articles from")
         return []
     now = _utc(now or datetime.now(timezone.utc))
     oldest = (now - ARTICLE_TTL).timestamp()
@@ -199,6 +212,8 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
         records = client.mget([_article_key(userspace, i) for i in ids])
     except Exception as exc:
         logger.warning("Could not read the articles stored for grouping: %s", exc)
+        if strict:
+            raise StoreUnavailable(str(exc)) from exc
         return []
 
     articles = []
@@ -338,17 +353,29 @@ def save_waiting(userspace: str, article_ids: Iterable[str]) -> bool:
         return False
 
 
-def load_waiting(userspace: str) -> set[str]:
-    """The articles the last run left waiting; empty when there are none."""
+def load_waiting(userspace: str, strict: bool = False) -> set[str]:
+    """The articles the last run left waiting; empty when there are none.
+
+    Empty also when Redis is missing or failing, unless ``strict``, which
+    then raises ``StoreUnavailable``: a caller that writes the list back
+    must not take "unknown" for "none".
+    """
     client = get_redis_client()
     if client is None or not userspace:
+        if strict:
+            raise StoreUnavailable("no Redis to read the waiting articles from")
         return set()
     try:
         record = client.get(_waiting_key(userspace))
-        ids = json.loads(record) if record else []
     except Exception as exc:
         logger.warning("Could not read the articles that wait for an Issue: %s", exc)
+        if strict:
+            raise StoreUnavailable(str(exc)) from exc
         return set()
+    try:
+        ids = json.loads(record) if record else []
+    except ValueError:
+        ids = None  # a damaged record: nothing can be read from it
     if not isinstance(ids, list):
         return set()
     return {i for i in ids if isinstance(i, str)}
