@@ -6,6 +6,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Stream: the side column scrolls as one
+In the side column an article's summary, or an issue's description and articles, had its own area above the conversation, up to 45 % of the column's height, and the conversation scrolled in what was left. The text now opens the conversation and the two scroll as one area, from the column's header down to the message field, as the stream does beside it (`SubjectChat.vue` takes the text as its slot). Only the conversation is the live region. A stored conversation opens at its end, as before, so the summary is then above it; a new subject starts from the top. Headings in an answer are the size of the column's text.
+
 ### Event groups: new articles about one event become an Issue (#378, off by default)
 The articles about one event from different publishers, across languages, are to form an event group, shown as a flag on the Stream page. The parts below are in and wired into the worker, behind a switch that is off by default, so the application behaves as before until it is switched on. There is no flag on the Stream page yet. `tasks/event_groups.py` holds the rules a comparison on a month of stored articles arrived at (recorded in #378): two articles are linked by an embedding of title and summary together with their weighted word overlap, and links form groups that only ever grow, under conditions that keep neighbouring events apart. `tasks/event_embedding.py` computes the embedding with a small multilingual model (`paraphrase-multilingual-MiniLM-L12-v2`, run by `fastembed` on ONNX). It is off unless `EVENT_EMBEDDING_ENABLED` is true, and the model is downloaded at first use into `EMBEDDING_MODEL_DIR`, not built into the image. `fastembed` is a new dependency of the image (with `onnxruntime` and `numpy`).
 
