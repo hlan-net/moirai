@@ -53,8 +53,11 @@ class FakeDb:
         self.docs[doc["_id"]] = {**doc, "_rev": "1-a"}
         return True
 
-    def update(self, issue_id: str, updates: dict) -> bool:
+    def update(self, issue_id: str, change) -> bool:
         if "update" in self.fail or issue_id not in self.docs:
+            return False
+        updates = change(dict(self.docs[issue_id]))
+        if updates is None:
             return False
         self.docs[issue_id].update(updates)
         return True
@@ -100,15 +103,18 @@ def test_a_group_of_two_publishers_becomes_an_issue() -> None:
 
     (issue,) = db.issues()
     assert issue["_id"] == issue_id(SPACE, "a")
-    assert issue["type"] == "issue" and issue["userspace"] == SPACE
+    assert issue["type"] == "issue"
+    assert issue["userspace"] == SPACE
     assert issue["origin"] == ORIGIN
-    assert issue["longevity"] == "transient" and issue["status"] == "active"
+    assert issue["longevity"] == "transient"
+    assert issue["status"] == "active"
     assert issue["public"] is False
-    assert issue["born_at"] == NOW.isoformat() and issue["passed_at"] is None
+    assert issue["born_at"] == NOW.isoformat()
+    assert issue["passed_at"] is None
     assert issue["logos"] == "Title of a"  # the earliest article names it
     assert issue["premises"] == [
-        {"type": "article", "id": "https://news.example/a"},
-        {"type": "article", "id": "https://news.example/b"},
+        {"type": "message", "id": "https://news.example/a"},
+        {"type": "message", "id": "https://news.example/b"},
     ]
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b"]
     assert issue["event"]["articles"][1] == {
@@ -154,12 +160,14 @@ def test_markup_in_a_title_does_not_reach_the_issue() -> None:
     sync(SPACE, groups, [], sources, db, now=NOW)
 
     logos = db.issues()[0]["logos"]
-    assert "<" not in logos and logos.startswith("alert(1)Storm closes port")
+    assert "<" not in logos
+    assert logos.startswith("alert(1)Storm closes port")
     assert len(logos) == event_issues.LOGOS_CHARS
 
 
 def test_the_issue_id_is_fixed_by_userspace_and_first_article() -> None:
-    assert issue_id(SPACE, "a") == issue_id(SPACE, "a")
+    again = issue_id(SPACE, "a")
+    assert issue_id(SPACE, "a") == again
     assert issue_id(SPACE, "a") != issue_id(SPACE, "b")
     assert issue_id(SPACE, "a") != issue_id("other", "a")
     assert issue_id(SPACE, "a/b c").replace("-", "").isalnum()
@@ -173,7 +181,8 @@ def test_a_group_whose_article_has_no_link_waits() -> None:
     only_a = sync(
         SPACE, groups, [], lambda ids: {"a": Source("https://x/a", "A")}, db, now=NOW
     )
-    assert db.issues() == [] and only_a.waiting == {"a", "b"}
+    assert db.issues() == []
+    assert only_a.waiting == {"a", "b"}
 
     sync(SPACE, groups, [], _sources(), db, now=NOW)
     assert len(db.issues()) == 1
@@ -237,7 +246,8 @@ def test_what_a_person_changed_is_kept_when_articles_are_added() -> None:
     _run(db, [a, b], [_article("c", "hs.fi", 1)])
 
     (issue,) = db.issues()
-    assert issue["logos"] == "The storm" and issue["description"] == "Mine"
+    assert issue["logos"] == "The storm"
+    assert issue["description"] == "Mine"
     assert issue["longevity"] == "temporal"
     assert [p["id"] for p in issue["premises"]] == [
         "https://news.example/a",
@@ -252,7 +262,8 @@ def test_a_failed_write_is_made_again_by_the_next_run() -> None:
     a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 1)
     db.fail = {"create"}
     first = _run(db, [a], [b])
-    assert db.issues() == [] and first.waiting == {"a", "b"}
+    assert db.issues() == []
+    assert first.waiting == {"a", "b"}
 
     # Without the waiting articles the group would be gone: nothing is new.
     db.fail = set()
@@ -278,7 +289,8 @@ def test_groups_are_loaded_as_the_issues_have_them() -> None:
 
     assert groups.group_of("a") == groups.group_of("b") == "a"
     assert groups.group_of("x") == "x"
-    assert groups.is_flagged("a") and not groups.is_flagged("x")
+    assert groups.is_flagged("a")
+    assert not groups.is_flagged("x")
 
 
 def test_an_issue_that_lost_an_article_from_the_window_is_closed() -> None:
@@ -292,7 +304,8 @@ def test_an_issue_that_lost_an_article_from_the_window_is_closed() -> None:
     assert groups.group_of("b") is None
     outcome = _run(db, [b], [_article("c", "hs.fi", 0.5)])
 
-    assert outcome == event_issues.Outcome() and db.issues() == before
+    assert outcome == event_issues.Outcome()
+    assert db.issues() == before
 
 
 @pytest.mark.parametrize(
@@ -357,7 +370,8 @@ def test_an_issue_a_person_took_over_stays_when_groups_merge() -> None:
 
     assert merged == [(issue_id(SPACE, "a"), issue_id(SPACE, "c"))]
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "c") and issue["status"] == "eternal"
+    assert issue["_id"] == issue_id(SPACE, "c")
+    assert issue["status"] == "eternal"
     assert len(issue["event"]["articles"]) == 5
 
 
@@ -375,7 +389,8 @@ def test_two_issues_that_people_took_over_both_stay() -> None:
     stays, gone = db.docs[issue_id(SPACE, "a")], db.docs[issue_id(SPACE, "c")]
     assert len(stays["event"]["articles"]) == 5
     assert gone["event"]["merged_into"] == issue_id(SPACE, "a")
-    assert gone["longevity"] == "temporal" and len(gone["premises"]) == 2
+    assert gone["longevity"] == "temporal"
+    assert len(gone["premises"]) == 2
     # The merged one is no longer a group, and the next run reports nothing.
     assert load_groups(window + [e], db.issues()).group_of("c") == "a"
     assert _run(db, window + [e], []) == event_issues.Outcome()
@@ -389,12 +404,14 @@ def test_nothing_is_retired_when_the_issue_that_stays_cannot_be_written() -> Non
     e = _article("e", "dr.dk", 1, BRIDGE)
     outcome = _run(db, window, [e])
 
-    assert outcome.merged == () and outcome.waiting == {"a", "b", "c", "d", "e"}
+    assert outcome.merged == ()
+    assert outcome.waiting == {"a", "b", "c", "d", "e"}
     assert len(db.issues()) == 2
 
     db.fail = set()
     again = _run(db, window + [e], [], again=outcome.waiting)
-    assert len(again.merged) == 1 and again.waiting == frozenset()
+    assert len(again.merged) == 1
+    assert again.waiting == frozenset()
     assert len(db.issues()[0]["event"]["articles"]) == 5
 
 
@@ -422,17 +439,14 @@ def test_a_group_that_is_not_kept_as_an_issue_waits() -> None:
 
     outcome = _run(db, [a], [b])
 
-    assert db.issues() == [] and outcome.waiting == {"a", "b"}
+    assert db.issues() == []
+    assert outcome.waiting == {"a", "b"}
 
 
 def test_an_untouched_issue_is_one_the_grouping_may_delete() -> None:
-    issue = {
-        "origin": ORIGIN,
-        "event": {},
-        "longevity": "transient",
-        "status": "active",
-        "public": False,
-    }
+    db = FakeDb()
+    _run(db, [_article("a", "yle.fi", 3)], [_article("b", "bbc.co.uk", 1)])
+    (issue,) = db.issues()
 
     assert is_untouched(issue)
     for change in (
@@ -440,8 +454,79 @@ def test_an_untouched_issue_is_one_the_grouping_may_delete() -> None:
         {"status": "eternal"},
         {"public": True},
         {"origin": None},
+        {"logos": "The storm"},
+        {"description": "What happened at the port"},
+        {"premises": issue["premises"] + [{"type": "message", "id": "https://own"}]},
+        {"premises": None},
     ):
-        assert not is_untouched({**issue, **change})
+        assert not is_untouched({**issue, **change}), change
+
+
+@pytest.mark.parametrize(
+    "change", [{"logos": "The storm"}, {"description": "Mine"}], ids=["name", "text"]
+)
+def test_an_issue_a_person_only_renamed_or_described_is_not_deleted(change) -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id(SPACE, "a")]["born_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id(SPACE, "c")].update(change)  # the one that would have gone
+
+    merged = _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
+
+    assert merged == [(issue_id(SPACE, "a"), issue_id(SPACE, "c"))]
+    (issue,) = db.issues()
+    assert issue["_id"] == issue_id(SPACE, "c")
+    assert {**issue, **change} == issue
+    assert len(issue["event"]["articles"]) == 5
+
+
+# --- a write by someone else between the read and the write -------------------
+
+
+def test_an_update_does_not_drop_what_another_worker_added() -> None:
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
+    c, other = _article("c", "hs.fi", 1), _article("other", "svt.se", 1.5)
+    _run(db, [a], [b])
+    issues = db.issues()  # this run reads the Issue here
+    groups = load_groups([a, b], issues)
+    groups.add([c])
+    _run(db, [a, b], [other])  # another worker adds an article meanwhile
+
+    outcome = sync(SPACE, groups, issues, _sources(), db, now=NOW)
+
+    assert outcome.waiting == {"a", "b", "c"}  # left alone, to be grouped again
+    (issue,) = db.issues()
+    assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "other"]
+
+    _run(db, [a, b, other, c], [], again=outcome.waiting)
+    (issue,) = db.issues()
+    assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "other", "c"]
+    assert len(issue["premises"]) == 4
+
+
+def test_an_update_keeps_a_premise_a_person_added_meanwhile() -> None:
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
+    _run(db, [a], [b])
+    issues = db.issues()
+    groups = load_groups([a, b], issues)
+    groups.add([_article("c", "hs.fi", 1)])
+    doc = db.docs[issue_id(SPACE, "a")]
+    doc["premises"] = doc["premises"] + [{"type": "message", "id": "https://own"}]
+    doc["logos"] = "The storm"
+
+    sync(SPACE, groups, issues, _sources(), db, now=NOW)
+
+    (issue,) = db.issues()
+    assert [p["id"] for p in issue["premises"]] == [
+        "https://news.example/a",
+        "https://news.example/b",
+        "https://own",
+        "https://news.example/c",
+    ]
+    assert issue["logos"] == "The storm"
+    assert issue["event"]["logos"] == "Title of a"  # the grouping's own name
 
 
 # --- CouchDB ------------------------------------------------------------------
@@ -455,7 +540,8 @@ def test_the_issues_of_the_window_are_asked_of_couchdb() -> None:
 
     assert q.call_args.args == ("issues",)
     selector = q.call_args.kwargs["selector"]
-    assert selector["origin"] == ORIGIN and selector["type"] == "issue"
+    assert selector["origin"] == ORIGIN
+    assert selector["type"] == "issue"
     assert {"userspace": SPACE} in selector["$or"]
     assert selector["event.last_published"] == {"$gte": since.isoformat()}
     assert q.call_args.kwargs["raise_on_error"] is True
@@ -467,26 +553,96 @@ def test_couchdb_writes_answer_false_when_they_fail() -> None:
 
     with (
         patch("tasks.event_issues.store_to_couchdb", side_effect=RuntimeError("409")),
-        patch("tasks.event_issues.update_couchdb_doc_safe", return_value=False),
+        patch("tasks.event_issues.fetch_from_couchdb", side_effect=OSError("away")),
         patch("tasks.event_issues.delete_from_couchdb", side_effect=OSError("away")),
     ):
-        assert couch.create(doc) is False
-        assert couch.update("i", {"event": {}}) is False
-        assert couch.delete(doc) is False
+        created = couch.create(doc)
+        updated = couch.update("i", lambda latest: {"event": {}})
+        deleted = couch.delete(doc)
+
+    assert (created, updated, deleted) == (False, False, False)
 
 
 def test_couchdb_writes_go_to_the_issues_database() -> None:
     couch = event_issues.CouchIssues()
-    doc = {"_id": "i", "_rev": "1-a"}
+    doc = {"_id": "i", "_rev": "1-a", "logos": "Storm"}
 
     with (
         patch("tasks.event_issues.store_to_couchdb") as store,
-        patch("tasks.event_issues.update_couchdb_doc_safe", return_value=True) as upd,
+        patch("tasks.event_issues.fetch_from_couchdb", return_value=dict(doc)),
+        patch("tasks.event_issues.update_couchdb_doc", return_value=True) as put,
         patch("tasks.event_issues.delete_from_couchdb", return_value=True) as delete,
     ):
-        assert couch.create(doc) and couch.update("i", {"event": {}})
-        assert couch.delete(doc)
+        created = couch.create(doc)
+        updated = couch.update("i", lambda latest: {"event": {"n": 1}})
+        deleted = couch.delete(doc)
 
+    assert (created, updated, deleted) == (True, True, True)
     store.assert_called_once_with("issues", doc)
-    upd.assert_called_once_with("issues", "i", {"event": {}})
+    put.assert_called_once_with("issues", "i", {**doc, "event": {"n": 1}})
     delete.assert_called_once_with("issues", "i", "1-a")
+
+
+def test_a_refused_couchdb_update_is_made_again_on_the_latest_version() -> None:
+    couch = event_issues.CouchIssues()
+    versions = [
+        {"_id": "i", "_rev": "1-a", "premises": ["x"]},
+        {"_id": "i", "_rev": "2-b", "premises": ["x", "someone's"]},
+    ]
+
+    def add(latest: dict) -> dict:
+        return {"premises": latest["premises"] + ["mine"]}
+
+    with (
+        patch("tasks.event_issues.fetch_from_couchdb", side_effect=versions),
+        patch(
+            "tasks.event_issues.update_couchdb_doc", side_effect=[False, True]
+        ) as put,
+    ):
+        updated = couch.update("i", add)
+
+    assert updated is True
+    assert put.call_args_list[1].args[2] == {
+        "_id": "i",
+        "_rev": "2-b",
+        "premises": ["x", "someone's", "mine"],
+    }
+
+
+def test_a_couchdb_update_gives_up_after_a_few_refusals() -> None:
+    couch = event_issues.CouchIssues()
+    doc = {"_id": "i", "_rev": "1-a"}
+
+    with (
+        patch("tasks.event_issues.fetch_from_couchdb", return_value=doc) as fetch,
+        patch("tasks.event_issues.update_couchdb_doc", return_value=False),
+    ):
+        updated = couch.update("i", lambda latest: {"event": {}})
+
+    assert updated is False
+    assert fetch.call_count == event_issues.UPDATE_ATTEMPTS
+
+
+@pytest.mark.parametrize("latest", [None, [], {"_id": "i"}])
+def test_a_couchdb_update_of_a_missing_issue_is_not_written(latest) -> None:
+    with (
+        patch("tasks.event_issues.fetch_from_couchdb", return_value=latest),
+        patch("tasks.event_issues.update_couchdb_doc") as put,
+    ):
+        updated = event_issues.CouchIssues().update("i", lambda doc: {"event": {}})
+
+    assert updated is False
+    put.assert_not_called()
+
+
+def test_a_couchdb_update_that_the_change_declines_is_not_written() -> None:
+    doc = {"_id": "i", "_rev": "1-a"}
+
+    with (
+        patch("tasks.event_issues.fetch_from_couchdb", return_value=doc),
+        patch("tasks.event_issues.update_couchdb_doc") as put,
+    ):
+        updated = event_issues.CouchIssues().update("i", lambda latest: None)
+
+    assert updated is False
+    put.assert_not_called()

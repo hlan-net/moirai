@@ -20,6 +20,8 @@ Its ``premises`` name the members by link, as the premises of other Issues
 do. What a person reads and may change (``logos``, ``description``,
 ``longevity``, ``status``, ``public``) is set once, when the Issue is made,
 and not written again: later runs only add premises and renew ``event``.
+A write is made against the latest version of the Issue, so that what a
+person or another worker wrote meanwhile is not overwritten.
 
 The rules take the database as an argument (``IssueDb``), so they can be
 tested without one; ``CouchIssues`` is the one that writes to CouchDB.
@@ -38,9 +40,10 @@ import bleach
 
 from api.db import (
     delete_from_couchdb,
+    fetch_from_couchdb,
     query_couchdb,
     store_to_couchdb,
-    update_couchdb_doc_safe,
+    update_couchdb_doc,
 )
 from tasks.event_groups import Article, EventGroups, normalise
 from tasks.event_store import pack_embedding
@@ -51,6 +54,7 @@ ORIGIN = "event_group"
 LOGOS_CHARS = 200
 # More event Issues than this in one window would be a fault somewhere else.
 FIND_LIMIT = 5000
+UPDATE_ATTEMPTS = 3
 
 
 @dataclass(frozen=True)
@@ -61,14 +65,20 @@ class Source:
     title: str = ""
 
 
+# From the latest version of an Issue, the fields to write, or None to leave
+# it: the Issue may have changed since this run read it.
+Change = Callable[[dict], Optional[dict]]
+
+
 class IssueDb(Protocol):
     """The writes this module makes; ``CouchIssues`` is the real one."""
 
     def create(self, doc: dict) -> bool:
         """Store a new Issue; False when its id is taken or the write fails."""
 
-    def update(self, issue_id: str, updates: dict) -> bool:
-        """Merge fields into an Issue."""
+    def update(self, issue_id: str, change: "Change") -> bool:
+        """Merge into the latest version of an Issue the fields ``change``
+        gives for it; False when ``change`` gives None or the write fails."""
 
     def delete(self, issue: dict) -> bool:
         """Delete an Issue."""
@@ -91,14 +101,23 @@ def is_event_issue(issue: Mapping) -> bool:
 def is_untouched(issue: Mapping) -> bool:
     """Is the Issue still as the grouping made it, and so its to remove?
 
-    A person who lengthens an Event, seals it or publishes it has taken it
-    over. The grouping still adds articles to it but never deletes it.
+    A person who renames an Event, describes it, lengthens it, seals it,
+    publishes it or gives it a premise of their own has taken it over. The
+    grouping still adds articles to it but never deletes it.
     """
+    if not is_event_issue(issue):
+        return False
+    event = issue["event"]
+    premises = issue.get("premises")
+    links = {a.get("link") for a in event.get("articles") or [] if isinstance(a, dict)}
     return (
-        is_event_issue(issue)
-        and issue.get("longevity") == "transient"
+        issue.get("longevity") == "transient"
         and issue.get("status") == "active"
         and not issue.get("public")
+        and not issue.get("description")
+        and issue.get("logos") == event.get("logos")
+        and isinstance(premises, list)
+        and all(isinstance(p, dict) and p.get("id") in links for p in premises)
     )
 
 
@@ -171,9 +190,11 @@ def _logos(title: str) -> str:
     return bleach.clean(title or "", tags=[], strip=True).strip()[:LOGOS_CHARS]
 
 
-def _event(members: list[Article], links: Mapping[str, str]) -> dict:
+def _event(members: list[Article], links: Mapping[str, str], logos: str) -> dict:
     members = sorted(members, key=lambda a: (a.published, a.id))
     return {
+        # The name the grouping gave; a different ``logos`` is a person's.
+        "logos": logos,
         "articles": [
             {
                 "id": a.id,
@@ -189,17 +210,19 @@ def _event(members: list[Article], links: Mapping[str, str]) -> dict:
     }
 
 
-def _premises(existing: object, event: Mapping) -> list[dict]:
-    """The premises there are, then a premise for each member not yet named."""
-    premises = (
-        [p for p in existing if isinstance(p, dict)]
-        if isinstance(existing, list)
-        else []
-    )
+def _premises(existing: Optional[list], event: Mapping) -> list[dict]:
+    """The premises there are, then a premise for each member not yet named.
+
+    Of type ``message``, as the stream and the article queries expect of a
+    premise that names an article by its link.
+    """
+    premises = []
+    if isinstance(existing, list):
+        premises = [p for p in existing if isinstance(p, dict)]
     named = {p.get("id") for p in premises}
     for article in event["articles"]:
         if article["link"] not in named:
-            premises.append({"type": "article", "id": article["link"]})
+            premises.append({"type": "message", "id": article["link"]})
             named.add(article["link"])
     return premises
 
@@ -281,55 +304,82 @@ def sync(
     found = sources(unknown) if unknown else {}
     links.update({i: s.link for i, s in found.items() if s.link})
 
+    titles = {i: s.title for i, s in found.items()}
     merged: list[tuple[str, str]] = []
     waiting: set[str] = set()
     for group_id, members in sorted(several.items()):
         ids = {a.id for a in members}
+        gone = None
         if group_id not in flagged:
-            waiting |= ids
-            continue
-        if not ids <= links.keys():
+            pass  # not one to keep as an Issue
+        elif not ids <= links.keys():
             logger.warning("Event group %s waits: an article has no link", group_id)
+        else:
+            stored = {
+                issue["_id"]: issue
+                for a in members
+                for issue in issues_of_article.get(a.id, ())
+            }
+            gone = _store(userspace, members, links, titles, stored, db, now)
+        if gone is None:
             waiting |= ids
-            continue
-        event = _event(members, links)
-        stored = {
-            issue["_id"]: issue
-            for a in members
-            for issue in issues_of_article.get(a.id, ())
-        }
-        if not stored:
-            first = event["articles"][0]["id"]
-            title = found[first].title if first in found else ""
-            if not _create(userspace, event, title, db, now):
-                waiting |= ids
-            continue
-
-        stays = _survivor(list(stored.values()))
-        if set(_member_ids(stays)) != ids:
-            updates = {"premises": _premises(stays.get("premises"), event)}
-            updates["event"] = event
-            if not db.update(stays["_id"], updates):
-                logger.warning("Could not update the event Issue %s", stays["_id"])
-                waiting |= ids
-                continue  # the others keep their articles until this succeeds
-        for gone in stored.values():
-            if gone["_id"] == stays["_id"]:
-                continue
-            if _retire(gone, stays["_id"], db):
-                merged.append((gone["_id"], stays["_id"]))
+        else:
+            merged += gone
     return Outcome(tuple(merged), frozenset(waiting))
 
 
-def _create(
-    userspace: str, event: dict, title: str, db: IssueDb, now: datetime
-) -> bool:
-    doc = {
+def _store(
+    userspace: str,
+    members: list[Article],
+    links: Mapping[str, str],
+    titles: Mapping[str, str],
+    stored: Mapping[str, Mapping],
+    db: IssueDb,
+    now: datetime,
+) -> Optional[list[tuple[str, str]]]:
+    """Write one group; the Issues that merged, or None when it must wait."""
+    ids = {a.id for a in members}
+    if not stored:
+        first = min(members, key=lambda a: (a.published, a.id)).id
+        event = _event(members, links, _logos(titles.get(first, "")))
+        if db.create(_new_issue(userspace, event, now)):
+            return []
+        logger.warning("Could not store the event Issue of the group of %s", first)
+        return None
+
+    stays = _survivor(list(stored.values()))
+    if set(_member_ids(stays)) != ids:
+
+        def add_members(latest: dict) -> Optional[dict]:
+            # Another worker may have written since this run read the Issue.
+            # If it added an article this run does not know, the run's own
+            # picture is the stale one: leave the Issue and group again.
+            if not _is_live(latest) or set(_member_ids(latest)) - ids:
+                return None
+            event = _event(members, links, latest["event"].get("logos", ""))
+            return {
+                "premises": _premises(latest.get("premises"), event),
+                "event": event,
+            }
+
+        if not db.update(stays["_id"], add_members):
+            logger.warning("Could not update the event Issue %s", stays["_id"])
+            return None  # the others keep their articles until this succeeds
+
+    merged = []
+    for gone in stored.values():
+        if gone["_id"] != stays["_id"] and _retire(gone, stays["_id"], db):
+            merged.append((gone["_id"], stays["_id"]))
+    return merged
+
+
+def _new_issue(userspace: str, event: dict, now: datetime) -> dict:
+    return {
         "_id": issue_id(userspace, event["articles"][0]["id"]),
         "type": "issue",
         "userspace": userspace,
         "origin": ORIGIN,
-        "logos": _logos(title),
+        "logos": event["logos"],
         "description": "",
         "premises": _premises([], event),
         "longevity": "transient",
@@ -339,19 +389,25 @@ def _create(
         "passed_at": None,
         "event": event,
     }
-    if db.create(doc):
-        return True
-    logger.warning("Could not store the event Issue %s", doc["_id"])
-    return False
 
 
 def _retire(issue: Mapping, into: str, db: IssueDb) -> bool:
+    """Remove an Issue whose group merged into that of another.
+
+    Deleted when untouched. The delete names the version this run read, so
+    it is refused if a person has changed the Issue meanwhile; the next run
+    then sees the change and only marks the Issue.
+    """
     if is_untouched(issue):
         done = db.delete(dict(issue))
     else:
-        done = db.update(
-            issue["_id"], {"event": {**issue["event"], "merged_into": into}}
-        )
+
+        def mark(latest: dict) -> Optional[dict]:
+            if not is_event_issue(latest):
+                return None
+            return {"event": {**latest["event"], "merged_into": into}}
+
+        done = db.update(issue["_id"], mark)
     if not done:
         logger.warning("Could not retire the event Issue %s", issue["_id"])
     return done
@@ -386,12 +442,25 @@ class CouchIssues:
             logger.info("Event Issue %s was not stored: %s", doc.get("_id"), exc)
             return False
 
-    def update(self, issue_id: str, updates: dict) -> bool:
+    def update(self, issue_id: str, change: Change) -> bool:
+        """Write what ``change`` gives for the latest version of the Issue.
+
+        The write names that version; when another write got in between it
+        is refused, and the latest version is read and changed again.
+        """
         try:
-            return bool(update_couchdb_doc_safe("issues", issue_id, updates))
+            for _ in range(UPDATE_ATTEMPTS):
+                latest = fetch_from_couchdb("issues", issue_id)
+                if not isinstance(latest, dict) or "_rev" not in latest:
+                    return False
+                updates = change(dict(latest))
+                if updates is None:
+                    return False
+                if update_couchdb_doc("issues", issue_id, {**latest, **updates}):
+                    return True
         except Exception as exc:
             logger.warning("Event Issue %s was not updated: %s", issue_id, exc)
-            return False
+        return False
 
     def delete(self, issue: dict) -> bool:
         try:
