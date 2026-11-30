@@ -39,7 +39,9 @@ ARTICLE_SEARCH_GAPS_SELECTOR = {
 # for every page of articles. A view answers it from an index, by the links
 # of the page; without it CouchDB reads every Issue to test its premises,
 # which grows with the Events the grouping makes. The value is what the
-# stream shows of an Issue, so no Issue document is loaded.
+# stream shows of an Issue, so no Issue document is loaded: for an Event of
+# the grouping also its mark (`origin`) and how many publishers report it
+# (`sources`, null for other Issues).
 ISSUE_MEMBERS_DESIGN_DOC = "members"
 ISSUE_MEMBERS_VIEW = "by_member"
 ISSUE_MEMBERS_VIEWS = {
@@ -47,10 +49,22 @@ ISSUE_MEMBERS_VIEWS = {
         "map": """
 function (doc) {
   if (!Array.isArray(doc.premises)) { return; }
+  var publishers = {};
+  var sources = null;
+  if (doc.event && Array.isArray(doc.event.articles)) {
+    doc.event.articles.forEach(function (article) {
+      if (article && typeof article.publisher === 'string') {
+        publishers[article.publisher] = true;
+      }
+    });
+    sources = Object.keys(publishers).length;
+  }
   var summary = {
     logos: doc.logos || null,
     longevity: doc.longevity || null,
-    status: doc.status || null
+    status: doc.status || null,
+    origin: doc.origin || null,
+    sources: sources
   };
   var seen = {};
   doc.premises.forEach(function (premise) {

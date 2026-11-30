@@ -5,7 +5,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
-import type { Article, IssueRef } from '../utils/article'
+import { EVENT_GROUP_ORIGIN, automaticNote, type Article, type IssueRef } from '../utils/article'
 import { isValidUrl } from '../utils/formatters'
 import type { SubjectRef } from '../utils/streamSubject'
 
@@ -16,6 +16,9 @@ interface Issue {
   longevity?: string
   status?: string
   premises?: { type?: string; id?: string }[]
+  // An Event of the event grouping (#378) and its articles' publishers.
+  origin?: string
+  event?: { articles?: { publisher?: string }[] }
   // With ?expand=issues: the issues this one holds, e.g. the events of a trend.
   nested_issues?: { id: string; logos?: string; longevity?: string; article_links: string[] }[]
 }
@@ -81,6 +84,16 @@ const heading = computed(() => {
   if (props.subject.type === 'article') return props.article?.title || 'Article'
   if (issue.value) return issue.value.logos || 'Untitled'
   return issueState.value === 'loading' ? 'Loading…' : 'Not available'
+})
+
+// An Event of the grouping says so, with how many publishers report it: the
+// grouping is wrong about one time in seven, and the mark is what tells.
+const automatic = computed(() => issue.value?.origin === EVENT_GROUP_ORIGIN)
+const automaticText = computed(() => {
+  const publishers = new Set(
+    (issue.value?.event?.articles || []).map((article) => article.publisher).filter(Boolean)
+  )
+  return `${automaticNote(publishers.size || undefined)}. The grouping can be wrong.`
 })
 
 const kindLabel = computed(() => {
@@ -191,6 +204,9 @@ onMounted(() => closeButton.value?.focus())
     <!-- An event or a trend -->
     <template v-else-if="subject.type === 'issue' && issue">
       <div class="side-body">
+        <p v-if="automatic" class="side-meta" data-testid="automatic-event">
+          {{ automaticText }}
+        </p>
         <p v-if="issue.description" class="side-text">{{ issue.description }}</p>
         <p v-else class="side-text muted">No description yet.</p>
         <div v-if="nestedIssues.length" class="side-refs">

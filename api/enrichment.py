@@ -113,6 +113,8 @@ def _summary_of_row(row):
         "logos": value.get("logos"),
         "longevity": value.get("longevity"),
         "status": value.get("status"),
+        "origin": value.get("origin"),
+        "sources": value.get("sources"),
     }
 
 
@@ -210,7 +212,26 @@ def _issue_summary(issue):
         "logos": issue.get("logos"),
         "longevity": issue.get("longevity"),
         "status": issue.get("status"),
+        "origin": issue.get("origin"),
+        "sources": _source_count(issue),
     }
+
+
+def _source_count(issue):
+    """How many publishers report an Event of the grouping; None for others.
+
+    The same count as the members view makes (``ISSUE_MEMBERS_VIEWS``).
+    """
+    event = issue.get("event")
+    if not isinstance(event, dict) or not isinstance(event.get("articles"), list):
+        return None
+    return len(
+        {
+            article["publisher"]
+            for article in event["articles"]
+            if isinstance(article, dict) and isinstance(article.get("publisher"), str)
+        }
+    )
 
 
 def _article_links_by_issue(issues):

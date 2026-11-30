@@ -38,6 +38,12 @@ const STREAM = `<?xml version="1.0" encoding="UTF-8"?>
       <category domain="event" moirai:id="ev-2">Budget talks</category>
       <category domain="event" moirai:id="ev-3">Coalition row</category>`
     )}
+    ${item(
+      'Storm Warning',
+      'storm',
+      `
+      <category domain="event" moirai:id="ev-auto" moirai:origin="event_group" moirai:sources="3">Storm hits the coast</category>`
+    )}
   </channel>
 </rss>`
 
@@ -64,6 +70,29 @@ const ISSUES: Record<string, object> = {
       { type: 'message', id: 'https://example.com/derby' },
       { type: 'message', id: 'javascript:alert(1)' },
     ],
+  },
+  // An Event of the event grouping (#378): three publishers, four articles.
+  'ev-auto': {
+    _id: 'ev-auto',
+    logos: 'Storm hits the coast',
+    description: '',
+    longevity: 'transient',
+    status: 'active',
+    origin: 'event_group',
+    premises: [
+      { type: 'message', id: 'https://example.com/storm' },
+      { type: 'message', id: 'https://news.example/storm' },
+      { type: 'message', id: 'https://news.example/storm-later' },
+      { type: 'message', id: 'https://uutiset.example/myrsky' },
+    ],
+    event: {
+      articles: [
+        { id: 'a1', publisher: 'example.com' },
+        { id: 'a2', publisher: 'news.example' },
+        { id: 'a3', publisher: 'news.example' },
+        { id: 'a4', publisher: 'uutiset.example' },
+      ],
+    },
   },
   // A trend holds events, not articles: its articles come through them.
   'tr-1': {
@@ -403,4 +432,38 @@ test('a message is not sent to another subject chosen while its session is creat
   expect(calls.chatBodies).toEqual([])
   expect(calls.saved).toEqual([])
   await expect(panel(page).getByText('About the derby')).toHaveCount(0)
+})
+
+test('an automatic event shows its sources on the flag and says it was grouped', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/#/stream')
+  await expect(page.getByRole('link', { name: 'Storm Warning' })).toBeVisible()
+
+  // The flag carries the number of publishers; another event's flag has none.
+  const flag = page.getByRole('button', {
+    name: 'Open the event of Storm Warning, reported by 3 sources',
+  })
+  await expect(flag).toHaveText('3')
+  await expect(page.getByRole('button', { name: 'Open the event of Derby Result' })).toHaveText('')
+
+  // The popover says it was grouped automatically.
+  await flag.hover()
+  await expect(page.getByRole('tooltip')).toContainText(
+    'Storm hits the coast · 3 sources · grouped automatically'
+  )
+
+  // The side column says so too, and that the grouping can be wrong.
+  await flag.click()
+  await expect(panel(page).getByRole('heading', { name: 'Storm hits the coast' })).toBeVisible()
+  await expect(panel(page).getByTestId('automatic-event')).toHaveText(
+    '3 sources · grouped automatically. The grouping can be wrong.'
+  )
+  await expect(panel(page).getByText('4 articles')).toBeVisible()
+
+  // A hand-made event carries no such mark.
+  await page.getByRole('button', { name: 'Open the event of Derby Result' }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
+  await expect(panel(page).getByTestId('automatic-event')).toHaveCount(0)
 })

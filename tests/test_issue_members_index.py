@@ -52,6 +52,8 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
                 "logos": "Storm",
                 "longevity": "transient",
                 "status": "active",
+                "origin": None,
+                "sources": None,
             }
         ],
         B: [
@@ -60,6 +62,8 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
                 "logos": "Storm",
                 "longevity": "transient",
                 "status": "active",
+                "origin": None,
+                "sources": None,
             }
         ],
     }
@@ -223,3 +227,57 @@ def test_a_view_request_that_cannot_be_made_answers_none() -> None:
         assert (
             db.query_view_keys("issues", "members", "by_member", [["x", "y"]]) is None
         )
+
+
+# --- the mark of an Event of the grouping ------------------------------------
+
+
+def test_an_automatic_event_carries_its_mark_and_sources_from_the_view() -> None:
+    row = _row("event-1", "message", A)
+    row["value"].update(origin="event_group", sources=3)
+    rows = {"message": [row], "issue": []}
+
+    with patch("api.enrichment.query_view_keys", side_effect=_view(rows)):
+        mapping = enrichment._article_issue_map_from_index([A])
+
+    (summary,) = mapping[A]
+    assert summary["origin"] == "event_group"
+    assert summary["sources"] == 3
+
+
+def test_the_fallback_counts_publishers_as_the_view_does() -> None:
+    """Without the view, the same count from the Issue document."""
+    issue = {
+        "_id": "event-1",
+        "logos": "Storm",
+        "longevity": "transient",
+        "status": "active",
+        "origin": "event_group",
+        "premises": [{"type": "message", "id": A}],
+        "event": {
+            "articles": [
+                {"id": "a", "publisher": "example.com"},
+                {"id": "b", "publisher": "news.example"},
+                {"id": "c", "publisher": "news.example"},
+                {"id": "d"},
+            ]
+        },
+    }
+
+    (summary,) = enrichment._build_article_issue_map([issue])[A]
+
+    assert summary["origin"] == "event_group"
+    assert summary["sources"] == 2
+
+
+def test_an_issue_made_by_somebody_has_no_source_count() -> None:
+    issue = {
+        "_id": "ev-1",
+        "logos": "Storm",
+        "premises": [{"type": "message", "id": A}],
+    }
+
+    (summary,) = enrichment._build_article_issue_map([issue])[A]
+
+    assert summary["origin"] is None
+    assert summary["sources"] is None

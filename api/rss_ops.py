@@ -26,9 +26,16 @@ def _generate_category_tags(article):
             "event" if issue.get("longevity", "transient") == "transient" else "trend"
         )
         issue_id = issue.get("id")
-        id_attr = f" moirai:id={quoteattr(str(issue_id))}" if issue_id else ""
+        attrs = f" moirai:id={quoteattr(str(issue_id))}" if issue_id else ""
+        # An Event of the grouping (#378) is marked, with the number of
+        # publishers that report it; the page shows both on the flag.
+        if issue.get("origin"):
+            attrs += f" moirai:origin={quoteattr(str(issue['origin']))}"
+        sources = issue.get("sources")
+        if isinstance(sources, int) and not isinstance(sources, bool):
+            attrs += f' moirai:sources="{sources}"'
         categories.append(
-            f'    <category domain="{domain}"{id_attr}>{escape(str(logos))}</category>'
+            f'    <category domain="{domain}"{attrs}>{escape(str(logos))}</category>'
         )
 
     # AI annotations
