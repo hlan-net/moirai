@@ -31,8 +31,14 @@ services:
       - DISABLE_RATE_LIMIT=true
       - ENABLE_PROD_STARTUP=true
       - GUNICORN_CMD_ARGS="--preload"
+      # The stream cache, the feed mappings of the enrichment and the
+      # approval and session routes use the stack's Redis (#410).
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     depends_on:
       - couchdb
+      - redis
     volumes:
       - ./:/app
       - ./feeds:/app/feeds

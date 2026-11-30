@@ -162,6 +162,28 @@ secret.reloader.stakater.com/reload: {{ .Values.aisa.secretName | quote }}
 DEFAULT_USERSPACE: the deployment's single implicit userspace UUID. Empty
 means the app falls back to the only document in the userspaces database.
 */}}
+{{/*
+Redis for every workload that reads or clears a cache (#410): the API and the
+MCP server cache the stream and the feed mappings, and the worker and the
+scheduler ingest articles, after which they clear the stream cache. A
+workload without these settings runs without the cache and cannot clear it,
+so the stream would show a cached page until it expires. Rendered only with
+redis.enabled.
+*/}}
+{{- define "moirai.redisEnv" -}}
+{{- if .Values.redis.enabled }}
+- name: REDIS_HOST
+  value: "{{ include "moirai.fullname" . }}-redis"
+- name: REDIS_PORT
+  value: "6379"
+- name: REDIS_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "moirai.fullname" . }}-redis-secret
+      key: password
+{{- end }}
+{{- end }}
+
 {{- define "moirai.userspaceEnv" -}}
 {{- if .Values.defaultUserspace }}
 - name: DEFAULT_USERSPACE
