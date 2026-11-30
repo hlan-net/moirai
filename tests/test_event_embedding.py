@@ -165,3 +165,12 @@ def test_a_failure_while_embedding_gives_no_embedding(monkeypatch) -> None:
 
     with patch("tasks.event_embedding.TextEmbedding", return_value=model):
         assert embed_article("Title", "Summary") is None
+
+
+def test_the_store_expects_the_length_of_this_model() -> None:
+    # paraphrase-multilingual-MiniLM-L12-v2 gives 384 numbers. The store
+    # refuses any other length; changing the model means changing both.
+    from tasks import event_store
+
+    assert event_embedding.EMBEDDING_MODEL.endswith("MiniLM-L12-v2")
+    assert event_store.EMBEDDING_DIMENSIONS == 384
