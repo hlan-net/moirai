@@ -16,18 +16,18 @@
     "marked": "^18.2.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.46",
-    "vue-router": "^5.5.0"
+    "vue-router": "^5.5.3"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vue/tsconfig": "^0.9.1",
     "husky": "^9.0.11",
-    "lint-staged": "^17.6.1",
+    "lint-staged": "^17.6.2",
     "prettier": "^3.10.1",
     "typescript": "~6.0.3",
-    "vite": "^8.3.8",
+    "vite": "^8.4.0",
     "vue-tsc": "^3.3.14"
   },
   "lint-staged": {

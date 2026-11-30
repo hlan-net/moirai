@@ -22,6 +22,10 @@ jobs:
           COUCHDB_PASSWORD: password
         ports:
           - 5984:5984
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
 
     steps:
     - uses: actions/checkout@v7
@@ -64,6 +68,15 @@ jobs:
       run: |
         conda run --name moirai black --check --diff .
 
+    # The Helm templates are Go templates, so the YAML hook cannot read them;
+    # this is their check. tests/test_helm_chart.py renders the chart as well.
+    - name: Set up Helm
+      uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+    - name: Lint the Helm chart
+      run: |
+        helm lint ./helm
+
     - name: Run tests
       env:
         COUCHDB_USER: admin
@@ -91,6 +104,31 @@ jobs:
         DISABLE_RATE_LIMIT: true
       run: |
         conda run --name moirai pytest -m integration tests/test_article_search_integration.py
+
+    - name: Run the event Issue tests against CouchDB
+      # What CouchDB does with the writes of an event Issue (#378): one
+      # Issue per id, a refused write made again, a delete of the version read.
+      env:
+        EVENT_ISSUES_TEST_COUCHDB_URI: http://admin:password@localhost:5984/
+      run: |
+        conda run --name moirai pytest -m integration tests/test_event_issues_integration.py tests/test_issue_members_index_integration.py
+
+    - name: Run the grouping store tests against Redis
+      # The clean-up of the store is a script that Redis runs (#378); the
+      # unit tests only repeat it in Python.
+      env:
+        EVENT_STORE_TEST_REDIS_URL: redis://localhost:6379/0
+      run: |
+        conda run --name moirai pytest -m integration tests/test_event_store_integration.py
+
+    - name: Run the event group worker tests against CouchDB and Redis
+      # From an article in the changes feed to an Issue in CouchDB (#378);
+      # only the embedding model is replaced.
+      env:
+        EVENT_ISSUES_TEST_COUCHDB_URI: http://admin:password@localhost:5984/
+        EVENT_STORE_TEST_REDIS_URL: redis://localhost:6379/0
+      run: |
+        conda run --name moirai pytest -m integration tests/test_event_worker_integration.py
 
     - name: Build API image (cached)
       run: |

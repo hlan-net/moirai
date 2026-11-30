@@ -48,7 +48,7 @@ services:
       context: ./ui
 
   nginx:
-    image: nginx:1.30.7-alpine
+    image: nginx:1.30.8-alpine
     ports:
       - "8088:80"
     volumes:
@@ -82,11 +82,22 @@ services:
       - AISA_BASE_URL=${AISA_BASE_URL:-}
       - AISA_API_KEY=${AISA_API_KEY:-}
       - AISA_MODEL=${AISA_MODEL:-}
+      # Event groups (#378), off unless EVENT_EMBEDDING_ENABLED=true. The
+      # grouping compares articles kept in Redis, and the embedding model is
+      # downloaded into the volume at first use.
+      - EVENT_EMBEDDING_ENABLED=${EVENT_EMBEDDING_ENABLED:-false}
+      - EMBEDDING_MODEL_DIR=/data/models
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set}
     depends_on:
       api:
         condition: service_healthy
+      redis:
+        condition: service_started
     volumes:
       - ./:/app
+      - embedding_models:/data/models
 
   mcp-server:
     build:
@@ -144,3 +155,4 @@ services:
 volumes:
   couchdb_data:
   redis_data: # Added Redis data volume
+  embedding_models: # The embedding model of the event groups (#378)

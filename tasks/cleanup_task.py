@@ -10,11 +10,15 @@ from urllib.parse import quote
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from api.db_config import get_couchdb_uri
+from api.db_config import get_article_expiration_days, get_couchdb_uri
+from tasks.event_issues import is_untouched
 
 logger = logging.getLogger(__name__)
 
 ARTICLE_PAGE_SIZE = 1000
+
+# An unreferenced transient issue (an Event) is deleted after this many days.
+TRANSIENT_ISSUE_MAX_AGE_DAYS = 365
 
 
 def iter_doc_pages(
@@ -125,8 +129,23 @@ def _collect_article_links(issue):
     return links
 
 
-def _process_issues(issues, linked_issue_ids, now):
-    """Process issues for cleanup and return deletion count + active article links."""
+def _event_has_expired(issue, now, expiration_days):
+    """Has the last article of an automatic Event passed the article limit?"""
+    last = issue["event"].get("last_published") or issue.get("born_at")
+    dt = parse_date(last)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return now - dt > datetime.timedelta(days=expiration_days)
+
+
+def _process_issues(issues, linked_issue_ids, now, expiration_days):
+    """Process issues for cleanup and return deletion count + active article links.
+
+    An automatic Event (#378) that nobody has touched and no Trend refers to
+    does not keep its articles: they expire as other articles do, and the
+    Event is deleted when its last article has. One that a person has taken
+    over, or that a Trend refers to, is kept as any other Issue is.
+    """
     active_article_links = set()
     issues_deleted = 0
     issues_kept = 0
@@ -144,6 +163,20 @@ def _process_issues(issues, linked_issue_ids, now):
             active_article_links.update(_collect_article_links(issue))
             continue
 
+        if is_untouched(issue) and issue_id not in linked_issue_ids:
+            if not _event_has_expired(issue, now, expiration_days):
+                issues_kept += 1
+                continue
+            logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
+            if delete_doc("issues", issue_id, issue.get("_rev")):
+                issues_deleted += 1
+            else:
+                # Still there (it may have been written to since it was
+                # read): its articles stay with it until the next run.
+                issues_kept += 1
+                active_article_links.update(_collect_article_links(issue))
+            continue
+
         created_at = issue.get("born_at") or issue.get("created_at")
         dt = parse_date(created_at)
         if dt.tzinfo is None:
@@ -151,7 +184,9 @@ def _process_issues(issues, linked_issue_ids, now):
         age = now - dt
 
         should_delete = (
-            issue_id not in linked_issue_ids and age.days > 365 and status != "eternal"
+            issue_id not in linked_issue_ids
+            and age.days > TRANSIENT_ISSUE_MAX_AGE_DAYS
+            and status != "eternal"
         )
 
         if should_delete:
@@ -169,8 +204,8 @@ def _process_issues(issues, linked_issue_ids, now):
     return issues_deleted, issues_kept, active_article_links
 
 
-def _process_articles(articles, active_article_links, now):
-    """Process articles for cleanup and return deletion count."""
+def _process_articles(articles, active_article_links, now, expiration_days):
+    """Delete unreferenced articles older than `expiration_days`; return the count."""
     articles_deleted = 0
 
     for article in articles:
@@ -183,7 +218,11 @@ def _process_articles(articles, active_article_links, now):
             dt = dt.replace(tzinfo=datetime.timezone.utc)
         age = now - dt
 
-        should_delete = link not in active_article_links and age.days > 30
+        # The exact age, as at ingestion: `age.days` would keep an article
+        # until the next whole day.
+        should_delete = link not in active_article_links and age > datetime.timedelta(
+            days=expiration_days
+        )
         if should_delete:
             logger.info(
                 "Cleanup: Deleting orphaned article %s (Age: %s days, Link: %s)",
@@ -211,8 +250,9 @@ def run_cleanup():
         len(linked_issue_ids),
     )
 
+    expiration_days = get_article_expiration_days()
     issues_deleted, issues_kept, active_article_links = _process_issues(
-        issues, linked_issue_ids, now
+        issues, linked_issue_ids, now, expiration_days
     )
 
     logger.info(
@@ -222,9 +262,13 @@ def run_cleanup():
         len(active_article_links),
     )
 
+    logger.info("Cleanup: Articles expire after %s days.", expiration_days)
+
     articles_deleted = 0
     for articles in iter_doc_pages("articles"):
-        articles_deleted += _process_articles(articles, active_article_links, now)
+        articles_deleted += _process_articles(
+            articles, active_article_links, now, expiration_days
+        )
 
     logger.info(
         "Cleanup: Finished. Deleted %s issues and %s articles.",

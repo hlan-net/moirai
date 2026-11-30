@@ -24,7 +24,7 @@ starlette-prometheus==0.10.0
 prometheus_client==0.26.0
 google-genai==3.6.1
 websockets==17.4
-google-auth==2.63.0
+google-auth==2.63.1
 opentelemetry-api==1.45.2
 opentelemetry-sdk==1.45.2
 opentelemetry-exporter-otlp==1.45.2
@@ -42,3 +42,6 @@ langdetect==1.0.9
 redis==8.1.0
 gunicorn==27.0.1
 atproto==0.0.75
+# Embeddings for event groups (#378): ONNX, no GPU. The model is downloaded
+# at run time (EMBEDDING_MODEL_DIR), never built into the image.
+fastembed==0.9.1

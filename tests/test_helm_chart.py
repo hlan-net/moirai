@@ -1,0 +1,128 @@
+"""The rendered Helm chart gives every workload the settings it reads."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+CHART = Path(__file__).resolve().parent.parent / "helm"
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("helm") is None, reason="helm is not installed"
+)
+
+
+def _render(*args: str) -> list[dict]:
+    out = subprocess.run(
+        ["helm", "template", "moirai", str(CHART), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    return [doc for doc in yaml.safe_load_all(out) if doc]
+
+
+def _pod_spec(doc: dict) -> dict | None:
+    if doc.get("kind") == "Deployment":
+        return doc["spec"]["template"]["spec"]
+    if doc.get("kind") == "CronJob":
+        return doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    return None
+
+
+def _workloads_with(docs: list[dict], variable: str) -> dict[str, str]:
+    found = {}
+    for doc in docs:
+        spec = _pod_spec(doc)
+        if spec is None:
+            continue
+        for container in spec["containers"]:
+            for env in container.get("env", []):
+                if env["name"] == variable:
+                    found[doc["metadata"]["name"]] = env.get("value")
+    return found
+
+
+def test_article_expiration_reaches_every_workload_that_ingests_or_cleans_up() -> None:
+    # The API, the worker and the scheduler call tasks.init.run, which starts
+    # the cleanup; the MCP server builds an ArticleProcessor in read_feed.
+    docs = _render("--set", "api.articleExpirationDays=45")
+
+    found = _workloads_with(docs, "ARTICLE_EXPIRATION_DAYS")
+
+    assert found == {
+        "moirai-api": "45",
+        "moirai-worker": "45",
+        "moirai-scheduler": "45",
+        "moirai-mcp-server": "45",
+    }
+
+
+def _worker(docs: list[dict]) -> dict:
+    (worker,) = [d for d in docs if d["metadata"]["name"] == "moirai-worker"]
+    return worker
+
+
+def test_event_groups_are_off_by_default() -> None:
+    docs = _render()
+
+    worker = _worker(docs)
+    assert _workloads_with(docs, "EVENT_EMBEDDING_ENABLED") == {}
+    assert _workloads_with(docs, "REDIS_HOST").keys() == {
+        "moirai-api",
+        "moirai-mcp-server",
+    }
+    assert "strategy" not in worker["spec"]
+    assert not [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+    container = _pod_spec(worker)["containers"][0]
+    assert container["resources"]["limits"]["memory"] == "512Mi"
+
+
+def test_event_groups_give_the_worker_the_model_redis_and_memory() -> None:
+    docs = _render("--set", "eventGroups.enabled=true")
+
+    worker = _worker(docs)
+    spec = _pod_spec(worker)
+    container = spec["containers"][0]
+    env = {e["name"]: e.get("value") for e in container["env"]}
+    assert _workloads_with(docs, "EVENT_EMBEDDING_ENABLED") == {"moirai-worker": "true"}
+    assert env["EMBEDDING_MODEL_DIR"] == "/data/models"
+    assert env["EMBEDDING_THREADS"] == "2"
+    assert env["REDIS_HOST"] == "moirai-redis"
+    assert "REDIS_PASSWORD" in env
+    assert container["resources"]["limits"]["memory"] == "2Gi"
+    assert {"name": "embedding-models", "mountPath": "/data/models"} in container[
+        "volumeMounts"
+    ]
+    assert {
+        "name": "embedding-models",
+        "persistentVolumeClaim": {"claimName": "moirai-embedding-models"},
+    } in spec["volumes"]
+    assert spec["securityContext"] == {"fsGroup": 1000}
+    # One pod at a time: the volume can be mounted by one.
+    assert worker["spec"]["strategy"] == {"type": "Recreate"}
+    (claim,) = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+    assert claim["metadata"]["name"] == "moirai-embedding-models"
+    assert claim["spec"]["resources"]["requests"]["storage"] == "2Gi"
+
+
+def test_event_groups_without_a_claim_keep_the_model_in_the_pod() -> None:
+    docs = _render(
+        "--set",
+        "eventGroups.enabled=true",
+        "--set",
+        "eventGroups.persistence.enabled=false",
+    )
+
+    volumes = _pod_spec(_worker(docs))["volumes"]
+    assert {"name": "embedding-models", "emptyDir": {}} in volumes
+    assert not [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+
+
+def test_event_groups_need_redis() -> None:
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _render("--set", "eventGroups.enabled=true", "--set", "redis.enabled=false")
+
+    assert "eventGroups.enabled needs redis.enabled" in error.value.stderr
