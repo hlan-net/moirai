@@ -170,6 +170,11 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
             logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
             if delete_doc("issues", issue_id, issue.get("_rev")):
                 issues_deleted += 1
+            else:
+                # Still there (it may have been written to since it was
+                # read): its articles stay with it until the next run.
+                issues_kept += 1
+                active_article_links.update(_collect_article_links(issue))
             continue
 
         created_at = issue.get("born_at") or issue.get("created_at")

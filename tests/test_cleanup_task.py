@@ -326,14 +326,36 @@ def test_an_automatic_event_without_a_time_goes_by_when_it_was_made(
 
 
 @patch("tasks.cleanup_task.delete_doc", return_value=False)
-def test_an_automatic_event_that_could_not_be_deleted_is_not_counted(
+def test_an_automatic_event_that_could_not_be_deleted_keeps_its_articles(
     mock_delete,
 ) -> None:
     deleted, kept, links = cleanup_task._process_issues(
         [_event_issue("e", 40)], set(), NOW, 30
     )
 
-    assert (deleted, kept, links) == (0, 0, set())
+    assert (deleted, kept) == (0, 1)
+    assert links == {"http://news/e-1", "http://news/e-2"}
+
+
+@patch("tasks.cleanup_task.iter_doc_pages")
+@patch("tasks.cleanup_task.get_all_docs")
+def test_the_articles_of_an_event_that_could_not_be_deleted_are_not_deleted(
+    mock_issues, mock_pages, monkeypatch
+) -> None:
+    monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "30")
+    mock_issues.return_value = [_event_issue("e", 31)]
+    article = {
+        "_id": "a0",
+        "_rev": "1-a",
+        "link": "http://news/e-1",
+        "published": (NOW - datetime.timedelta(days=32)).isoformat(),
+    }
+    mock_pages.return_value = iter([[article]])
+
+    with patch("tasks.cleanup_task.delete_doc", return_value=False) as mock_delete:
+        cleanup_task.run_cleanup()
+
+    assert [call.args[:2] for call in mock_delete.call_args_list] == [("issues", "e")]
 
 
 @patch("tasks.cleanup_task.delete_doc", return_value=True)
