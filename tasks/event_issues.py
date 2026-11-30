@@ -403,7 +403,10 @@ def _retire(issue: Mapping, into: str, db: IssueDb) -> bool:
     else:
 
         def mark(latest: dict) -> Optional[dict]:
-            if not is_event_issue(latest):
+            # Not live any more: another worker has already marked it, perhaps
+            # as merged into a different Issue, and reported that. The mark
+            # that is there stands.
+            if not _is_live(latest):
                 return None
             return {"event": {**latest["event"], "merged_into": into}}
 

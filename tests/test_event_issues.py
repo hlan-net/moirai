@@ -505,6 +505,25 @@ def test_an_update_does_not_drop_what_another_worker_added() -> None:
     assert len(issue["premises"]) == 4
 
 
+def test_a_mark_of_a_merge_made_meanwhile_is_not_replaced() -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id(SPACE, "a")]["born_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id(SPACE, "c")]["description"] = "Mine"  # taken over: is marked
+    db.docs[issue_id(SPACE, "a")]["description"] = "Mine too"
+    issues = db.issues()  # this run reads both Issues here
+    e = _article("e", "dr.dk", 1, BRIDGE)
+    groups = load_groups(window, issues)
+    groups.add([e])
+    # Another worker retires the same Issue into a different one meanwhile.
+    db.docs[issue_id(SPACE, "c")]["event"]["merged_into"] = "event-elsewhere"
+
+    outcome = sync(SPACE, groups, issues, _sources(), db, now=NOW)
+
+    assert outcome.merged == ()  # nothing new to follow
+    assert db.docs[issue_id(SPACE, "c")]["event"]["merged_into"] == "event-elsewhere"
+
+
 def test_an_update_keeps_a_premise_a_person_added_meanwhile() -> None:
     db = FakeDb()
     a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
