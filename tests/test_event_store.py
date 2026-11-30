@@ -26,6 +26,25 @@ def _packed(*head: float) -> str:
     return base64.b64encode(struct.pack(f"<{DIMENSIONS}f", *values)).decode()
 
 
+class FakeLock:
+    """A lock that is free unless the stand-in says someone holds it."""
+
+    def __init__(self, redis, name, timeout, blocking_timeout) -> None:
+        self.redis, self.name = redis, name
+        redis.lock_settings = (timeout, blocking_timeout)
+
+    def acquire(self) -> bool:
+        if self.name in self.redis.held:
+            return False
+        self.redis.held.add(self.name)
+        return True
+
+    def release(self) -> None:
+        if self.redis.release_fails:
+            raise RuntimeError("the lock had run out")
+        self.redis.held.discard(self.name)
+
+
 class FakeRedis:
     """The few Redis commands the store uses, with string values."""
 
@@ -33,6 +52,9 @@ class FakeRedis:
         self.values: dict[str, str] = {}
         self.ttl: dict[str, int] = {}
         self.sorted: dict[str, dict[str, float]] = {}
+        self.held: set[str] = set()
+        self.release_fails = False
+        self.lock_settings = None
 
     def set(self, key, value, ex):
         self.values[key] = value
@@ -66,6 +88,16 @@ class FakeRedis:
             for m, s in sorted(members.items(), key=lambda item: item[1])
             if (s > lo if lo_open else s >= lo) and (s < hi if hi_open else s <= hi)
         ]
+
+    def zmscore(self, key, members):
+        return [self.sorted.get(key, {}).get(member) for member in members]
+
+    def delete(self, *keys):
+        for key in keys:
+            self.values.pop(key, None)
+
+    def lock(self, name, timeout, blocking_timeout):
+        return FakeLock(self, name, timeout, blocking_timeout)
 
     def zrem(self, key, *members):
         for member in members:
@@ -450,3 +482,144 @@ def test_a_failing_clean_up_does_not_fail_the_read(redis) -> None:
 
     with patch.object(redis, "eval", side_effect=ConnectionError("redis is away")):
         assert [a.id for a in event_store.load_window(SPACE, now=NOW)] == ["fine"]
+
+
+# --- which articles are stored ------------------------------------------------
+
+
+def test_stored_ids_are_the_ones_in_the_index(redis) -> None:
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+
+    assert event_store.stored_ids(SPACE, ["a", "b"]) == {"a"}
+    assert event_store.stored_ids(SPACE, []) == set()
+
+
+def test_stored_ids_are_unknown_without_redis_or_when_it_fails() -> None:
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        assert event_store.stored_ids(SPACE, ["a"]) is None
+
+    broken = MagicMock()
+    broken.zmscore.side_effect = ConnectionError("redis is away")
+    with patch("tasks.event_store.get_redis_client", return_value=broken):
+        assert event_store.stored_ids(SPACE, ["a"]) is None
+
+
+# --- articles that wait for an Issue ------------------------------------------
+
+
+def test_waiting_articles_come_back_and_are_replaced_by_the_next_ones(redis) -> None:
+    assert event_store.load_waiting(SPACE) == set()
+
+    assert event_store.save_waiting(SPACE, {"b", "a"})
+    assert event_store.load_waiting(SPACE) == {"a", "b"}
+    assert redis.ttl[f"events:waiting:{SPACE}"] == int(
+        event_store.ARTICLE_TTL.total_seconds()
+    )
+
+    event_store.save_waiting(SPACE, ["c"])
+    assert event_store.load_waiting(SPACE) == {"c"}
+
+    event_store.save_waiting(SPACE, [])
+    assert f"events:waiting:{SPACE}" not in redis.values
+
+
+@pytest.mark.parametrize("record", ["{not json", '"a"', '{"a": 1}', "[1, null]"])
+def test_a_damaged_waiting_record_is_no_articles(redis, record) -> None:
+    redis.values[f"events:waiting:{SPACE}"] = record
+
+    assert event_store.load_waiting(SPACE) == set()
+
+
+def test_waiting_without_redis() -> None:
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        assert event_store.save_waiting(SPACE, ["a"]) is False
+        assert event_store.load_waiting(SPACE) == set()
+
+
+# --- the lock -----------------------------------------------------------------
+
+
+def test_the_lock_is_held_inside_and_free_after(redis) -> None:
+    with event_store.grouping_lock(SPACE) as held:
+        assert held is True
+        assert redis.held == {f"events:lock:{SPACE}"}
+        with event_store.grouping_lock(SPACE) as second:
+            assert second is False  # another run has it
+
+    assert redis.held == set()
+    assert redis.lock_settings == (event_store.LOCK_SECONDS, event_store.LOCK_WAIT)
+
+
+def test_the_lock_is_freed_when_the_run_fails(redis) -> None:
+    def run() -> None:
+        with event_store.grouping_lock(SPACE):
+            raise ValueError("the run broke")
+
+    with pytest.raises(ValueError):
+        run()
+
+    assert redis.held == set()
+
+
+def test_a_lock_that_cannot_be_released_does_not_fail_the_run(redis) -> None:
+    redis.release_fails = True
+
+    with event_store.grouping_lock(SPACE) as held:
+        assert held is True
+
+
+def test_no_lock_without_redis_or_when_it_fails() -> None:
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        with event_store.grouping_lock(SPACE) as held:
+            assert held is False
+
+    broken = MagicMock()
+    broken.lock.side_effect = ConnectionError("redis is away")
+    with patch("tasks.event_store.get_redis_client", return_value=broken):
+        with event_store.grouping_lock(SPACE) as held:
+            assert held is False
+
+
+# --- telling "unknown" from "nothing" -----------------------------------------
+
+
+def test_strict_reads_answer_as_usual_when_redis_works(redis) -> None:
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+    event_store.save_waiting(SPACE, ["a"])
+
+    assert [a.id for a in event_store.load_window(SPACE, NOW, strict=True)] == ["a"]
+    assert event_store.load_waiting(SPACE, strict=True) == {"a"}
+    assert event_store.load_window("empty", NOW, strict=True) == []
+    assert event_store.load_waiting("empty", strict=True) == set()
+
+
+def test_strict_reads_raise_without_redis() -> None:
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_window(SPACE, NOW, strict=True)
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_waiting(SPACE, strict=True)
+
+
+@pytest.mark.parametrize("command", ["zremrangebyscore", "zrangebyscore", "mget"])
+def test_a_strict_read_of_the_window_raises_when_redis_fails(redis, command) -> None:
+    event_store.save_article(SPACE, _article("a"), now=NOW)
+
+    with patch.object(redis, command, side_effect=ConnectionError("away")):
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_window(SPACE, NOW, strict=True)
+        relaxed = event_store.load_window(SPACE, NOW)
+
+    assert relaxed == []
+
+
+def test_a_strict_read_of_the_waiting_list_raises_when_redis_fails(redis) -> None:
+    with patch.object(redis, "get", side_effect=ConnectionError("away")):
+        with pytest.raises(event_store.StoreUnavailable):
+            event_store.load_waiting(SPACE, strict=True)
+
+
+def test_a_damaged_waiting_record_is_empty_even_when_strict(redis) -> None:
+    redis.values[f"events:waiting:{SPACE}"] = "{not json"
+
+    assert event_store.load_waiting(SPACE, strict=True) == set()

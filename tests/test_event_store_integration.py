@@ -148,3 +148,33 @@ def test_an_index_entry_older_than_the_window_is_dropped(store) -> None:
 
     assert _ids(space) == ["a"]
     assert _index(client, space) == ["a"]
+
+
+def test_stored_ids_and_waiting_articles_in_redis(store) -> None:
+    _wrapped, client, space = store
+    event_store.save_article(space, _article("a"), now=NOW)
+
+    assert event_store.stored_ids(space, ["a", "b"]) == {"a"}
+    assert event_store.save_waiting(space, ["a", "x"])
+    assert event_store.load_waiting(space) == {"a", "x"}
+    assert 0 < client.ttl(f"events:waiting:{space}")
+    event_store.save_waiting(space, [])
+    assert event_store.load_waiting(space) == set()
+
+
+def test_only_one_run_holds_the_lock_of_a_userspace(store, monkeypatch) -> None:
+    _wrapped, client, space = store
+    monkeypatch.setattr(event_store, "LOCK_WAIT", 0.2)
+
+    with event_store.grouping_lock(space) as first:
+        with event_store.grouping_lock(space) as second:
+            with event_store.grouping_lock(f"{space}-other") as elsewhere:
+                held = (first, second, elsewhere)
+        lifetime = client.ttl(f"events:lock:{space}")
+    with event_store.grouping_lock(space) as afterwards:
+        again = afterwards
+
+    assert held == (True, False, True)
+    assert 0 < lifetime <= event_store.LOCK_SECONDS  # it frees itself
+    assert again is True
+    assert client.exists(f"events:lock:{space}") == 0

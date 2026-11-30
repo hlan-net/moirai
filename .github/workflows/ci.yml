@@ -121,6 +121,15 @@ jobs:
       run: |
         conda run --name moirai pytest -m integration tests/test_event_store_integration.py
 
+    - name: Run the event group worker tests against CouchDB and Redis
+      # From an article in the changes feed to an Issue in CouchDB (#378);
+      # only the embedding model is replaced.
+      env:
+        EVENT_ISSUES_TEST_COUCHDB_URI: http://admin:password@localhost:5984/
+        EVENT_STORE_TEST_REDIS_URL: redis://localhost:6379/0
+      run: |
+        conda run --name moirai pytest -m integration tests/test_event_worker_integration.py
+
     - name: Build API image (cached)
       run: |
         docker buildx build --load \

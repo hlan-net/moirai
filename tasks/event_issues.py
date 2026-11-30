@@ -271,6 +271,31 @@ class Outcome:
     merged: tuple[tuple[str, str], ...] = ()
     # The articles of groups that no Issue holds in full after the call.
     waiting: frozenset[str] = frozenset()
+    # How many Issues were made, changed or removed.
+    written: int = 0
+
+
+class _Counted:
+    """An ``IssueDb`` that counts the writes that were made."""
+
+    def __init__(self, db: IssueDb) -> None:
+        self._db = db
+        self.written = 0
+
+    def create(self, doc: dict) -> bool:
+        done = self._db.create(doc)
+        self.written += bool(done)
+        return done
+
+    def update(self, issue_id: str, change: Change) -> bool:
+        done = self._db.update(issue_id, change)
+        self.written += bool(done)
+        return done
+
+    def delete(self, issue: dict) -> bool:
+        done = self._db.delete(issue)
+        self.written += bool(done)
+        return done
 
 
 def sync(
@@ -299,6 +324,7 @@ def sync(
     finds the same links again. Without that the group would be forgotten.
     """
     now = now or datetime.now(timezone.utc)
+    db = _Counted(db)
     live = [issue for issue in issues if _is_live(issue)]
     links = _known_links(live)
     issues_of_article: dict[str, list[Mapping]] = {}
@@ -339,7 +365,7 @@ def sync(
             waiting |= ids
         else:
             merged += gone
-    return Outcome(tuple(merged), frozenset(waiting))
+    return Outcome(tuple(merged), frozenset(waiting), db.written)
 
 
 def _store(
