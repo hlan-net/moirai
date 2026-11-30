@@ -30,6 +30,7 @@ from api.db_config import get_couchdb_uri
 from api.extensions import get_redis_client
 from api.userspace_ops import get_default_userspace
 from tasks import event_issues, event_store
+from tasks.init import ensure_db
 from tasks.event_embedding import article_text, embed_article, embedding_enabled
 from tasks.event_groups import Article, WordWeights, publisher
 from tasks.sections import STREAM_CACHE_KEYS
@@ -43,6 +44,10 @@ WEIGHTS_MAX_AGE = timedelta(hours=24)
 WEIGHTS_CORPUS_AGE = timedelta(days=30)
 WEIGHTS_CORPUS_ARTICLES = 40000
 WEIGHTS_QUERY_SECONDS = 120
+# Weights fitted from fewer articles than this say little about how rare a
+# word is (a new installation has few), so they are fitted again sooner.
+WEIGHTS_FEW_ARTICLES = 1000
+WEIGHTS_MAX_AGE_WHEN_FEW = timedelta(hours=1)
 # Articles taken from the changes feed in one round.
 BATCH = 100
 # After this many rounds that could not be completed the batch is passed
@@ -117,8 +122,10 @@ def current_weights(userspace: str, now: datetime) -> Optional[WordWeights]:
     the store keeps them: week-old weights were found nearly harmless.
     """
     stored = event_store.load_weights(userspace)
-    if stored is not None and now - stored[1] <= WEIGHTS_MAX_AGE:
-        return stored[0]
+    if stored is not None:
+        few = stored[0].document_count < WEIGHTS_FEW_ARTICLES
+        if now - stored[1] <= (WEIGHTS_MAX_AGE_WHEN_FEW if few else WEIGHTS_MAX_AGE):
+            return stored[0]
     started = time.monotonic()
     fitted = fit_weights(now)
     if fitted is None:
@@ -299,6 +306,9 @@ class EventGroupWorker(threading.Thread):
             logger.info("Event groups are off (EVENT_EMBEDDING_ENABLED is not true).")
             return
         logger.info("EventGroupWorker started.")
+        # Start-up creates the databases of the worker, but not this one: it
+        # is otherwise made by the MCP server, which may not have started.
+        ensure_db("issues")
         self.last_seq = self._load_seq()
         while self.running:
             self.process_changes()

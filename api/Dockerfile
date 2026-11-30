@@ -51,8 +51,8 @@ RUN apt-get update && \
         ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     useradd -ms /bin/bash appuser && \
-    mkdir -p /app/feeds /app/ui/dist /run/gunicorn && \
-    chown -R appuser:appuser /app/feeds /app/ui/dist /run/gunicorn
+    mkdir -p /app/feeds /app/ui/dist /run/gunicorn /data/models && \
+    chown -R appuser:appuser /app/feeds /app/ui/dist /run/gunicorn /data/models
 
 # Copy the conda environment from builder (cached unless environment-prod.yml or requirements.txt changes)
 COPY --from=builder /opt/conda/envs/moirai /opt/conda/envs/moirai

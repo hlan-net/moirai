@@ -295,9 +295,14 @@ class Flaky(FakeRedis):
     failing = ""
 
     def __getattribute__(self, name):
-        if name == object.__getattribute__(self, "failing"):
+        attribute = object.__getattribute__(self, name)
+        if name != object.__getattribute__(self, "failing"):
+            return attribute
+
+        def fail(*args, **kwargs):
             raise ConnectionError(f"redis is away at {name}")
-        return object.__getattribute__(self, name)
+
+        return fail
 
 
 @pytest.mark.parametrize("command", ["mget", "zrangebyscore", "get", "set"])
@@ -387,6 +392,30 @@ def test_weights_are_fitted_once_and_then_read_from_the_store(world) -> None:
     assert "a" in world.articles
 
 
+def test_weights_from_many_articles_are_kept_for_a_day(world) -> None:
+    many = WordWeights(event_worker.WEIGHTS_FEW_ARTICLES, {"storm": 3})
+    event_store.save_weights(SPACE, many, NOW)
+    almost = NOW + event_worker.WEIGHTS_MAX_AGE - timedelta(minutes=1)
+
+    kept = event_worker.current_weights(SPACE, almost)
+    world.articles["a"] = _doc("a", "yle.fi", 3)
+    fitted = event_worker.current_weights(SPACE, almost + timedelta(minutes=2))
+
+    assert kept.document_count == event_worker.WEIGHTS_FEW_ARTICLES
+    assert fitted.document_count == 1
+    assert world.pages.call_count == 1
+
+
+def test_weights_from_few_articles_are_fitted_again_within_the_hour(world) -> None:
+    _arrive(world, _doc("a", "yle.fi", 3))  # fitted from one article
+    soon = NOW + event_worker.WEIGHTS_MAX_AGE_WHEN_FEW + timedelta(minutes=1)
+
+    _arrive(world, _doc("b", "bbc.co.uk", -1), now=soon)
+
+    assert world.pages.call_count == 2
+    assert event_store.load_weights(SPACE)[0].document_count == 2
+
+
 def test_weights_are_fitted_again_when_a_day_old(world) -> None:
     _arrive(world, _doc("a", "yle.fi", 3))
     later = NOW + event_worker.WEIGHTS_MAX_AGE + timedelta(minutes=1)
@@ -440,6 +469,25 @@ def _feed(results: list, last_seq: str = "7-x") -> MagicMock:
     response = MagicMock(status_code=200)
     response.json.return_value = {"results": results, "last_seq": last_seq}
     return response
+
+
+def test_the_worker_makes_sure_the_issues_database_is_there(monkeypatch) -> None:
+    monkeypatch.setenv("EVENT_EMBEDDING_ENABLED", "true")
+    worker = event_worker.EventGroupWorker()
+
+    def one_round() -> None:
+        worker.running = False
+
+    with (
+        patch("tasks.event_worker.ensure_db") as ensure,
+        patch.object(worker, "_load_seq", return_value="5-x"),
+        patch.object(worker, "process_changes", side_effect=one_round) as rounds,
+    ):
+        worker.run()
+
+    ensure.assert_called_once_with("issues")
+    rounds.assert_called_once()
+    assert worker.last_seq == "5-x"
 
 
 def test_the_worker_ends_at_once_when_event_groups_are_off(monkeypatch) -> None:
