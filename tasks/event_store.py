@@ -43,6 +43,24 @@ WEIGHTS_TTL = timedelta(days=14)
 # embeddings of different lengths, so every stored one must have this length.
 EMBEDDING_DIMENSIONS = 384
 
+# Takes out of the index the ids whose record is still as the reader saw it:
+# missing, or the same damaged text. Redis runs it as one step, so an article
+# saved again between the read and this clean-up keeps its place in the index
+# whichever of the two comes first.
+#   KEYS[1] the index, KEYS[i + 1] the record of the i-th id
+#   ARGV[2i - 1] the i-th id, ARGV[2i] the record as read ("" when missing)
+_REMOVE_STALE = """
+local removed = 0
+for i = 1, #KEYS - 1 do
+  local current = redis.call('GET', KEYS[i + 1])
+  local seen = ARGV[2 * i]
+  if current == false or (seen ~= '' and current == seen) then
+    removed = removed + redis.call('ZREM', KEYS[1], ARGV[2 * i - 1])
+  end
+end
+return removed
+"""
+
 
 def _article_key(userspace: str, article_id: str) -> str:
     return f"events:article:{userspace}:{article_id}"
@@ -169,10 +187,10 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
         return []
 
     articles = []
-    missing = []
+    stale: dict[str, str] = {}  # id -> the record as read, "" when missing
     for article_id, record in zip(ids, records):
         if record is None:
-            missing.append(article_id)  # expired early, or evicted
+            stale[article_id] = ""  # expired early, or evicted
             continue
         try:
             data = json.loads(record)
@@ -186,13 +204,18 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
                 )
             )
         except (ValueError, KeyError, TypeError, struct.error) as exc:
-            missing.append(article_id)  # do not read and log it again
+            stale[article_id] = record  # do not read and log it again
             logger.warning("Skipping a damaged grouping record %s: %s", article_id, exc)
-    if missing:
+    if stale:
         # The index has no lifetime of its own; without this it would keep
         # the ids of evicted or damaged records until their scores age out.
+        keys = [_window_key(userspace)]
+        arguments = []
+        for article_id, seen in stale.items():
+            keys.append(_article_key(userspace, article_id))
+            arguments += [article_id, seen]
         try:
-            client.zrem(_window_key(userspace), *missing)
+            client.eval(_REMOVE_STALE, len(keys), *keys, *arguments)
         except Exception as exc:
             logger.warning("Could not clean the grouping index: %s", exc)
     return articles
@@ -215,9 +238,13 @@ def _weights(data: object) -> WordWeights:
     frequency = data.get("document_frequency")
     if not isinstance(frequency, dict):
         raise ValueError("document_frequency is not a mapping")
-    for count in frequency.values():
-        _count(count)
-    return WordWeights(_count(data.get("document_count")), frequency)
+    total = _count(data.get("document_count"))
+    for word, count in frequency.items():
+        # A word cannot be in more articles than there are. Such a count
+        # would weigh the word below one that is in every article.
+        if _count(count) > total:
+            raise ValueError(f"{word!r} is counted in more articles than there are")
+    return WordWeights(total, frequency)
 
 
 def save_weights(

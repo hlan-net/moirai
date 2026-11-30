@@ -71,6 +71,18 @@ class FakeRedis:
         for member in members:
             self.sorted.get(key, {}).pop(member, None)
 
+    def eval(self, script, numkeys, *rest):
+        """The one script of the store, in Python; Redis runs it as one step."""
+        assert script == event_store._REMOVE_STALE
+        keys, arguments = rest[:numkeys], rest[numkeys:]
+        removed = 0
+        for position, key in enumerate(keys[1:]):
+            member, seen = arguments[2 * position], arguments[2 * position + 1]
+            current = self.values.get(key)
+            if current is None or (seen != "" and current == seen):
+                removed += self.sorted.get(keys[0], {}).pop(member, None) is not None
+        return removed
+
     def zremrangebyscore(self, key, low, high):
         for member in self.zrangebyscore(key, low, high):
             del self.sorted[key][member]
@@ -319,6 +331,8 @@ def test_a_stored_time_without_an_offset_is_taken_as_utc(redis) -> None:
         {"document_frequency": {"storm": 1.5}},
         {"document_frequency": {"storm": -1}},
         {"document_frequency": {"storm": True}},
+        {"document_frequency": {"storm": 2}},  # of one article
+        {"document_count": 0},
         {"document_count": "many"},
         {"document_count": None},
         {"document_count": -3},
@@ -369,3 +383,70 @@ def test_a_stored_embedding_keeps_the_models_length(redis) -> None:
     event_store.save_article(SPACE, _article("a"), now=NOW)
 
     assert len(event_store.load_window(SPACE, now=NOW)[0].embedding) == DIMENSIONS
+
+
+# --- a save that lands while the window is being read -------------------------
+
+
+class SavedMeanwhile(FakeRedis):
+    """A stand-in where an article is saved again just after the read."""
+
+    def __init__(self, article: Article) -> None:
+        super().__init__()
+        self.article = article
+        self.racing = False
+
+    def mget(self, keys):
+        records = super().mget(keys)
+        if self.racing:
+            self.racing = False
+            event_store.save_article(SPACE, self.article, now=NOW)
+        return records
+
+
+@pytest.mark.parametrize("state", ["missing", "damaged"])
+def test_an_article_saved_again_during_the_read_stays_in_the_index(state) -> None:
+    article = _article("a")
+    fake = SavedMeanwhile(article)
+    key = f"events:article:{SPACE}:a"
+    with patch("tasks.event_store.get_redis_client", return_value=fake):
+        event_store.save_article(SPACE, article, now=NOW)
+        if state == "missing":
+            del fake.values[key]
+        else:
+            fake.values[key] = "{not json"
+        fake.racing = True
+
+        assert event_store.load_window(SPACE, now=NOW) == []  # read too early
+        # The clean-up saw the new record and left the id alone.
+        assert [a.id for a in event_store.load_window(SPACE, now=NOW)] == ["a"]
+
+
+def test_the_clean_up_names_the_index_and_each_record_as_it_was_read(redis) -> None:
+    event_store.save_article(SPACE, _article("gone"), now=NOW)
+    event_store.save_article(SPACE, _article("broken"), now=NOW)
+    del redis.values[f"events:article:{SPACE}:gone"]
+    redis.values[f"events:article:{SPACE}:broken"] = "{not json"
+
+    with patch.object(redis, "eval", wraps=redis.eval) as script:
+        event_store.load_window(SPACE, now=NOW)
+
+    (call,) = script.call_args_list
+    assert call.args[1] == 3
+    assert set(call.args[2:5]) == {
+        f"events:window:{SPACE}",
+        f"events:article:{SPACE}:gone",
+        f"events:article:{SPACE}:broken",
+    }
+    assert call.args[2] == f"events:window:{SPACE}"
+    pairs = dict(zip(call.args[5::2], call.args[6::2]))
+    assert pairs == {"gone": "", "broken": "{not json"}
+
+
+def test_a_failing_clean_up_does_not_fail_the_read(redis) -> None:
+    event_store.save_article(SPACE, _article("gone"), now=NOW)
+    event_store.save_article(SPACE, _article("fine"), now=NOW)
+    del redis.values[f"events:article:{SPACE}:gone"]
+
+    with patch.object(redis, "eval", side_effect=ConnectionError("redis is away")):
+        assert [a.id for a in event_store.load_window(SPACE, now=NOW)] == ["fine"]
