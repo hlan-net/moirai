@@ -13,6 +13,11 @@ spec:
   # Only one enrichment worker may run at a time to avoid duplicate processing
   # of the CouchDB changes feed.
   replicas: 1
+  {{- if .Values.eventGroups.enabled }}
+  # The old pod must let go of the model volume before the new one starts.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "moirai.selectorLabels" . | nindent 6 }}
@@ -29,6 +34,11 @@ spec:
         app.kubernetes.io/component: worker
     spec:
       automountServiceAccountToken: false
+      {{- if .Values.eventGroups.enabled }}
+      # The model volume must be writable by the image's user.
+      securityContext:
+        fsGroup: {{ .Values.eventGroups.fsGroup }}
+      {{- end }}
       serviceAccountName: {{ include "moirai.serviceAccountName" . }}
       topologySpreadConstraints:
         - maxSkew: 1
@@ -57,7 +67,11 @@ spec:
           imagePullPolicy: {{ if eq .Values.api.image.tag "latest" }}Always{{ else }}{{ default "IfNotPresent" .Values.api.image.pullPolicy }}{{ end }}
           command: ["python", "run_worker.py"]
           resources:
+            {{- if .Values.eventGroups.enabled }}
+            {{- toYaml .Values.eventGroups.workerResources | nindent 12 }}
+            {{- else }}
             {{- toYaml .Values.worker.resources | nindent 12 }}
+            {{- end }}
           env:
           - name: ENVIRONMENT
             value: {{ .Values.environment | quote }}
@@ -121,11 +135,50 @@ spec:
             value: "1"
           {{- include "moirai.llmEnv" . | nindent 10 }}
           {{- include "moirai.userspaceEnv" . | nindent 10 }}
-          {{- with (include "moirai.llmVolumeMounts" .) }}
-          volumeMounts:
-            {{- . | nindent 12 }}
+          {{- if .Values.eventGroups.enabled }}
+          {{- if not .Values.redis.enabled }}
+          {{- fail "eventGroups.enabled needs redis.enabled: the grouping compares articles kept in Redis" }}
           {{- end }}
-      {{- with (include "moirai.llmVolumes" .) }}
+          - name: EVENT_EMBEDDING_ENABLED
+            value: "true"
+          - name: EMBEDDING_MODEL_DIR
+            value: {{ .Values.eventGroups.modelDir | quote }}
+          - name: EMBEDDING_THREADS
+            value: {{ .Values.eventGroups.threads | quote }}
+          - name: REDIS_HOST
+            value: "{{ include "moirai.fullname" . }}-redis"
+          - name: REDIS_PORT
+            value: "6379"
+          - name: REDIS_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: {{ include "moirai.fullname" . }}-redis-secret
+                key: password
+          {{- end }}
+          {{- $llmMounts := include "moirai.llmVolumeMounts" . }}
+          {{- if or $llmMounts .Values.eventGroups.enabled }}
+          volumeMounts:
+            {{- with $llmMounts }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- if .Values.eventGroups.enabled }}
+            - name: embedding-models
+              mountPath: {{ .Values.eventGroups.modelDir | quote }}
+            {{- end }}
+          {{- end }}
+      {{- $llmVolumes := include "moirai.llmVolumes" . }}
+      {{- if or $llmVolumes .Values.eventGroups.enabled }}
       volumes:
+        {{- with $llmVolumes }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.eventGroups.enabled }}
+        - name: embedding-models
+          {{- if .Values.eventGroups.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "moirai.fullname" . }}-embedding-models
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
       {{- end }}

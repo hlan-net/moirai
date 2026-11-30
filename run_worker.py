@@ -1,9 +1,9 @@
 """Entrypoint for the standalone enrichment worker process.
 
-This script is the dedicated entrypoint for the continuous enrichment worker
-and the AI annotation worker.  It initialises the database (creates DBs,
-indexes, design docs, default user) and then starts the long-running CouchDB
-changes-feed listeners.
+This script is the dedicated entrypoint for the continuous enrichment worker,
+the AI annotation worker and, when switched on, the event group worker.  It
+initialises the database (creates DBs, indexes, design docs, default user)
+and then starts the long-running CouchDB changes-feed listeners.
 
 Usage:
     python run_worker.py
@@ -21,6 +21,7 @@ from scripts import backfill_sections
 from tasks import init
 from tasks.enrichment_worker import worker
 from tasks.annotation_worker import annotation_worker
+from tasks.event_worker import event_group_worker
 from api.llm.aisa import log_llm_startup_config
 from version import get_version_string
 
@@ -38,6 +39,7 @@ def _handle_signal(signum: int, _frame: object) -> None:
     logger.info(f"Received signal {signum}, shutting down workers...")
     worker.running = False
     annotation_worker.running = False
+    event_group_worker.running = False
     sys.exit(0)
 
 
@@ -56,6 +58,9 @@ if __name__ == "__main__":
 
     annotation_worker.start()
     logger.info("Annotation worker started.")
+
+    # Ends at once unless EVENT_EMBEDDING_ENABLED is true (#378).
+    event_group_worker.start()
 
     # Give pre-#266 articles (and those whose feed got a category since) their
     # stream section; idempotent, writes only what changes.
