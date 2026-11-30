@@ -105,6 +105,14 @@ jobs:
       run: |
         conda run --name moirai pytest -m integration tests/test_article_search_integration.py
 
+    - name: Run the event Issue tests against CouchDB
+      # What CouchDB does with the writes of an event Issue (#378): one
+      # Issue per id, a refused write made again, a delete of the version read.
+      env:
+        EVENT_ISSUES_TEST_COUCHDB_URI: http://admin:password@localhost:5984/
+      run: |
+        conda run --name moirai pytest -m integration tests/test_event_issues_integration.py
+
     - name: Run the grouping store tests against Redis
       # The clean-up of the store is a script that Redis runs (#378); the
       # unit tests only repeat it in Python.
