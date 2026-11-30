@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from api.db_config import get_article_expiration_days, get_couchdb_uri
+from tasks.event_issues import is_untouched
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +129,23 @@ def _collect_article_links(issue):
     return links
 
 
-def _process_issues(issues, linked_issue_ids, now):
-    """Process issues for cleanup and return deletion count + active article links."""
+def _event_has_expired(issue, now, expiration_days):
+    """Has the last article of an automatic Event passed the article limit?"""
+    last = issue["event"].get("last_published") or issue.get("born_at")
+    dt = parse_date(last)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return now - dt > datetime.timedelta(days=expiration_days)
+
+
+def _process_issues(issues, linked_issue_ids, now, expiration_days):
+    """Process issues for cleanup and return deletion count + active article links.
+
+    An automatic Event (#378) that nobody has touched and no Trend refers to
+    does not keep its articles: they expire as other articles do, and the
+    Event is deleted when its last article has. One that a person has taken
+    over, or that a Trend refers to, is kept as any other Issue is.
+    """
     active_article_links = set()
     issues_deleted = 0
     issues_kept = 0
@@ -145,6 +161,15 @@ def _process_issues(issues, linked_issue_ids, now):
         if longevity != "transient":
             issues_kept += 1
             active_article_links.update(_collect_article_links(issue))
+            continue
+
+        if is_untouched(issue) and issue_id not in linked_issue_ids:
+            if not _event_has_expired(issue, now, expiration_days):
+                issues_kept += 1
+                continue
+            logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
+            if delete_doc("issues", issue_id, issue.get("_rev")):
+                issues_deleted += 1
             continue
 
         created_at = issue.get("born_at") or issue.get("created_at")
@@ -220,8 +245,9 @@ def run_cleanup():
         len(linked_issue_ids),
     )
 
+    expiration_days = get_article_expiration_days()
     issues_deleted, issues_kept, active_article_links = _process_issues(
-        issues, linked_issue_ids, now
+        issues, linked_issue_ids, now, expiration_days
     )
 
     logger.info(
@@ -231,7 +257,6 @@ def run_cleanup():
         len(active_article_links),
     )
 
-    expiration_days = get_article_expiration_days()
     logger.info("Cleanup: Articles expire after %s days.", expiration_days)
 
     articles_deleted = 0
