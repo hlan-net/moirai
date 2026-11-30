@@ -17,13 +17,19 @@ from mcp.client.sse import sse_client
 
 from .llm.factory import LLMProviderFactory
 from .db import (
+    fetch_docs_by_ids,
     fetch_from_couchdb,
     update_couchdb_doc,
     delete_from_couchdb,
     query_couchdb,
 )
 from .auth import jwt_required
-from .userspace_ops import get_default_userspace, resolve_llm_config
+from .db_constants import EVENT_GROUP_ORIGIN
+from .userspace_ops import (
+    can_access_userspace,
+    get_default_userspace,
+    resolve_llm_config,
+)
 from .llm.aisa import aisa_default_model, aisa_status, is_aisa_configured
 from .llm.catalog import PURPOSE_CHAT
 
@@ -456,6 +462,109 @@ def _build_issue_context_lines(entity_data):
     return lines
 
 
+# An Event of the grouping in the conversation (#378): its articles, by the
+# cap the issue agents use (tasks/agent_logic.py), earliest first.
+EVENT_CONTEXT_ARTICLES = 20
+EVENT_CONTEXT_CHARS = 150
+_ISSUE_ID = re.compile(r"^[A-Za-z0-9\-_]+$")
+
+
+def _event_articles(context, user_id, role):
+    """The articles of the Event of an issue context, read from the database.
+
+    Only for an Event of the grouping, which names its articles by id, so
+    they are read in one request. The Issue is read here, not taken from the
+    request, and only one the user may read gives its articles. None when
+    there is nothing to add.
+    """
+    if not isinstance(context, dict) or context.get("type") != "issue":
+        return None
+    issue_id = str(context.get("entity_id") or "")
+    if not _ISSUE_ID.match(issue_id):
+        return None
+    issue = fetch_from_couchdb("issues", issue_id)
+    if not isinstance(issue, dict) or issue.get("origin") != EVENT_GROUP_ORIGIN:
+        return None
+    userspace = issue.get("userspace") or issue.get("namespace") or ""
+    if not userspace or not can_access_userspace(userspace, user_id, role):
+        return None
+    members = [
+        m
+        for m in (issue.get("event") or {}).get("articles") or []
+        if isinstance(m, dict) and m.get("id")
+    ]
+    members.sort(key=lambda m: str(m.get("published") or ""))
+    shown = members[:EVENT_CONTEXT_ARTICLES]
+    docs = {
+        doc["_id"]: doc
+        # A failed read raises, and the chat goes on without the articles:
+        # an empty answer would read as "none of them exists any more".
+        for doc in fetch_docs_by_ids(
+            "articles", [m["id"] for m in shown], raise_on_error=True
+        )
+        if isinstance(doc, dict) and doc.get("_id")
+    }
+    articles = []
+    for member in shown:
+        doc = docs.get(member["id"])
+        if doc is None:
+            continue  # expired meanwhile
+        articles.append(
+            {
+                "title": doc.get("title") or "",
+                "summary": doc.get("summary") or "",
+                "publisher": (
+                    member["publisher"]
+                    if isinstance(member.get("publisher"), str)
+                    else ""
+                ),
+                "published": member.get("published") or doc.get("published") or "",
+            }
+        )
+    return {
+        "articles": articles,
+        "total": len(members),
+        # As the members view counts: non-empty strings only.
+        "sources": len(
+            {
+                m["publisher"]
+                for m in members
+                if isinstance(m.get("publisher"), str) and m["publisher"]
+            }
+        ),
+    }
+
+
+def _plain_text(value, max_length):
+    """The text of a feed's HTML, without its tags, on one line, capped."""
+    text = BeautifulSoup(str(value or ""), "html.parser").get_text(" ")
+    return _truncate_text(" ".join(text.split()), max_length)
+
+
+def _build_event_article_lines(event):
+    """Lines that let the model answer from the articles of an Event."""
+    lines = [
+        f"This Event was grouped automatically: {event['total']} article(s) "
+        f"from {event['sources']} publisher(s) about one event. "
+        "The grouping can be wrong; say so if an article does not belong."
+    ]
+    if not event["articles"]:
+        return lines
+    lines.append(
+        f"Its articles, earliest first ({len(event['articles'])} of {event['total']}):"
+    )
+    for article in event["articles"]:
+        title = _plain_text(article["title"], EVENT_CONTEXT_CHARS)
+        summary = _plain_text(article["summary"], EVENT_CONTEXT_CHARS)
+        source = _safe_text(article["publisher"], 80) or "unknown"
+        published = _safe_text(article["published"], 40) or "unknown"
+        line = f"- [{source}, {published}] {title}"
+        if summary:
+            line += f" — {summary}"
+        lines.append(line)
+    return lines
+
+
 def _build_feed_context_lines(entity_data):
     title = _safe_text(
         entity_data.get("title") or entity_data.get("url") or "Untitled feed", 240
@@ -478,7 +587,12 @@ CONTEXT_LINE_BUILDERS = {
 }
 
 
-def _build_context_preamble(context):
+def _build_context_preamble(context, event=None):
+    """The system message of a contextual chat.
+
+    ``event`` is what ``_event_articles`` read for an issue context: it comes
+    from the database, never from the request.
+    """
     if not isinstance(context, dict):
         return ""
 
@@ -499,6 +613,8 @@ def _build_context_preamble(context):
         lines.append(f"Context entity_id: {_safe_text(entity_id, 120)}")
 
     lines.extend(line_builder(entity_data))
+    if context_type == "issue" and event:
+        lines.extend(_build_event_article_lines(event))
 
     # Add context-specific guidance
     if context_type == "article":
@@ -562,6 +678,7 @@ def run_agent_sync(
     api_key=None,
     ollama_base_url=None,
     auth_token=None,
+    event=None,
 ):
     return asyncio.run(
         run_agent(
@@ -574,6 +691,7 @@ def run_agent_sync(
             api_key,
             ollama_base_url,
             auth_token,
+            event,
         )
     )
 
@@ -588,6 +706,7 @@ async def run_agent(
     api_key=None,
     ollama_base_url=None,
     auth_token=None,
+    event=None,
 ):
     # Limit history to prevent token overflow
     if len(history) > CHAT_HISTORY_LIMIT:
@@ -598,7 +717,7 @@ async def run_agent(
     # System prompt
     _ensure_system_message(messages)
 
-    context_preamble = _build_context_preamble(context)
+    context_preamble = _build_context_preamble(context, event)
     if context_preamble:
         messages.insert(1, {"role": "system", "content": context_preamble})
 
@@ -810,6 +929,12 @@ def chat():
     request_started = time.perf_counter()
 
     try:
+        event = _event_articles(context, g.user_id, getattr(g, "user_role", None))
+    except Exception as e:  # the context is an aid; the chat goes on without it
+        logger.warning(f"Could not read the articles of the event: {e}")
+        event = None
+
+    try:
         response = run_agent_sync(
             user_message,
             history,
@@ -820,6 +945,7 @@ def chat():
             api_key,
             ollama_base_url,
             auth_token,
+            event,
         )
         elapsed_ms = int((time.perf_counter() - request_started) * 1000)
         if isinstance(response, dict):

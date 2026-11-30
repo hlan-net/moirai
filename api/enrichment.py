@@ -3,6 +3,7 @@ import json
 import redis.exceptions
 from api.db import query_couchdb, fetch_from_couchdb, query_view_keys
 from api.db_constants import (
+    EVENT_GROUP_ORIGIN,
     ISSUE_MEMBERS_DESIGN_DOC,
     ISSUE_MEMBERS_VIEW,
     MONGO_ELEM_MATCH,
@@ -113,6 +114,8 @@ def _summary_of_row(row):
         "logos": value.get("logos"),
         "longevity": value.get("longevity"),
         "status": value.get("status"),
+        "origin": value.get("origin"),
+        "sources": value.get("sources"),
     }
 
 
@@ -210,7 +213,32 @@ def _issue_summary(issue):
         "logos": issue.get("logos"),
         "longevity": issue.get("longevity"),
         "status": issue.get("status"),
+        "origin": issue.get("origin"),
+        "sources": _source_count(issue),
     }
+
+
+def _source_count(issue):
+    """How many publishers report an Event of the grouping; None for others.
+
+    The same count as the members view makes (``ISSUE_MEMBERS_VIEWS``): only
+    for an Issue marked as made by the grouping, and an empty publisher, as
+    in the grouping, is not one.
+    """
+    if issue.get("origin") != EVENT_GROUP_ORIGIN:
+        return None
+    event = issue.get("event")
+    if not isinstance(event, dict) or not isinstance(event.get("articles"), list):
+        return None
+    return len(
+        {
+            article["publisher"]
+            for article in event["articles"]
+            if isinstance(article, dict)
+            and isinstance(article.get("publisher"), str)
+            and article["publisher"]
+        }
+    )
 
 
 def _article_links_by_issue(issues):

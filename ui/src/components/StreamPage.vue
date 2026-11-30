@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { type Article, type IssueRef } from '../utils/article'
+import {
+  EVENT_GROUP_ORIGIN,
+  automaticNote,
+  eventSources,
+  refsOfKind,
+  type Article,
+  type IssueRef,
+} from '../utils/article'
 import { authFetch } from '../utils/authFetch'
 import { useTheme } from '../composables/useTheme'
 import { useAuthStore } from '../stores/auth'
@@ -181,7 +188,13 @@ const _extractCategories = (item: Element) => {
     } else if (domain === 'event' || domain === 'trend') {
       ;(domain === 'event' ? events : trends).push(label)
       const id = category.getAttributeNS(MOIRAI_RSS_NS, 'id') || undefined
-      issueRefs.push({ kind: domain, name: label, id })
+      const ref: IssueRef = { kind: domain, name: label, id }
+      if (category.getAttributeNS(MOIRAI_RSS_NS, 'origin') === EVENT_GROUP_ORIGIN) {
+        ref.automatic = true
+        const sources = Number(category.getAttributeNS(MOIRAI_RSS_NS, 'sources'))
+        if (Number.isInteger(sources) && sources > 0) ref.sources = sources
+      }
+      issueRefs.push(ref)
     } else if (domain === 'topic') {
       topics.push(label)
     } else if (domain === 'priority') {
@@ -584,6 +597,16 @@ const popoverPos = ref({ top: 0, right: 0, placeAbove: false })
 
 const ISSUE_KINDS = ['event', 'trend'] as const
 
+// The event flag carries the number of publishers of an automatic Event.
+const dotCount = (article: Article, kind: IssueRef['kind']) =>
+  kind === 'event' ? eventSources(article) : undefined
+
+const dotLabel = (article: Article, kind: IssueRef['kind']) => {
+  const count = dotCount(article, kind)
+  const reported = count ? `, reported by ${count} sources` : ''
+  return `Open the ${kind} of ${article.title}${reported}`
+}
+
 const hasDots = (article: Article) =>
   article.annotations?.priority === 'high' ||
   article.annotations?.priority === 'medium' ||
@@ -790,11 +813,18 @@ const toggleTheme = () => {
                         v-if="isAuthenticated"
                         type="button"
                         class="dot-tag dot-btn"
-                        :class="`${kind}-dot`"
-                        :aria-label="`Open the ${kind} of ${article.title}`"
+                        :class="[`${kind}-dot`, { 'dot-count': dotCount(article, kind) }]"
+                        :aria-label="dotLabel(article, kind)"
                         @click.stop="openFromDot(article, kind, $event)"
-                      ></button>
-                      <span v-else class="dot-tag" :class="`${kind}-dot`"></span>
+                      >
+                        {{ dotCount(article, kind) }}
+                      </button>
+                      <span
+                        v-else
+                        class="dot-tag"
+                        :class="[`${kind}-dot`, { 'dot-count': dotCount(article, kind) }]"
+                        >{{ dotCount(article, kind) }}</span
+                      >
                     </template>
                   </template>
                 </div>
@@ -947,9 +977,15 @@ const toggleTheme = () => {
             <span class="dot-tag event-dot"></span>
             <span class="dot-popover-label">Events</span>
             <span class="dot-popover-tags">
-              <span v-for="event in hoveredArticle.events" :key="event" class="tag tag-event">{{
-                event
-              }}</span>
+              <span
+                v-for="ref in refsOfKind(hoveredArticle, 'event')"
+                :key="ref.id || ref.name"
+                class="tag tag-event"
+                >{{ ref.name
+                }}<span v-if="ref.automatic" class="tag-note">
+                  · {{ automaticNote(ref.sources) }}</span
+                ></span
+              >
             </span>
           </div>
           <div v-if="hoveredArticle.trends?.length" class="dot-popover-row">
@@ -1286,6 +1322,24 @@ const toggleTheme = () => {
 
 .event-dot {
   background-color: #1565c0;
+}
+
+/* An automatic Event's flag: a pill with the number of publishers (#378). */
+.dot-tag.dot-count {
+  width: auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.tag-note {
+  opacity: 0.8;
 }
 .trend-dot {
   background-color: #7b1fa2;

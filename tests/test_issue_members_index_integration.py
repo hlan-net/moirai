@@ -113,6 +113,8 @@ def test_the_view_emits_each_member_of_an_issue_once(issues) -> None:
         "logos": "Storm",
         "longevity": "transient",
         "status": "active",
+        "origin": None,
+        "sources": None,
     }
 
 
@@ -128,7 +130,14 @@ def test_the_stream_gets_the_same_answer_from_the_view_as_from_the_issues(
         status="active",
         premises=[_message(a), _message(b)],
     )
-    write("other", logos="Vote", longevity="transient", premises=[_message(c)])
+    write(
+        "other",
+        logos="Vote",
+        longevity="transient",
+        origin="event_group",
+        premises=[_message(c)],
+        event={"articles": [{"id": "1", "publisher": "x.example"}]},
+    )
     write("unnamed", logos="", longevity="transient", premises=[_message(b)])
     write(
         "trend",
@@ -161,7 +170,13 @@ def test_the_stream_gets_the_same_answer_from_the_view_as_from_the_issues(
         "logos": "Vote",
         "longevity": "transient",
         "status": None,
+        "origin": "event_group",
+        "sources": 1,
     }
+    # The fallback shows the same of every Issue as the view does.
+    assert {
+        link: sorted(i.items() for i in from_view.get(link, [])) for link in links
+    } == {link: sorted(i.items() for i in from_issues.get(link, [])) for link in links}
 
 
 def test_an_issue_written_after_the_view_was_built_is_found(issues) -> None:
@@ -174,3 +189,47 @@ def test_an_issue_written_after_the_view_was_built_is_found(issues) -> None:
     assert [i["id"] for i in enrichment._article_issue_map_from_index([a])[a]] == [
         f"{tag}-late"
     ]
+
+
+def test_the_view_counts_the_publishers_of_an_automatic_event(issues) -> None:
+    """The count the flag shows, made by the view's JavaScript (#378)."""
+    write, tag = issues
+    a, b = f"https://example.com/{tag}/a", f"https://news.example/{tag}/b"
+    automatic = write(
+        "automatic",
+        type="issue",
+        logos="Storm",
+        longevity="transient",
+        status="active",
+        origin="event_group",
+        premises=[_message(a), _message(b)],
+        event={
+            "articles": [
+                {"id": "1", "publisher": "example.com"},
+                {"id": "2", "publisher": "news.example"},
+                {"id": "3", "publisher": "news.example"},
+                {"id": "4"},
+                {"id": "5", "publisher": ""},
+                None,
+            ]
+        },
+    )
+    # Somebody's Issue with an `event` field of its own gets no count.
+    made = write(
+        "made",
+        type="issue",
+        logos="Storm",
+        longevity="transient",
+        premises=[_message(a)],
+        event={"articles": [{"id": "1", "publisher": "example.com"}]},
+    )
+
+    rows = query_view_keys(
+        "issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEW, [["message", a]]
+    )
+
+    values = {row["id"]: row["value"] for row in rows}
+    assert values[automatic]["origin"] == "event_group"
+    assert values[automatic]["sources"] == 2
+    assert values[made]["origin"] is None
+    assert values[made]["sources"] is None
