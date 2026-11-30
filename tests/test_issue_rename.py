@@ -200,3 +200,82 @@ def test_the_cleanup_keeps_the_articles_of_an_issue_not_yet_renamed() -> None:
         "https://a.example/1",
         "https://a.example/2",
     }
+
+
+# --- an Issue not yet renamed, changed meanwhile (#408) --------------------------
+
+USERSPACE = "00000000-0000-0000-0000-000000000000"
+
+
+def _tools_with(stored: dict):
+    from mcp_service.tools import issues
+
+    return (
+        patch.object(issues, "get_doc", return_value=dict(stored)),
+        patch.object(issues, "update_doc", return_value=("i1", None)),
+    )
+
+
+def test_an_update_keeps_the_members_of_an_issue_not_yet_renamed() -> None:
+    from mcp_service.tools.issues import _update_issue_internal
+
+    stored = {**OLD, "userspace": USERSPACE, "status": "active"}
+    get, update = _tools_with(stored)
+    with get, update as written:
+        result = _update_issue_internal(
+            "i1",
+            USERSPACE,
+            add_members=[{"type": "article", "id": "https://a.example/3"}],
+        )
+
+    assert result["status"] == "success"
+    assert result["data"]["members_count"] == 4
+    assert [m["id"] for m in written.call_args.args[2]["members"]] == [
+        "https://a.example/1",
+        "https://a.example/2",
+        "ev-1",
+        "https://a.example/3",
+    ]
+
+
+def test_an_issue_sealed_before_the_rename_is_not_closed_again() -> None:
+    from mcp_service.tools.issues import _close_issue_internal
+
+    stored = {**OLD, "userspace": USERSPACE}  # eternal, passed_at set
+    get, update = _tools_with(stored)
+    with get, update as written:
+        result = _close_issue_internal("i1", USERSPACE)
+
+    assert result["status"] == "success"
+    assert result["data"]["closed_at"] == OLD["passed_at"]
+    written.assert_not_called()
+
+
+def test_the_api_removes_a_member_of_an_issue_not_yet_renamed() -> None:
+    import os
+
+    os.environ.setdefault(
+        "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
+    )
+    from flask import g
+
+    from main import app
+
+    def as_admin():
+        g.user_id = "admin-1"
+        g.user_role = "admin"
+        return True, ""
+
+    with (
+        patch("api.auth.verify_request_auth", side_effect=as_admin),
+        patch("api.routes.fetch_from_couchdb", return_value=dict(OLD)),
+        patch("api.routes.update_couchdb_doc", return_value=True) as write,
+    ):
+        res = app.test_client().delete(
+            "/api/issues/i1/premises", json={"id": "https://a.example/1"}
+        )
+
+    assert res.status_code == 200
+    doc = write.call_args.args[2]
+    assert "premises" not in doc and "logos" not in doc
+    assert [m["id"] for m in doc["members"]] == ["https://a.example/2", "ev-1"]

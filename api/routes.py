@@ -72,6 +72,7 @@ from api.issue_fields import (
     article_member,
     kind_of,
     new_issue,
+    rename_issue,
 )
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
@@ -845,6 +846,8 @@ def get_issue(issue_id):
     # An issue of a userspace the caller may not use is reported as missing.
     if not issue or not _may_read_issue(issue):
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
+    # With the new names even if not yet renamed in the database (#408).
+    issue = rename_issue(issue) or issue
     if request.args.get("expand") == "issues":
         issue["nested_issues"] = _nested_issue_summaries(issue)
     return jsonify(issue)
@@ -888,7 +891,9 @@ def _nested_issue_summaries(issue: dict) -> list[dict]:
     children = query_couchdb(
         "issues", selector={"_id": {MONGO_IN: held_ids}}, limit=len(held_ids)
     )
-    children_by_id = {child.get("_id"): child for child in children}
+    children_by_id = {
+        child.get("_id"): rename_issue(child) or child for child in children
+    }
 
     summaries = []
     for held_id in held_ids:
@@ -927,19 +932,24 @@ def delete_issue(issue_id):
 @admin_required
 def remove_issue_member(issue_id):
     """Remove a specific member (an article or a nested issue) from an issue."""
-    data = request.json
-    member_id = data.get("id")
+    member_id = (request.get_json(silent=True) or {}).get("id")
+    if not member_id:
+        abort(400, description="The id of the member is required")
 
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404)
+    # Written with the old names by a pod of the previous release and not yet
+    # renamed (#408): the whole document is written back with the new names.
+    issue = rename_issue(issue) or issue
 
-    if MEMBERS in issue:
-        issue[MEMBERS] = [m for m in issue[MEMBERS] if m.get("id") != member_id]
-        if update_couchdb_doc("issues", issue_id, issue):
-            return jsonify(issue)
-
-    abort(500, description="Failed to update issue")
+    members = issue.get(MEMBERS)
+    if not isinstance(members, list):
+        abort(500, description="Failed to update issue")
+    issue[MEMBERS] = [m for m in members if (m or {}).get("id") != member_id]
+    if not update_couchdb_doc("issues", issue_id, issue):
+        abort(500, description="Failed to update issue")
+    return jsonify(issue)
 
 
 @api_blueprint.route("/issues/<issue_id>", methods=["PATCH"])

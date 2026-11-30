@@ -20,6 +20,7 @@ from api.issue_fields import (
     article_member,
     kind_of,
     new_issue,
+    rename_issue,
     renamed_members,
 )
 from .userspace import build_userspace_selector, extract_userspace, with_userspace
@@ -35,6 +36,19 @@ from ..responses import (
 )
 
 INVALID_KIND = "Invalid kind. Use event, trend, or epic."
+
+
+def _get_issue(issue_id: str) -> Optional[dict]:
+    """The Issue with the new field names, even if stored with the old (#408).
+
+    During an update a pod of the previous release may write an Issue that
+    the scheduler has not renamed yet. Read as it is, its members would be
+    missing, so an update would start from none, and its status "eternal"
+    would not count as closed. ``update_doc`` merges into the stored
+    document, so old names left there are renamed by the next start.
+    """
+    doc = get_doc("issues", issue_id)
+    return (rename_issue(doc) or doc) if doc else doc
 
 
 def _members_count(doc: dict) -> int:
@@ -107,7 +121,7 @@ def _update_issue_internal(
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
-    existing = get_doc("issues", issue_id)
+    existing = _get_issue(issue_id)
     if not existing or extract_userspace(existing) != userspace:
         return not_found_error("issue", issue_id).to_dict()
 
@@ -161,7 +175,7 @@ def _close_issue_internal(issue_id: str, userspace: str = "") -> dict:
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
-    existing = get_doc("issues", issue_id)
+    existing = _get_issue(issue_id)
     if not existing or extract_userspace(existing) != userspace:
         return not_found_error("issue", issue_id).to_dict()
 
@@ -285,7 +299,7 @@ def _read_issue_internal(issue_id: str, userspace: str = "") -> dict:
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
-    doc = get_doc("issues", issue_id)
+    doc = _get_issue(issue_id)
     if not doc or extract_userspace(doc) != userspace:
         return not_found_error("issue", issue_id).to_dict()
 
@@ -301,7 +315,7 @@ def _delete_issue_internal(issue_id: str, userspace: str = "") -> dict:
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
-    existing = get_doc("issues", issue_id)
+    existing = _get_issue(issue_id)
     if not existing or extract_userspace(existing) != userspace:
         return not_found_error("issue", issue_id).to_dict()
 
