@@ -458,6 +458,9 @@ def test_an_untouched_issue_is_one_the_grouping_may_delete() -> None:
         {"description": "What happened at the port"},
         {"premises": issue["premises"] + [{"type": "message", "id": "https://own"}]},
         {"premises": None},
+        {"premises": issue["premises"][:1]},  # a person took one away
+        {"premises": issue["premises"][:1] * 2},
+        {"premises": []},
     ):
         assert not is_untouched({**issue, **change}), change
 
@@ -585,6 +588,18 @@ def test_the_issues_of_the_window_are_asked_of_couchdb() -> None:
     assert {"userspace": SPACE} in selector["$or"]
     assert selector["event.last_published"] == {"$gte": since.isoformat()}
     assert q.call_args.kwargs["raise_on_error"] is True
+
+
+def test_an_answer_cut_off_at_the_limit_is_refused() -> None:
+    full = [{"_id": str(n)} for n in range(event_issues.FIND_LIMIT)]
+
+    with patch("tasks.event_issues.query_couchdb", return_value=full):
+        with pytest.raises(RuntimeError, match="more than can be read"):
+            event_issues.CouchIssues().find(SPACE, NOW)
+
+    with patch("tasks.event_issues.query_couchdb", return_value=full[1:]):
+        found = event_issues.CouchIssues().find(SPACE, NOW)
+    assert len(found) == event_issues.FIND_LIMIT - 1
 
 
 def test_couchdb_writes_answer_false_when_they_fail() -> None:

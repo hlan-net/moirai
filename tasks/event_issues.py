@@ -109,14 +109,15 @@ def is_untouched(issue: Mapping) -> bool:
     """Is the Issue still as the grouping made it, and so its to remove?
 
     A person who renames an Event, describes it, lengthens it, seals it,
-    publishes it or gives it a premise of their own has taken it over. The
+    publishes it, gives it a premise of their own or takes one of its
+    premises away has taken it over. The
     grouping still adds articles to it but never deletes it.
     """
     if not is_event_issue(issue):
         return False
     event = issue["event"]
     premises = issue.get("premises")
-    links = {a.get("link") for a in event.get("articles") or [] if isinstance(a, dict)}
+    links = [a.get("link") for a in event.get("articles") or [] if isinstance(a, dict)]
     return (
         issue.get("longevity") == "transient"
         and issue.get("status") == "active"
@@ -124,7 +125,9 @@ def is_untouched(issue: Mapping) -> bool:
         and not issue.get("description")
         and issue.get("logos") == event.get("logos")
         and isinstance(premises, list)
-        and all(isinstance(p, dict) and p.get("id") in links for p in premises)
+        and all(isinstance(p, dict) for p in premises)
+        # Exactly the members, each once: none added, none taken away.
+        and sorted(str(p.get("id")) for p in premises) == sorted(map(str, links))
     )
 
 
@@ -435,10 +438,11 @@ class CouchIssues:
     def find(self, userspace: str, since: datetime) -> list[dict]:
         """The event Issues whose latest article is no older than ``since``.
 
-        Older ones cannot gain an article. Raises when the query fails: a
-        caller that took a failure for "no Issues" would make them all again.
+        Older ones cannot gain an article. Raises when the query fails or
+        its answer is cut off at ``FIND_LIMIT``: a caller that took either
+        for "these are all the Issues" would make the missing ones again.
         """
-        return query_couchdb(
+        found = query_couchdb(
             "issues",
             selector={
                 "type": "issue",
@@ -449,6 +453,13 @@ class CouchIssues:
             limit=FIND_LIMIT,
             raise_on_error=True,
         )
+        if len(found) >= FIND_LIMIT:
+            # A cut-off answer would hide Issues, and their groups would be
+            # made a second time.
+            raise RuntimeError(
+                f"{len(found)} event Issues in the window: more than can be read"
+            )
+        return found
 
     def create(self, doc: dict) -> bool:
         try:
