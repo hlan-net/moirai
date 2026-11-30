@@ -329,3 +329,18 @@ def test_the_chat_route_goes_on_when_the_event_cannot_be_read() -> None:
 
     assert res.status_code == 200
     assert run.call_args.args[-1] is None
+
+
+def test_a_damaged_publisher_is_skipped_as_the_view_skips_it() -> None:
+    members = [
+        _member(1, "a.example", 1),
+        {**_member(2, "b.example", 2), "publisher": ["not", "a", "string"]},
+        {**_member(3, "c.example", 3), "publisher": {"x": 1}},
+        {**_member(4, "d.example", 4), "publisher": ""},
+    ]
+
+    event, *_ = _read(_event_issue(members))
+
+    assert event["sources"] == 1
+    assert event["total"] == 4
+    assert [a["publisher"] for a in event["articles"]] == ["a.example", "", "", ""]

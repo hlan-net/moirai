@@ -513,14 +513,25 @@ def _event_articles(context, user_id, role):
             {
                 "title": doc.get("title") or "",
                 "summary": doc.get("summary") or "",
-                "publisher": member.get("publisher") or "",
+                "publisher": (
+                    member["publisher"]
+                    if isinstance(member.get("publisher"), str)
+                    else ""
+                ),
                 "published": member.get("published") or doc.get("published") or "",
             }
         )
     return {
         "articles": articles,
         "total": len(members),
-        "sources": len({m.get("publisher") for m in members if m.get("publisher")}),
+        # As the members view counts: non-empty strings only.
+        "sources": len(
+            {
+                m["publisher"]
+                for m in members
+                if isinstance(m.get("publisher"), str) and m["publisher"]
+            }
+        ),
     }
 
 

@@ -91,6 +91,10 @@ const ISSUES: Record<string, object> = {
         { id: 'a2', publisher: 'news.example' },
         { id: 'a3', publisher: 'news.example' },
         { id: 'a4', publisher: 'uutiset.example' },
+        // Damaged entries are not publishers, as in the members view.
+        { id: 'a5', publisher: '' },
+        { id: 'a6', publisher: ['news.example'] },
+        null,
       ],
     },
   },

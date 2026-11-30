@@ -18,7 +18,7 @@ interface Issue {
   premises?: { type?: string; id?: string }[]
   // An Event of the event grouping (#378) and its articles' publishers.
   origin?: string
-  event?: { articles?: { publisher?: string }[] }
+  event?: { articles?: ({ publisher?: unknown } | null)[] }
   // With ?expand=issues: the issues this one holds, e.g. the events of a trend.
   nested_issues?: { id: string; logos?: string; longevity?: string; article_links: string[] }[]
 }
@@ -90,8 +90,11 @@ const heading = computed(() => {
 // grouping is wrong about one time in seven, and the mark is what tells.
 const automatic = computed(() => issue.value?.origin === EVENT_GROUP_ORIGIN)
 const automaticText = computed(() => {
+  // As the members view counts: non-empty strings only.
   const publishers = new Set(
-    (issue.value?.event?.articles || []).map((article) => article.publisher).filter(Boolean)
+    (issue.value?.event?.articles || [])
+      .map((article) => article?.publisher)
+      .filter((publisher): publisher is string => typeof publisher === 'string' && !!publisher)
   )
   return `${automaticNote(publishers.size || undefined)}. The grouping can be wrong.`
 })
