@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import struct
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -62,7 +63,12 @@ def _unpack(text: str) -> tuple[float, ...]:
     raw = base64.b64decode(text, validate=True)
     if not raw or len(raw) % 4:
         raise ValueError("not a sequence of 32-bit floats")
-    return struct.unpack(f"<{len(raw) // 4}f", raw)
+    values = struct.unpack(f"<{len(raw) // 4}f", raw)
+    if not all(math.isfinite(value) for value in values):
+        # NaN compares false with everything: the article would stay in the
+        # window and never be grouped.
+        raise ValueError("the embedding holds a value that is not a number")
+    return values
 
 
 def _utc(moment: datetime) -> datetime:
@@ -84,7 +90,11 @@ def _words(value: object) -> dict[str, float]:
     if not isinstance(value, dict):
         raise ValueError("words is not a mapping")
     for word, weight in value.items():
-        if isinstance(weight, bool) or not isinstance(weight, (int, float)):
+        if (
+            isinstance(weight, bool)
+            or not isinstance(weight, (int, float))
+            or not math.isfinite(weight)
+        ):
             raise ValueError(f"the weight of {word!r} is not a number")
     return value
 

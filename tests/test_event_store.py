@@ -238,6 +238,10 @@ def test_a_missing_record_is_removed_from_the_index(redis) -> None:
         ("embedding", "!!!"),
         ("embedding", ""),
         ("embedding", "AAAAAAA="),  # five bytes: not whole 32-bit floats
+        ("embedding", "AADAfwAAgD8="),  # NaN, 1.0
+        ("embedding", "AACAfwAAgD8="),  # infinity, 1.0
+        ("words", {"storm": float("nan")}),
+        ("words", {"storm": float("inf")}),
         ("published", "yesterday"),
         ("published", 20261130),
         ("publisher", {}),
