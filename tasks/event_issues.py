@@ -32,7 +32,7 @@ another; they do not make concurrent runs safe.
 
 The rules take the database as an argument (``IssueDb``), so they can be
 tested without one; ``CouchIssues`` is the one that writes to CouchDB.
-Nothing calls this module yet.
+``tasks.event_worker`` is the caller.
 """
 
 from __future__ import annotations
@@ -52,12 +52,13 @@ from api.db import (
     store_to_couchdb,
     update_couchdb_doc,
 )
+from api.db_constants import EVENT_GROUP_ORIGIN
 from tasks.event_groups import Article, EventGroups, normalise
 from tasks.event_store import pack_embedding
 
 logger = logging.getLogger(__name__)
 
-ORIGIN = "event_group"
+ORIGIN = EVENT_GROUP_ORIGIN
 LOGOS_CHARS = 200
 # More event Issues than this in one window would be a fault somewhere else.
 FIND_LIMIT = 5000

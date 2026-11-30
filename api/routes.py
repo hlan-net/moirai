@@ -68,6 +68,7 @@ from api.db_constants import (
     MONGO_GTE,
     MONGO_IN,
     MONGO_LTE,
+    without_automatic_events,
 )
 
 api_blueprint = Blueprint("api", __name__)
@@ -87,6 +88,7 @@ ERROR_LIMIT_INTEGER = "limit must be an integer"
 ERROR_QUERY_REQUIRED = "Query parameter 'q' is required"
 # Upper bound on the public issues the Mythology page lists in one response.
 MYTHOLOGY_PUBLIC_ISSUES_LIMIT = 1000
+ISSUE_LIST_LIMIT = 1000
 
 # Mongo Constants are now imported from api.db_constants
 
@@ -719,7 +721,7 @@ def _filter_issues_by_feed(selector, resolved_feed_url):
     if not links:
         return []
 
-    issues = query_couchdb("issues", selector=selector, limit=1000)
+    issues = query_couchdb("issues", selector=selector, limit=ISSUE_LIST_LIMIT)
     link_set = set(links)
     return [
         issue
@@ -729,16 +731,9 @@ def _filter_issues_by_feed(selector, resolved_feed_url):
     ]
 
 
-def _filter_issues_by_selector(issues, longevity, status):
-    """Filter issues by longevity and status."""
-    if not (longevity or status):
-        return issues
-    return [
-        i
-        for i in issues
-        if (not longevity or i.get("longevity") == longevity)
-        and (not status or i.get("status") == status)
-    ]
+def _wants_automatic_events() -> bool:
+    """Whether the caller asked for the Events of the event grouping too."""
+    return request.args.get("include_automatic", "").lower() in ("1", "true", "yes")
 
 
 # --- Issues (Synthesized Resonances) ---
@@ -758,14 +753,23 @@ def list_issues():
         selector["longevity"] = longevity
     if status:
         selector["status"] = status
+    # The event grouping makes tens of Events a day (#378); the list is of
+    # the Issues somebody made unless the caller asks for the others too.
+    if not _wants_automatic_events():
+        selector = without_automatic_events(selector)
 
     if feed_filter:
         resolved_feed_url = _resolve_feed_url(feed_filter)
         filtered_issues = _filter_issues_by_feed(selector, resolved_feed_url)
         return jsonify(filtered_issues)
 
-    issues = fetch_from_couchdb("issues")
-    issues = _filter_issues_by_selector(issues, longevity, status)
+    # A query, not a read of the whole database: the filter runs in CouchDB,
+    # and the design documents of the indexes stay out of the answer.
+    issues = query_couchdb(
+        "issues",
+        selector=selector or {"_id": {MONGO_GT: None}},
+        limit=ISSUE_LIST_LIMIT,
+    )
     return jsonify(issues)
 
 
@@ -1507,6 +1511,9 @@ def search_issues_endpoint():
             {"description": {"$regex": f"(?i){safe_query}"}},
         ]
     }
+
+    if not _wants_automatic_events():
+        selector = without_automatic_events(selector)
 
     issues = query_couchdb("issues", selector=selector, limit=limit)
 

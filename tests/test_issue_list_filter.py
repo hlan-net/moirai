@@ -1,0 +1,255 @@
+"""The Issue lists leave out the Events of the event grouping (#378).
+
+The grouping makes tens of Events a day, marked ``origin: "event_group"``.
+The lists that people and agents read are of the Issues somebody made, and
+show the others only when asked. The filter is part of the query, because a
+list cut at a limit and filtered afterwards would lose Issues to the crowd.
+
+What CouchDB makes of the selector is in
+``test_issue_list_filter_integration.py``; these pin that each list uses it.
+"""
+
+import os
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault(
+    "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
+)
+os.environ.setdefault("ADMIN_USERNAME", "admin")
+os.environ.setdefault("ADMIN_PASSWORD", "test_password_123")
+
+import pytest  # noqa: E402
+from flask import g  # noqa: E402
+
+from api.db_constants import (  # noqa: E402
+    EVENT_GROUP_ORIGIN,
+    without_automatic_events,
+)
+from main import app  # noqa: E402
+from mcp_service.tools.issues import list_events, list_issues  # noqa: E402
+from mcp_service.tools.search import search_events, search_issues  # noqa: E402
+from tasks import event_issues  # noqa: E402
+
+USERSPACE = "00000000-0000-0000-0000-000000000000"
+MADE_BY_SOMEBODY = {
+    "$or": [
+        {"origin": {"$exists": False}},
+        {"origin": {"$ne": EVENT_GROUP_ORIGIN}},
+    ]
+}
+
+
+def _filtered(selector: dict) -> bool:
+    """Whether the selector is some selector narrowed by the filter."""
+    return selector == MADE_BY_SOMEBODY or (
+        list(selector) == ["$and"] and selector["$and"][-1] == MADE_BY_SOMEBODY
+    )
+
+
+def _mentions_origin(selector: dict) -> bool:
+    return "origin" in repr(selector)
+
+
+# ---------------------------------------------------------------------------
+# The selector
+# ---------------------------------------------------------------------------
+
+
+def test_the_mark_is_the_one_the_grouping_writes() -> None:
+    assert event_issues.ORIGIN == EVENT_GROUP_ORIGIN
+
+
+def test_a_selector_is_kept_whole_beside_the_filter() -> None:
+    selector = {"longevity": "transient", "$or": [{"userspace": "u"}]}
+
+    assert without_automatic_events(selector) == {"$and": [selector, MADE_BY_SOMEBODY]}
+
+
+def test_an_empty_selector_becomes_the_filter_alone() -> None:
+    assert without_automatic_events({}) == MADE_BY_SOMEBODY
+
+
+# ---------------------------------------------------------------------------
+# GET /api/issues
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def api_query():
+    with (
+        patch("api.routes.check_public_read_access", return_value=True),
+        patch("api.routes.query_couchdb", return_value=[{"_id": "i1"}]) as query,
+    ):
+        yield query
+
+
+def _issue_selector(query: MagicMock) -> dict:
+    calls = [c for c in query.call_args_list if c.args[0] == "issues"]
+    assert len(calls) == 1
+    return calls[0].kwargs["selector"]
+
+
+def test_the_api_list_leaves_automatic_events_out(api_query) -> None:
+    res = app.test_client().get("/api/issues")
+
+    assert res.status_code == 200
+    assert res.get_json() == [{"_id": "i1"}]
+    assert _issue_selector(api_query) == MADE_BY_SOMEBODY
+
+
+def test_the_api_list_filters_in_the_query_with_a_limit(api_query) -> None:
+    app.test_client().get("/api/issues?longevity=transient&status=active")
+
+    call = api_query.call_args
+    assert call.kwargs["selector"] == {
+        "$and": [{"longevity": "transient", "status": "active"}, MADE_BY_SOMEBODY]
+    }
+    assert call.kwargs["limit"] == 1000
+
+
+def test_the_api_list_does_not_read_the_whole_database(api_query) -> None:
+    with patch("api.routes.fetch_from_couchdb") as fetch:
+        app.test_client().get("/api/issues")
+
+    fetch.assert_not_called()
+
+
+def test_the_api_list_shows_them_when_asked(api_query) -> None:
+    app.test_client().get("/api/issues?longevity=transient&include_automatic=true")
+
+    assert _issue_selector(api_query) == {"longevity": "transient"}
+
+
+def test_the_api_list_without_filters_still_has_a_selector_when_asked(
+    api_query,
+) -> None:
+    """Mango refuses an empty selector."""
+    app.test_client().get("/api/issues?include_automatic=1")
+
+    selector = _issue_selector(api_query)
+    assert selector
+    assert not _mentions_origin(selector)
+
+
+def test_the_api_list_by_feed_leaves_them_out(api_query) -> None:
+    api_query.side_effect = lambda db_name, **kwargs: (
+        [{"link": "https://a.example/1"}] if db_name == "articles" else []
+    )
+
+    res = app.test_client().get("/api/issues?feed_url=https://a.example/rss")
+
+    assert res.status_code == 200
+    assert _filtered(_issue_selector(api_query))
+
+
+# ---------------------------------------------------------------------------
+# GET /api/issues/search and GET /mcp/events
+# ---------------------------------------------------------------------------
+
+
+def _as_admin() -> tuple[bool, str]:
+    g.user_role = "admin"
+    return True, ""
+
+
+def test_the_api_search_leaves_automatic_events_out() -> None:
+    with (
+        patch("api.auth.verify_request_auth", side_effect=_as_admin),
+        patch("api.routes.query_couchdb", return_value=[]) as query,
+    ):
+        res = app.test_client().get("/api/issues/search?q=storm")
+        asked = app.test_client().get(
+            "/api/issues/search?q=storm&include_automatic=true"
+        )
+
+    assert res.status_code == 200
+    assert asked.status_code == 200
+    first, second = (c.kwargs["selector"] for c in query.call_args_list)
+    assert _filtered(first)
+    assert not _mentions_origin(second)
+
+
+def test_the_legacy_event_list_leaves_automatic_events_out() -> None:
+    with (
+        patch("api.mcp_routes.verify_request_auth", side_effect=_as_admin),
+        patch("api.mcp_routes.query_couchdb", return_value=[]) as query,
+    ):
+        res = app.test_client().get(f"/mcp/events?userspace={USERSPACE}")
+        asked = app.test_client().get(
+            f"/mcp/events?userspace={USERSPACE}&include_automatic=true"
+        )
+
+    assert res.status_code == 200
+    assert asked.status_code == 200
+    first, second = (c.kwargs["selector"] for c in query.call_args_list)
+    assert _filtered(first)
+    assert first["$and"][0]["longevity"] == "transient"
+    assert not _mentions_origin(second)
+    assert second["longevity"] == "transient"
+
+
+# ---------------------------------------------------------------------------
+# The MCP tools, which are what the agents read
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tool_selector():
+    """Runs a tool against an empty database; returns the selector it sent."""
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {"docs": []}
+
+    def run(tool, **kwargs) -> dict:
+        with (
+            patch("mcp_service.core.ADMIN_PASSWORD", "test_password"),
+            patch(
+                "mcp_service.tools.issues.db_request", return_value=response
+            ) as listed,
+            patch(
+                "mcp_service.tools.search.db_request", return_value=response
+            ) as searched,
+        ):
+            result = tool(userspace=USERSPACE, **kwargs)
+        assert result["status"] == "success"
+        (call,) = listed.call_args_list + searched.call_args_list
+        return call.kwargs["json_data"]["selector"]
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("tool", "kwargs"),
+    [
+        (list_issues, {}),
+        (list_issues, {"longevity": "transient", "status": "active"}),
+        (list_events, {}),
+        (search_issues, {"query": "storm"}),
+        (search_events, {"query": "storm"}),
+    ],
+)
+def test_a_tool_leaves_automatic_events_out(tool_selector, tool, kwargs) -> None:
+    assert _filtered(tool_selector(tool, **kwargs))
+
+
+@pytest.mark.parametrize(
+    ("tool", "kwargs"),
+    [
+        (list_issues, {}),
+        (list_events, {}),
+        (search_issues, {"query": "storm"}),
+        (search_events, {"query": "storm"}),
+    ],
+)
+def test_a_tool_shows_them_when_asked(tool_selector, tool, kwargs) -> None:
+    selector = tool_selector(tool, include_automatic=True, **kwargs)
+
+    assert not _mentions_origin(selector)
+
+
+def test_the_event_tools_still_ask_for_events_only(tool_selector) -> None:
+    listed = tool_selector(list_events)
+    searched = tool_selector(search_events, query="storm")
+
+    assert listed["$and"][0]["longevity"] == "transient"
+    assert searched["$and"][0]["$and"][1]["longevity"] == "transient"

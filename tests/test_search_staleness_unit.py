@@ -46,7 +46,9 @@ def test_search_issues_unit(mock_db):
     assert data["results"][0]["logos"] == "Test Logos"
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
-    userspace_selector = kwargs["json_data"]["selector"]["$and"][0]["$or"]
+    # The selector is narrowed to leave out the automatic Events (#378).
+    asked = kwargs["json_data"]["selector"]["$and"][0]
+    userspace_selector = asked["$and"][0]["$or"]
     assert {"userspace": userspace} in userspace_selector
 
 
@@ -63,7 +65,7 @@ def test_search_events_alias_unit(mock_db):
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
     # Verify it filters by transient longevity
-    selector = kwargs["json_data"]["selector"]
+    selector = kwargs["json_data"]["selector"]["$and"][0]
     conditions = selector.get("$and", [selector])
     assert any(condition.get("longevity") == "transient" for condition in conditions)
 

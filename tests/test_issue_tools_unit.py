@@ -136,7 +136,9 @@ def test_list_issues_unit(mock_db):
 
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
-    assert {"userspace": userspace} in kwargs["json_data"]["selector"]["$or"]
+    # The selector is narrowed to leave out the automatic Events (#378).
+    asked = kwargs["json_data"]["selector"]["$and"][0]
+    assert {"userspace": userspace} in asked["$or"]
 
 
 def test_list_events_alias_unit(mock_db):
@@ -152,7 +154,7 @@ def test_list_events_alias_unit(mock_db):
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
     # Verify it filters by transient longevity
-    assert kwargs["json_data"]["selector"]["longevity"] == "transient"
+    assert kwargs["json_data"]["selector"]["$and"][0]["longevity"] == "transient"
 
 
 def test_forge_issue_defaults_to_deployment_userspace(mock_db):

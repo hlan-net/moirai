@@ -111,7 +111,7 @@ jobs:
       env:
         EVENT_ISSUES_TEST_COUCHDB_URI: http://admin:password@localhost:5984/
       run: |
-        conda run --name moirai pytest -m integration tests/test_event_issues_integration.py tests/test_issue_members_index_integration.py
+        conda run --name moirai pytest -m integration tests/test_event_issues_integration.py tests/test_issue_members_index_integration.py tests/test_issue_list_filter_integration.py
 
     - name: Run the grouping store tests against Redis
       # The clean-up of the store is a script that Redis runs (#378); the
