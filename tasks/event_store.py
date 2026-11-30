@@ -157,10 +157,10 @@ def save_article(
         }
     )
     try:
-        client.setex(
+        client.set(
             _article_key(userspace, article.id),
-            min(remaining, int(ARTICLE_TTL.total_seconds())),
             record,
+            ex=min(remaining, int(ARTICLE_TTL.total_seconds())),
         )
         client.zadd(_window_key(userspace), {article.id: published.timestamp()})
         return True
@@ -256,7 +256,7 @@ def save_weights(
     fitted_at = _utc(fitted_at or datetime.now(timezone.utc))
     record = json.dumps({"fitted_at": fitted_at.isoformat(), **weights.to_dict()})
     try:
-        client.setex(_weights_key(userspace), int(WEIGHTS_TTL.total_seconds()), record)
+        client.set(_weights_key(userspace), record, ex=int(WEIGHTS_TTL.total_seconds()))
         return True
     except Exception as exc:
         logger.warning("Could not store the word weights: %s", exc)

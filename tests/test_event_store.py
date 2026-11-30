@@ -34,9 +34,9 @@ class FakeRedis:
         self.ttl: dict[str, int] = {}
         self.sorted: dict[str, dict[str, float]] = {}
 
-    def setex(self, key, seconds, value):
+    def set(self, key, value, ex):
         self.values[key] = value
-        self.ttl[key] = seconds
+        self.ttl[key] = ex
 
     def get(self, key):
         return self.values.get(key)
@@ -196,7 +196,7 @@ def test_without_redis_nothing_is_stored_and_nothing_fails() -> None:
 def test_a_failing_redis_is_logged_not_raised() -> None:
     broken = MagicMock()
     for command in (
-        "setex",
+        "set",
         "zadd",
         "get",
         "mget",
