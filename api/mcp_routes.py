@@ -4,7 +4,7 @@ import hashlib
 import json
 from api.auth import verify_request_auth
 from api.db import fetch_from_couchdb, store_to_couchdb, query_couchdb
-from api.db_constants import MONGO_GT, MONGO_GTE
+from api.db_constants import MONGO_GT, MONGO_GTE, without_automatic_events
 from api.enrichment import enrich_issues_with_constituents
 from api.extensions import limiter
 from api.validation import (
@@ -260,6 +260,9 @@ def list_events():
         "longevity": "transient",
         **_userspace_selector(userspace),
     }
+    # Without the Events of the event grouping (#378) unless asked for.
+    if request.args.get("include_automatic", "").lower() not in ("1", "true", "yes"):
+        selector = without_automatic_events(selector)
     issues = query_couchdb("issues", selector=selector)
     events = [_event_payload_from_issue(issue) for issue in issues]
     return jsonify(events)

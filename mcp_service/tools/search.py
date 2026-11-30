@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from ..core import mcp, auth_required, resolve_userspace, validate_userspace
 from ..db import db_request
-from api.db_constants import MONGO_REGEX, MONGO_OR
+from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
 from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
@@ -62,7 +62,11 @@ def _build_date_filter(date_from, date_to):
 
 
 def _search_issues_internal(
-    query: str, userspace: str = "", longevity: Optional[str] = None, limit: int = 50
+    query: str,
+    userspace: str = "",
+    longevity: Optional[str] = None,
+    limit: int = 50,
+    include_automatic: bool = False,
 ) -> dict:
     """Internal implementation of issue search."""
     if not query.strip():
@@ -89,6 +93,8 @@ def _search_issues_internal(
         text_selector["longevity"] = longevity
 
     selector = {"$and": [build_userspace_selector(userspace), text_selector]}
+    if not include_automatic:
+        selector = without_automatic_events(selector)
 
     try:
         query_payload = {
@@ -333,27 +339,47 @@ def get_recent_articles(
 @mcp.tool()
 @auth_required
 def search_issues(
-    query: str, userspace: str = "", longevity: Optional[str] = None, limit: int = 50
+    query: str,
+    userspace: str = "",
+    longevity: Optional[str] = None,
+    limit: int = 50,
+    include_automatic: bool = False,
 ) -> dict:
     """
     Search Issues (Resonances) by keyword within a userspace.
 
+    The Events that the event grouping made are left out unless
+    include_automatic is true.
+
     Returns:
         Standardized MCPResponse as dict.
     """
-    return _search_issues_internal(query, userspace, longevity, limit)
+    return _search_issues_internal(
+        query, userspace, longevity, limit, include_automatic
+    )
 
 
 @mcp.tool()
 @auth_required
-def search_events(query: str, userspace: str = "", limit: int = 50) -> dict:
+def search_events(
+    query: str, userspace: str = "", limit: int = 50, include_automatic: bool = False
+) -> dict:
     """
     (Alias for search_issues) Search events (transient issues) by keyword.
+
+    The Events that the event grouping made are left out unless
+    include_automatic is true.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    return _search_issues_internal(query, userspace, longevity="transient", limit=limit)
+    return _search_issues_internal(
+        query,
+        userspace,
+        longevity="transient",
+        limit=limit,
+        include_automatic=include_automatic,
+    )
 
 
 @mcp.tool()

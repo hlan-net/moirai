@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from ..core import mcp, auth_required, resolve_userspace, validate_userspace
 from ..db import store_doc, db_request, get_doc, update_doc, delete_doc
+from api.db_constants import without_automatic_events
 from .userspace import build_userspace_selector, extract_userspace, with_userspace
 from ..responses import (
     success,
@@ -154,6 +155,7 @@ def _list_issues_internal(
     userspace: str = "",
     longevity: str = None,
     status: str = None,
+    include_automatic: bool = False,
 ) -> dict:
     userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
@@ -165,6 +167,8 @@ def _list_issues_internal(
         selector["longevity"] = longevity
     if status:
         selector["status"] = status
+    if not include_automatic:
+        selector = without_automatic_events(selector)
 
     try:
         res = db_request(
@@ -507,7 +511,12 @@ def seal_issue(
 
 @mcp.tool()
 @auth_required
-def list_issues(userspace: str = "", longevity: str = None, status: str = None) -> dict:
+def list_issues(
+    userspace: str = "",
+    longevity: str = None,
+    status: str = None,
+    include_automatic: bool = False,
+) -> dict:
     """
     List forged Issues (Zeitgeists) in a userspace.
 
@@ -518,6 +527,8 @@ def list_issues(userspace: str = "", longevity: str = None, status: str = None) 
         userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
         longevity: Filter by scale - "transient", "temporal", or "epic"
         status: Filter by status - "active" or "eternal" (sealed)
+        include_automatic: Also list the Events that the event grouping made
+            from articles on one event (tens a day); left out by default
 
     Returns:
         Standardized MCPResponse as dict with:
@@ -534,6 +545,8 @@ def list_issues(userspace: str = "", longevity: str = None, status: str = None) 
         selector["longevity"] = longevity
     if status:
         selector["status"] = status
+    if not include_automatic:
+        selector = without_automatic_events(selector)
 
     try:
         res = db_request(
@@ -650,11 +663,16 @@ def add_event(
 
 @mcp.tool()
 @auth_required
-def list_events(userspace: str = "") -> dict:
+def list_events(userspace: str = "", include_automatic: bool = False) -> dict:
     """
     (Alias for list_issues) List transient issues.
+
+    The Events that the event grouping made are left out unless
+    include_automatic is true.
     """
-    return _list_issues_internal(userspace, longevity="transient")
+    return _list_issues_internal(
+        userspace, longevity="transient", include_automatic=include_automatic
+    )
 
 
 @mcp.tool()

@@ -65,3 +65,27 @@ function (doc) {
 """.strip()
     }
 }
+
+
+# An Issue that the event grouping made (issue #378) carries this in `origin`.
+EVENT_GROUP_ORIGIN = "event_group"
+
+
+def without_automatic_events(selector: dict) -> dict:
+    """The selector, narrowed to Issues that the event grouping did not make.
+
+    The grouping adds tens of Events a day; the lists that people and agents
+    read are of the Issues somebody made, unless a caller asks otherwise.
+    An Issue that somebody made has no `origin` at all, and CouchDB matches
+    neither `$ne` nor `$not` against a missing field, so its absence is
+    named as a case of its own.
+    """
+    made_by_somebody = {
+        "$or": [
+            {"origin": {"$exists": False}},
+            {"origin": {"$ne": EVENT_GROUP_ORIGIN}},
+        ]
+    }
+    if not selector:
+        return made_by_somebody
+    return {"$and": [selector, made_by_somebody]}
