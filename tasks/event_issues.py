@@ -125,7 +125,11 @@ def is_untouched(issue: Mapping) -> bool:
         and not issue.get("description")
         and issue.get("logos") == event.get("logos")
         and isinstance(premises, list)
-        and all(isinstance(p, dict) for p in premises)
+        # Each premise as the grouping writes it, with nothing changed on it.
+        and all(
+            isinstance(p, dict) and p == {"type": "message", "id": p.get("id")}
+            for p in premises
+        )
         # Exactly the members, each once: none added, none taken away.
         and sorted(str(p.get("id")) for p in premises) == sorted(map(str, links))
     )

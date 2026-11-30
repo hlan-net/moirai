@@ -461,6 +461,8 @@ def test_an_untouched_issue_is_one_the_grouping_may_delete() -> None:
         {"premises": issue["premises"][:1]},  # a person took one away
         {"premises": issue["premises"][:1] * 2},
         {"premises": []},
+        {"premises": [{**p, "type": "link"} for p in issue["premises"]]},
+        {"premises": [{**p, "note": "mine"} for p in issue["premises"]]},
     ):
         assert not is_untouched({**issue, **change}), change
 
