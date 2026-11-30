@@ -23,6 +23,13 @@ and not written again: later runs only add premises and renew ``event``.
 A write is made against the latest version of the Issue, so that what a
 person or another worker wrote meanwhile is not overwritten.
 
+One run at a time per userspace. A run is ``load_groups``, then
+``EventGroups.add``, then ``sync``, and the caller must hold a lock over
+the three: two runs that each see a part of one event would each make an
+Issue for their part, under different ids, and nothing here joins those.
+The checks against the latest version keep a late write from undoing
+another; they do not make concurrent runs safe.
+
 The rules take the database as an argument (``IssueDb``), so they can be
 tested without one; ``CouchIssues`` is the one that writes to CouchDB.
 Nothing calls this module yet.
@@ -368,7 +375,7 @@ def _store(
 
     merged = []
     for gone in stored.values():
-        if gone["_id"] != stays["_id"] and _retire(gone, stays["_id"], db):
+        if gone["_id"] != stays["_id"] and _retire(gone, stays["_id"], ids, db):
             merged.append((gone["_id"], stays["_id"]))
     return merged
 
@@ -391,8 +398,10 @@ def _new_issue(userspace: str, event: dict, now: datetime) -> dict:
     }
 
 
-def _retire(issue: Mapping, into: str, db: IssueDb) -> bool:
+def _retire(issue: Mapping, into: str, moved: set[str], db: IssueDb) -> bool:
     """Remove an Issue whose group merged into that of another.
+
+    ``moved`` are the articles the Issue that stays now holds.
 
     Deleted when untouched. The delete names the version this run read, so
     it is refused if a person has changed the Issue meanwhile; the next run
@@ -407,6 +416,10 @@ def _retire(issue: Mapping, into: str, db: IssueDb) -> bool:
             # as merged into a different Issue, and reported that. The mark
             # that is there stands.
             if not _is_live(latest):
+                return None
+            # An article added meanwhile is not in the Issue that stays. The
+            # Issue is left as it is; the next run reads it with the article.
+            if set(_member_ids(latest)) - moved:
                 return None
             return {"event": {**latest["event"], "merged_into": into}}
 

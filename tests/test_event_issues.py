@@ -524,6 +524,27 @@ def test_a_mark_of_a_merge_made_meanwhile_is_not_replaced() -> None:
     assert db.docs[issue_id(SPACE, "c")]["event"]["merged_into"] == "event-elsewhere"
 
 
+def test_an_issue_that_gained_an_article_meanwhile_is_not_marked_as_merged() -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id(SPACE, "a")]["born_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id(SPACE, "c")]["description"] = "Mine"  # taken over: is marked
+    db.docs[issue_id(SPACE, "a")]["description"] = "Mine too"
+    issues = db.issues()  # this run reads both Issues here
+    e = _article("e", "dr.dk", 1, BRIDGE)
+    groups = load_groups(window, issues)
+    groups.add([e])
+    late = {"id": "late", "link": "https://news.example/late"}
+    db.docs[issue_id(SPACE, "c")]["event"]["articles"].append(late)
+
+    outcome = sync(SPACE, groups, issues, _sources(), db, now=NOW)
+
+    assert outcome.merged == ()
+    gone = db.docs[issue_id(SPACE, "c")]
+    assert "merged_into" not in gone["event"]  # still live, with its article
+    assert gone["event"]["articles"][-1] == late
+
+
 def test_an_update_keeps_a_premise_a_person_added_meanwhile() -> None:
     db = FakeDb()
     a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
