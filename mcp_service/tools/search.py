@@ -4,6 +4,15 @@ from typing import Any, Optional
 from ..core import mcp, auth_required, resolve_userspace, validate_userspace
 from ..db import db_request
 from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
+from api.issue_fields import (
+    KIND,
+    KIND_EVENT,
+    KIND_TREND,
+    MEMBERS,
+    TITLE,
+    kind_of,
+    rename_issue,
+)
 from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
@@ -64,7 +73,7 @@ def _build_date_filter(date_from, date_to):
 def _search_issues_internal(
     query: str,
     userspace: str = "",
-    longevity: Optional[str] = None,
+    kind: Optional[str] = None,
     limit: int = 50,
     include_automatic: bool = False,
 ) -> dict:
@@ -84,13 +93,14 @@ def _search_issues_internal(
     # Mango selector
     text_selector: dict[str, Any] = {
         MONGO_OR: [
-            {"logos": {MONGO_REGEX: f"(?i){safe_query}"}},
+            {TITLE: {MONGO_REGEX: f"(?i){safe_query}"}},
             {"description": {MONGO_REGEX: f"(?i){safe_query}"}},
         ],
     }
 
-    if longevity:
-        text_selector["longevity"] = longevity
+    if kind:
+        # The values of the previous release are read the same (#408).
+        text_selector[KIND] = kind_of(kind) or kind
 
     selector = {"$and": [build_userspace_selector(userspace), text_selector]}
     if not include_automatic:
@@ -102,10 +112,10 @@ def _search_issues_internal(
             "limit": limit,
             "fields": [
                 "_id",
-                "logos",
+                TITLE,
                 "description",
-                "premises",
-                "longevity",
+                MEMBERS,
+                KIND,
                 "status",
             ],
         }
@@ -123,18 +133,19 @@ def _search_issues_internal(
         if resp.status_code != 200:
             return internal_error(message=f"Search failed: {resp.text}").to_dict()
 
-        docs = resp.json().get("docs", [])
+        # With the new names even if not yet renamed in the database (#408).
+        docs = [rename_issue(d) or d for d in resp.json().get("docs", [])]
 
         results = []
         for doc in docs:
             results.append(
                 {
                     "_id": doc.get("_id"),
-                    "logos": doc.get("logos", "Untitled"),
+                    TITLE: doc.get(TITLE, "Untitled"),
                     "description": doc.get("description", ""),
-                    "scale": doc.get("longevity"),
+                    KIND: doc.get(KIND),
                     "status": doc.get("status"),
-                    "premises_count": len(doc.get("premises", [])),
+                    "members_count": len(doc.get(MEMBERS) or []),
                 }
             )
 
@@ -341,21 +352,23 @@ def get_recent_articles(
 def search_issues(
     query: str,
     userspace: str = "",
-    longevity: Optional[str] = None,
+    kind: Optional[str] = None,
     limit: int = 50,
     include_automatic: bool = False,
+    longevity: Optional[str] = None,
 ) -> dict:
     """
-    Search Issues (Resonances) by keyword within a userspace.
+    Search Issues by keyword in their title and description within a userspace.
 
-    The Events that the event grouping made are left out unless
-    include_automatic is true.
+    kind narrows the search to "event", "trend", or "epic"; longevity is its
+    previous name, read the same and removed in a later release. The Events
+    that the event grouping made are left out unless include_automatic is true.
 
     Returns:
         Standardized MCPResponse as dict.
     """
     return _search_issues_internal(
-        query, userspace, longevity, limit, include_automatic
+        query, userspace, kind or longevity, limit, include_automatic
     )
 
 
@@ -365,7 +378,7 @@ def search_events(
     query: str, userspace: str = "", limit: int = 50, include_automatic: bool = False
 ) -> dict:
     """
-    (Alias for search_issues) Search events (transient issues) by keyword.
+    (Alias for search_issues) Search events by keyword.
 
     The Events that the event grouping made are left out unless
     include_automatic is true.
@@ -376,7 +389,7 @@ def search_events(
     return _search_issues_internal(
         query,
         userspace,
-        longevity="transient",
+        kind=KIND_EVENT,
         limit=limit,
         include_automatic=include_automatic,
     )
@@ -386,9 +399,9 @@ def search_events(
 @auth_required
 def search_trends(query: str, userspace: str = "", limit: int = 20) -> dict:
     """
-    (Alias for search_issues) Search trends (temporal issues) by keyword.
+    (Alias for search_issues) Search trends by keyword.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    return _search_issues_internal(query, userspace, longevity="temporal", limit=limit)
+    return _search_issues_internal(query, userspace, kind=KIND_TREND, limit=limit)

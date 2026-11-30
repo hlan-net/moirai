@@ -22,7 +22,7 @@ ISSUES_DB = "issues"
 
 @mcp.tool(
     name="mark_entity_stale",
-    description="Marks an issue (resonance) as stale or not stale. Maps event/trend to issue longevity.",
+    description="Marks an issue (resonance) as stale or not stale. Maps event/trend to the kind of the issue.",
 )
 def mark_entity_stale(
     entity_type: Literal["event", "trend", "issue"],
@@ -96,12 +96,10 @@ def delete_stale_entities(
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
-    # Map entity_type to longevity if it's event or trend
-    longevity_map = {"event": "transient", "trend": "temporal"}
-
+    # An event or a trend is the kind of the issue.
     selector = {"is_stale": True, **build_userspace_selector(userspace)}
-    if entity_type in longevity_map:
-        selector["longevity"] = longevity_map[entity_type]
+    if entity_type in ("event", "trend"):
+        selector["kind"] = entity_type
 
     stale_entities = query_couchdb(db_name, selector=selector)
 

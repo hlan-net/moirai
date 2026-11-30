@@ -11,11 +11,11 @@ from api.db_constants import ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEW
 A, B, C = (f"https://example.com/{name}" for name in "abc")
 
 
-def _row(issue_id, member_type, member_id, logos="Storm", longevity="transient"):
+def _row(issue_id, member_type, member_id, title="Storm", kind="event"):
     return {
         "id": issue_id,
         "key": [member_type, member_id],
-        "value": {"logos": logos, "longevity": longevity, "status": "active"},
+        "value": {"title": title, "kind": kind, "status": "active"},
     }
 
 
@@ -38,7 +38,7 @@ def _view(rows_by_type):
 
 def test_an_article_gets_the_issues_that_hold_it() -> None:
     rows = {
-        "message": [_row("ev-1", "message", A), _row("ev-2", "message", B)],
+        "article": [_row("ev-1", "article", A), _row("ev-2", "article", B)],
         "issue": [],
     }
 
@@ -49,8 +49,8 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
         A: [
             {
                 "id": "ev-1",
-                "logos": "Storm",
-                "longevity": "transient",
+                "title": "Storm",
+                "kind": "event",
                 "status": "active",
                 "origin": None,
                 "sources": None,
@@ -59,8 +59,8 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
         B: [
             {
                 "id": "ev-2",
-                "logos": "Storm",
-                "longevity": "transient",
+                "title": "Storm",
+                "kind": "event",
                 "status": "active",
                 "origin": None,
                 "sources": None,
@@ -69,19 +69,19 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
     }
     first = view.call_args_list[0].args
     assert first[:3] == ("issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEW)
-    assert first[3] == [["message", A], ["message", B], ["message", C]]
+    assert first[3] == [["article", A], ["article", B], ["article", C]]
 
 
 def test_a_trend_reaches_an_article_through_its_event_and_is_listed_once() -> None:
     rows = {
         # The trend holds the event, and one of its articles directly as well.
-        "message": [
-            _row("ev-1", "message", A),
-            _row("ev-1", "message", B),
-            _row("tr-1", "message", A, "Finances", "temporal"),
-            _row("ev-2", "message", C),
+        "article": [
+            _row("ev-1", "article", A),
+            _row("ev-1", "article", B),
+            _row("tr-1", "article", A, "Finances", "trend"),
+            _row("ev-2", "article", C),
         ],
-        "issue": [_row("tr-1", "issue", "ev-1", "Finances", "temporal")],
+        "issue": [_row("tr-1", "issue", "ev-1", "Finances", "trend")],
     }
 
     with patch("api.enrichment.query_view_keys", side_effect=_view(rows)) as view:
@@ -100,9 +100,9 @@ def test_a_trend_reaches_an_article_through_its_event_and_is_listed_once() -> No
 
 def test_an_issue_without_a_name_is_not_shown_but_its_trend_is() -> None:
     rows = {
-        "message": [_row("ev-1", "message", A, logos=None)],
+        "article": [_row("ev-1", "article", A, title=None)],
         "issue": [
-            _row("tr-1", "issue", "ev-1", "Finances", "temporal"),
+            _row("tr-1", "issue", "ev-1", "Finances", "trend"),
             _row("tr-2", "issue", "ev-1", ""),
         ],
     }
@@ -121,9 +121,9 @@ def test_no_issues_is_an_empty_map_and_the_parents_are_not_asked() -> None:
     assert view.call_args_list[1].args[3] == []
 
 
-@pytest.mark.parametrize("missing", ["message", "issue"])
+@pytest.mark.parametrize("missing", ["article", "issue"])
 def test_a_view_that_cannot_answer_gives_no_map(missing) -> None:
-    rows = {"message": [_row("ev-1", "message", A)], "issue": []}
+    rows = {"article": [_row("ev-1", "article", A)], "issue": []}
     del rows[missing]
 
     with patch("api.enrichment.query_view_keys", side_effect=_view(rows)):
@@ -135,7 +135,7 @@ def test_a_view_that_cannot_answer_gives_no_map(missing) -> None:
 
 def test_the_stream_reads_the_view_and_no_issue_document() -> None:
     articles = [{"link": A, "feed_url": "f"}, {"link": B, "feed_url": "f"}]
-    rows = {"message": [_row("ev-1", "message", A)], "issue": []}
+    rows = {"article": [_row("ev-1", "article", A)], "issue": []}
 
     with (
         patch("api.enrichment.query_view_keys", side_effect=_view(rows)),
@@ -154,9 +154,9 @@ def test_without_the_view_the_stream_reads_the_issues_as_before() -> None:
     articles = [{"link": A, "feed_url": "f"}]
     event = {
         "_id": "ev-1",
-        "logos": "Storm",
-        "longevity": "transient",
-        "premises": [{"type": "message", "id": A}],
+        "title": "Storm",
+        "kind": "event",
+        "members": [{"type": "article", "id": A}],
     }
 
     with (
@@ -182,20 +182,20 @@ def _response(status: int, rows=None) -> MagicMock:
 
 
 def test_a_view_is_asked_for_its_rows_by_keys() -> None:
-    rows = [_row("ev-1", "message", A)]
+    rows = [_row("ev-1", "article", A)]
 
     with (
         patch("api.db.get_couchdb_uri", return_value="http://db/"),
         patch("api.db._request", return_value=_response(200, rows)) as request,
     ):
-        answer = db.query_view_keys("issues", "members", "by_member", [["message", A]])
+        answer = db.query_view_keys("issues", "members", "by_member", [["article", A]])
 
     assert answer == rows
     assert request.call_args.args == (
         "POST",
         "http://db/issues/_design/members/_view/by_member",
     )
-    assert request.call_args.kwargs["json"] == {"keys": [["message", A]]}
+    assert request.call_args.kwargs["json"] == {"keys": [["article", A]]}
 
 
 def test_no_keys_is_no_rows_without_a_request() -> None:
@@ -233,9 +233,9 @@ def test_a_view_request_that_cannot_be_made_answers_none() -> None:
 
 
 def test_an_automatic_event_carries_its_mark_and_sources_from_the_view() -> None:
-    row = _row("event-1", "message", A)
+    row = _row("event-1", "article", A)
     row["value"].update(origin="event_group", sources=3)
-    rows = {"message": [row], "issue": []}
+    rows = {"article": [row], "issue": []}
 
     with patch("api.enrichment.query_view_keys", side_effect=_view(rows)):
         mapping = enrichment._article_issue_map_from_index([A])
@@ -249,11 +249,11 @@ def test_the_fallback_counts_publishers_as_the_view_does() -> None:
     """Without the view, the same count from the Issue document."""
     issue = {
         "_id": "event-1",
-        "logos": "Storm",
-        "longevity": "transient",
+        "title": "Storm",
+        "kind": "event",
         "status": "active",
         "origin": "event_group",
-        "premises": [{"type": "message", "id": A}],
+        "members": [{"type": "article", "id": A}],
         "event": {
             "articles": [
                 {"id": "a", "publisher": "example.com"},
@@ -274,8 +274,8 @@ def test_the_fallback_counts_publishers_as_the_view_does() -> None:
 def test_an_event_field_on_an_issue_somebody_made_gives_no_count() -> None:
     issue = {
         "_id": "ev-1",
-        "logos": "Storm",
-        "premises": [{"type": "message", "id": A}],
+        "title": "Storm",
+        "members": [{"type": "article", "id": A}],
         "event": {"articles": [{"id": "a", "publisher": "example.com"}]},
     }
 
@@ -287,8 +287,8 @@ def test_an_event_field_on_an_issue_somebody_made_gives_no_count() -> None:
 def test_an_issue_made_by_somebody_has_no_source_count() -> None:
     issue = {
         "_id": "ev-1",
-        "logos": "Storm",
-        "premises": [{"type": "message", "id": A}],
+        "title": "Storm",
+        "members": [{"type": "article", "id": A}],
     }
 
     (summary,) = enrichment._build_article_issue_map([issue])[A]

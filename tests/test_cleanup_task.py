@@ -205,15 +205,15 @@ def _event_issue(doc_id: str, last_days_ago: float, **changes) -> dict:
         "_rev": "1-a",
         "type": "issue",
         "origin": "event_group",
-        "logos": "Storm",
+        "title": "Storm",
         "description": "",
-        "longevity": "transient",
+        "kind": "event",
         "status": "active",
         "public": False,
-        "born_at": (NOW - datetime.timedelta(days=last_days_ago)).isoformat(),
-        "premises": [{"type": "message", "id": link} for link in links],
+        "created_at": (NOW - datetime.timedelta(days=last_days_ago)).isoformat(),
+        "members": [{"type": "article", "id": link} for link in links],
         "event": {
-            "logos": "Storm",
+            "title": "Storm",
             "articles": [{"id": f"a{n}", "link": link} for n, link in enumerate(links)],
             "last_published": (
                 NOW - datetime.timedelta(days=last_days_ago)
@@ -256,10 +256,10 @@ def test_the_limit_of_an_automatic_event_is_the_article_limit(mock_delete) -> No
 @pytest.mark.parametrize(
     "change",
     [
-        {"logos": "The storm of November"},
+        {"title": "The storm of November"},
         {"description": "Mine"},
         {"public": True},
-        {"status": "eternal"},
+        {"status": "closed"},
     ],
 )
 @patch("tasks.cleanup_task.delete_doc", return_value=True)
@@ -275,7 +275,7 @@ def test_an_event_a_person_took_over_keeps_its_articles(mock_delete, change) -> 
 
 @patch("tasks.cleanup_task.delete_doc", return_value=True)
 def test_an_event_a_person_lengthened_is_kept_as_a_trend_is(mock_delete) -> None:
-    issue = _event_issue("e", 400, longevity="temporal")
+    issue = _event_issue("e", 400, kind="trend")
 
     deleted, kept, links = cleanup_task._process_issues([issue], set(), NOW, 30)
 
@@ -289,8 +289,8 @@ def test_an_automatic_event_in_a_trend_keeps_its_articles(mock_delete) -> None:
     trend = {
         "_id": "t",
         "type": "issue",
-        "longevity": "temporal",
-        "premises": [{"type": "issue", "id": "e"}],
+        "kind": "trend",
+        "members": [{"type": "issue", "id": "e"}],
     }
     issues = [event, trend]
     linked = cleanup_task._collect_linked_issue_ids(issues)

@@ -14,6 +14,7 @@ from api.db_constants import (
     ISSUE_MEMBERS_VIEWS,
     MONGO_GT,
 )
+from api.issue_fields import OLD_NAMES_SELECTOR, rename_issue
 from api.passwords import hash_password
 from .annotator import ANNOTATION_DESIGN_DOC, ANNOTATION_VIEWS
 from .cleanup_task import CleanupTask
@@ -229,6 +230,70 @@ def backfill_search_text() -> int:
     return changed
 
 
+ISSUE_RENAME_INDEX = "idx_issue_old_names"
+ISSUE_RENAME_BATCH = 200
+ISSUE_RENAME_MAX_BATCHES = 100
+
+
+def _rename_batch(base: str) -> list[dict]:
+    """The next Issues that carry an old name (#408)."""
+    query = {
+        "selector": {"_id": {MONGO_GT: None}, **OLD_NAMES_SELECTOR},
+        "use_index": ISSUE_RENAME_INDEX,
+        "limit": ISSUE_RENAME_BATCH,
+    }
+    response = _request("POST", f"{base}_find", json=query, timeout=30)
+    response.raise_for_status()
+    return response.json().get("docs", [])
+
+
+def _rename_issues(base: str) -> int:
+    changed = 0
+    for _ in range(ISSUE_RENAME_MAX_BATCHES):
+        docs = [d for d in map(rename_issue, _rename_batch(base)) if d]
+        if not docs:
+            break
+        response = _request(
+            "POST", f"{base}_bulk_docs", json={"docs": docs}, timeout=30
+        )
+        response.raise_for_status()
+        saved = sum(1 for row in response.json() if row.get("ok"))
+        changed += saved
+        if not saved:
+            # Each one changed by another process meanwhile; the next run
+            # takes them again.
+            break
+    return changed
+
+
+def rename_issue_fields() -> int:
+    """Rewrite the Issues that carry the old field names to the new (#408).
+
+    Runs at every start, the scheduler's runs included, so an Issue that a
+    pod of the previous release writes during an update is renamed within
+    one run of the scheduler. The partial index lists exactly the Issues with
+    an old name and is empty once they are renamed, so the call is cheap.
+
+    Returns the number of Issues renamed. Never raises: a start must not
+    fail on it.
+    """
+    changed = 0
+    try:
+        create_index(
+            "issues",
+            ["_id"],
+            ISSUE_RENAME_INDEX,
+            ddoc=ISSUE_RENAME_INDEX,
+            partial_filter=OLD_NAMES_SELECTOR,
+        )
+        changed = _rename_issues(f"{get_couchdb_uri()}issues/")
+    except Exception:
+        logger.exception("Renaming the Issue fields failed")
+    if changed:
+        logger.info("Renamed the fields of %d Issues", changed)
+    return changed
+
+
 def ensure_design_doc(db_name, design_doc_name, views=None, validate_doc_update=None):
     url = f"{get_couchdb_uri()}{db_name}/_design/{design_doc_name}"
     desired_views = views if views is not None else {}
@@ -352,6 +417,9 @@ def init_db():
         FEED_HEALTH_VIEWS,
     )
 
+    # The old field names of the Issues to the new (#408), before the view
+    # that reads the new names is built.
+    rename_issue_fields()
     # Which Issues hold an article: what the stream asks for every page (#378).
     ensure_design_doc("issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEWS)
 

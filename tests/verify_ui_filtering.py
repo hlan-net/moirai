@@ -70,10 +70,10 @@ async def verify_filtering():
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 res1 = await session.call_tool(
-                    "list_issues", {"userspace": ns1, "longevity": "transient"}
+                    "list_issues", {"userspace": ns1, "kind": "event"}
                 )
                 res2 = await session.call_tool(
-                    "list_issues", {"userspace": ns2, "longevity": "transient"}
+                    "list_issues", {"userspace": ns2, "kind": "event"}
                 )
 
                 ns1_text = res1.content[0].text
@@ -92,28 +92,28 @@ async def verify_filtering():
         print(f"MCP Error during list_issues: {e}")
         return
 
-    # Verify API returns transient issues (events) across userspaces
+    # Verify API returns events across userspaces
     print("\n--- Verifying API Issues (Transient) ---")
     async with httpx.AsyncClient(auth=httpx.BasicAuth(username, password)) as client:
-        res_all = await client.get(f"{api_url}?longevity=transient")
+        res_all = await client.get(f"{api_url}?kind=event")
         if res_all.status_code != 200:
             print(f"API Error: {res_all.status_code} {res_all.text}")
             return
 
         data_all = res_all.json()
         found_ns1 = any(
-            i.get("userspace") == ns1 and i.get("logos") == EVENT_NS1_NAME
+            i.get("userspace") == ns1 and i.get("title") == EVENT_NS1_NAME
             for i in data_all
         )
         found_ns2 = any(
-            i.get("userspace") == ns2 and i.get("logos") == EVENT_NS2_NAME
+            i.get("userspace") == ns2 and i.get("title") == EVENT_NS2_NAME
             for i in data_all
         )
 
         if found_ns1 and found_ns2:
-            print("SUCCESS: /api/issues returns transient issues across userspaces.")
+            print("SUCCESS: /api/issues returns events across userspaces.")
         else:
-            print("FAILURE: Missing transient issues in /api/issues response.")
+            print("FAILURE: Missing events in /api/issues response.")
 
 
 if __name__ == "__main__":

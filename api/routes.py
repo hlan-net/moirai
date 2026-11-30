@@ -59,6 +59,20 @@ from tasks.sections import (
 )
 from scripts import backfill_sections
 from api.article_ops import build_article_selector, paginate_results
+from api.issue_fields import (
+    ARTICLE,
+    CREATED_AT,
+    ISSUE,
+    KIND,
+    KIND_EVENT,
+    MEMBERS,
+    OLD_STATUSES,
+    STATUS_ACTIVE,
+    TITLE,
+    article_member,
+    kind_of,
+    new_issue,
+)
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
     ARTICLE_SEARCH_TEXT_FIELDS,
@@ -726,8 +740,8 @@ def _filter_issues_by_feed(selector, resolved_feed_url):
     return [
         issue
         for issue in issues
-        if not (issue.get("premises") or [])
-        or any((p or {}).get("id") in link_set for p in issue.get("premises", []))
+        if not (issue.get(MEMBERS) or [])
+        or any((m or {}).get("id") in link_set for m in issue.get(MEMBERS, []))
     ]
 
 
@@ -769,14 +783,15 @@ def list_issues():
         return response
 
     feed_filter = request.args.get("feed_url")
-    longevity = request.args.get("longevity")  # transient, temporal, epic
-    status = request.args.get("status")  # active, eternal
+    # event, trend, epic; ?longevity= with the old values is read the same.
+    kind = request.args.get(KIND) or request.args.get("longevity")
+    status = request.args.get("status")  # active, closed
 
     selector = {}
-    if longevity:
-        selector["longevity"] = longevity
+    if kind:
+        selector[KIND] = kind_of(kind) or kind
     if status:
-        selector["status"] = status
+        selector["status"] = OLD_STATUSES.get(status, status)
     # The event grouping makes tens of Events a day (#378); the list is of
     # the Issues somebody made unless the caller asks for the others too.
     if not _wants_automatic_events():
@@ -803,25 +818,18 @@ def create_issue():
     except ValidationError as e:
         abort(400, description=str(e))
 
-    premises = [{"type": "message", "id": link} for link in validated.article_links]
-    issue_doc = {
-        "logos": validated.name,
-        "description": validated.description,
-        "premises": premises,
-        "longevity": validated.longevity,
-        "status": "active",
-        "public": validated.public,
-        "born_at": datetime.now(timezone.utc).isoformat(),
-        "passed_at": None,
-        "type": "issue",
-        "userspace": g.user_id,
-    }
+    members = [article_member(link) for link in validated.article_links]
+    issue_doc = new_issue(
+        validated.title, validated.description, members, validated.kind
+    )
+    issue_doc["public"] = validated.public
+    issue_doc["userspace"] = g.user_id
 
     doc_id = store_to_couchdb("issues", issue_doc)
     if not doc_id:
         abort(500, description="Failed to create issue")
 
-    return jsonify({"issue_id": doc_id, "name": validated.name}), 201
+    return jsonify({"issue_id": doc_id, "title": validated.title}), 201
 
 
 @api_blueprint.route("/issues/<issue_id>", methods=["GET"])
@@ -863,20 +871,20 @@ NESTED_ISSUES_LIMIT = 50
 
 
 def _nested_issue_summaries(issue: dict) -> list[dict]:
-    """The issues an issue holds as premises, each with its article links.
+    """The issues an issue holds as members, each with its article links.
 
     A trend's articles are those of its events; the Stream page's side column
     asks for them with ``?expand=issues`` (#376). One level is resolved.
     """
     held_ids = [
-        str(premise["id"])
-        for premise in issue.get("premises") or []
-        if premise.get("type") == "issue" and premise.get("id")
+        str(member["id"])
+        for member in issue.get(MEMBERS) or []
+        if member.get("type") == ISSUE and member.get("id")
     ][:NESTED_ISSUES_LIMIT]
     if not held_ids:
         return []
 
-    # One query for all of them, then back into the order of the premises.
+    # One query for all of them, then back into the order of the members.
     children = query_couchdb(
         "issues", selector={"_id": {MONGO_IN: held_ids}}, limit=len(held_ids)
     )
@@ -890,12 +898,12 @@ def _nested_issue_summaries(issue: dict) -> list[dict]:
         summaries.append(
             {
                 "id": child.get("_id"),
-                "logos": child.get("logos"),
-                "longevity": child.get("longevity"),
+                TITLE: child.get(TITLE),
+                KIND: child.get(KIND),
                 "article_links": [
-                    p["id"]
-                    for p in child.get("premises") or []
-                    if p.get("type") == "message" and p.get("id")
+                    m["id"]
+                    for m in child.get(MEMBERS) or []
+                    if m.get("type") == ARTICLE and m.get("id")
                 ],
             }
         )
@@ -913,23 +921,29 @@ def delete_issue(issue_id):
     abort(500)
 
 
+@api_blueprint.route("/issues/<issue_id>/members", methods=["DELETE"])
+# The path of the previous release (#408), for one release.
 @api_blueprint.route("/issues/<issue_id>/premises", methods=["DELETE"])
 @admin_required
-def remove_issue_premise(issue_id):
-    """Remove a specific premise (link or nested issue) from an issue."""
-    data = request.json
-    premise_id = data.get("id")
+def remove_issue_member(issue_id):
+    """Remove a specific member (an article or a nested issue) from an issue."""
+    member_id = (request.get_json(silent=True) or {}).get("id")
+    if not member_id:
+        abort(400, description="The id of the member is required")
 
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404)
+    # Read with the new names even if stored with the old (api/db.py, #408),
+    # so the whole document is written back with the new names.
 
-    if "premises" in issue:
-        issue["premises"] = [p for p in issue["premises"] if p.get("id") != premise_id]
-        if update_couchdb_doc("issues", issue_id, issue):
-            return jsonify(issue)
-
-    abort(500, description="Failed to update issue")
+    members = issue.get(MEMBERS)
+    if not isinstance(members, list):
+        abort(500, description="Failed to update issue")
+    issue[MEMBERS] = [m for m in members if (m or {}).get("id") != member_id]
+    if not update_couchdb_doc("issues", issue_id, issue):
+        abort(500, description="Failed to update issue")
+    return jsonify(issue)
 
 
 @api_blueprint.route("/issues/<issue_id>", methods=["PATCH"])
@@ -968,24 +982,25 @@ def get_mythology():
         limit=MYTHOLOGY_PUBLIC_ISSUES_LIMIT,
         fields=[
             "_id",
-            "logos",
+            TITLE,
             "description",
-            "longevity",
+            KIND,
             "status",
-            "born_at",
-            "premises",
+            CREATED_AT,
+            MEMBERS,
+            # The old names too, for an Issue not yet renamed (#408).
         ],
     )
 
     public_issues = [
         {
             "_id": i["_id"],
-            "logos": i.get("logos", ""),
+            TITLE: i.get(TITLE, ""),
             "description": i.get("description", ""),
-            "longevity": i.get("longevity", "transient"),
-            "status": i.get("status", "active"),
-            "born_at": i.get("born_at"),
-            "premises_count": len(i.get("premises") or []),
+            KIND: i.get(KIND, KIND_EVENT),
+            "status": i.get("status", STATUS_ACTIVE),
+            CREATED_AT: i.get(CREATED_AT),
+            "members_count": len(i.get(MEMBERS) or []),
         }
         for i in public
     ]
@@ -1029,11 +1044,11 @@ def share_issue(issue_id: str):
     if not bluesky_handle or not bluesky_app_password:
         return jsonify({"error": "Bluesky credentials not configured"}), 400
 
-    premises = issue.get("premises") or []
+    members = issue.get(MEMBERS) or []
     article_ids = [
-        p.get("id") if isinstance(p, dict) else p
-        for p in premises[:10]
-        if (p.get("id") if isinstance(p, dict) else p)
+        m.get("id") if isinstance(m, dict) else m
+        for m in members[:10]
+        if (m.get("id") if isinstance(m, dict) else m)
     ]
     articles = (
         query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
@@ -1528,7 +1543,7 @@ def search_issues_endpoint():
     # Use Mango query with regex for case-insensitive search
     selector = {
         "$or": [
-            {"logos": {"$regex": f"(?i){safe_query}"}},
+            {TITLE: {"$regex": f"(?i){safe_query}"}},
             {"description": {"$regex": f"(?i){safe_query}"}},
         ]
     }
@@ -1543,11 +1558,11 @@ def search_issues_endpoint():
         results.append(
             {
                 "_id": issue.get("_id"),
-                "logos": issue.get("logos", "Untitled"),
+                TITLE: issue.get(TITLE, "Untitled"),
                 "description": issue.get("description", ""),
-                "longevity": issue.get("longevity", "transient"),
-                "status": issue.get("status", "active"),
-                "premise_count": len(issue.get("premises", [])),
+                KIND: issue.get(KIND, KIND_EVENT),
+                "status": issue.get("status", STATUS_ACTIVE),
+                "members_count": len(issue.get(MEMBERS, [])),
             }
         )
 

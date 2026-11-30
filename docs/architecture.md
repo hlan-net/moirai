@@ -35,10 +35,11 @@ The core abstraction is the **Hourglass**: articles are grains of sand (raw sign
 - **Security:** Namespace (userspace GUID) required on all data tools.
 - **Tools:**
   - `add_feed`, `read_feed`, `list_feeds`, `list_articles` — ingestion & collection
-  - `forge_issue` — create a new Issue from observed signal (Clotho)
-  - `measure_issue` — update an Issue's weight and longevity scale (Lachesis)
-  - `seal_issue` — mark an Issue as eternal / passed (Atropos)
-  - `list_issues` — query active or eternal issues by longevity
+  - `create_issue` — create a new Issue from observed signal (Clotho)
+  - `update_issue` — change an Issue's kind or description, or add members (Lachesis)
+  - `close_issue` — close an Issue that has passed (Atropos)
+  - `list_issues` — query active or closed issues by kind
+  - `forge_issue`, `measure_issue`, `seal_issue` — the previous names of the three, kept for one release (#408)
 
 ### 2.5 Frontend (Vue.js 3)
 - **Role:** The reader. Three views: Stream, Login and Settings. The Dashboard, Lifespan, Chat, Agents, Sessions and Mythology views were removed in v0.12.0 (#375); their backend remains, and functions return as parts of the Stream page.
@@ -65,32 +66,35 @@ The core abstraction is the **Hourglass**: articles are grains of sand (raw sign
 
 ## 3. Data Model: Issues
 
-An **Issue** is a pattern deduced from the stream of articles. It is defined by its longevity scale and lifecycle state.
+An **Issue** is a pattern deduced from the stream of articles. It is defined by its kind and lifecycle state.
 
 ```json
 {
   "_id": "uuid",
-  "logos": "The headline/essence of the deduction",
+  "title": "The headline/essence of the deduction",
   "description": "text",
   "userspace": "guid",
-  "longevity": "transient | temporal | epic",
-  "status": "active | eternal",
-  "premises": [
-    { "type": "message | issue", "id": "uuid" }
+  "kind": "event | trend | epic",
+  "status": "active | closed",
+  "members": [
+    { "type": "article", "id": "article link" },
+    { "type": "issue", "id": "issue id" }
   ],
-  "born_at": "timestamp",
-  "passed_at": "timestamp | null"
+  "created_at": "timestamp",
+  "closed_at": "timestamp | null"
 }
 ```
 
-**Longevity scale:**
-- `transient` — high-frequency burst; appears and fades quickly.
-- `temporal` — mid-frequency sustained pattern; a coherent debate or movement.
+Until #408 these fields had mythological names: `logos` (title), `premises` (members, an article as type `message`), `longevity` with `transient`, `temporal` and `epic` (kind), `born_at` and `passed_at`, and the status `eternal`. Start-up renames an Issue that still has them.
+
+**Kind:**
+- `event` — high-frequency burst; appears and fades quickly.
+- `trend` — mid-frequency sustained pattern; a coherent debate or movement.
 - `epic` — low-frequency foundational arc; a standing wave of history.
 
 **Lifecycle:**
 - `active` — the Issue IS; it is currently modulated by new signal.
-- `eternal` — the Issue WAS; it has passed and is an immutable historical record.
+- `closed` — the Issue WAS; it has passed and is an immutable historical record.
 
 ---
 
@@ -108,7 +112,7 @@ EnrichmentWorker (Deployment, 1 replica)
 
 LLM Agent (via MCP)
   → reads articles with list_articles
-  → forge_issue / measure_issue / seal_issue
+  → create_issue / update_issue / close_issue
   → writes/updates issues DB
 
 UI / API

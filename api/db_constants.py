@@ -37,7 +37,7 @@ ARTICLE_SEARCH_GAPS_SELECTOR = {
 
 # Which Issues hold an article, or another Issue (#378). The stream asks this
 # for every page of articles. A view answers it from an index, by the links
-# of the page; without it CouchDB reads every Issue to test its premises,
+# of the page; without it CouchDB reads every Issue to test its members,
 # which grows with the Events the grouping makes. The value is what the
 # stream shows of an Issue, so no Issue document is loaded: for an Event of
 # the grouping also its mark (`origin`) and how many publishers report it
@@ -48,7 +48,7 @@ ISSUE_MEMBERS_VIEWS = {
     ISSUE_MEMBERS_VIEW: {
         "map": """
 function (doc) {
-  if (!Array.isArray(doc.premises)) { return; }
+  if (!Array.isArray(doc.members)) { return; }
   var publishers = {};
   var sources = null;
   if (doc.origin === 'event_group' && doc.event &&
@@ -61,20 +61,20 @@ function (doc) {
     sources = Object.keys(publishers).length;
   }
   var summary = {
-    logos: doc.logos || null,
-    longevity: doc.longevity || null,
+    title: doc.title || null,
+    kind: doc.kind || null,
     status: doc.status || null,
     origin: doc.origin || null,
     sources: sources
   };
   var seen = {};
-  doc.premises.forEach(function (premise) {
-    if (!premise || typeof premise.id !== 'string') { return; }
-    if (premise.type !== 'message' && premise.type !== 'issue') { return; }
-    var key = premise.type + ' ' + premise.id;
+  doc.members.forEach(function (member) {
+    if (!member || typeof member.id !== 'string') { return; }
+    if (member.type !== 'article' && member.type !== 'issue') { return; }
+    var key = member.type + ' ' + member.id;
     if (seen[key]) { return; }
     seen[key] = true;
-    emit([premise.type, premise.id], summary);
+    emit([member.type, member.id], summary);
   });
 }
 """.strip()

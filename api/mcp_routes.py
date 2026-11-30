@@ -7,6 +7,17 @@ from api.db import fetch_from_couchdb, store_to_couchdb, query_couchdb
 from api.db_constants import MONGO_GT, MONGO_GTE, without_automatic_events
 from api.enrichment import enrich_issues_with_constituents
 from api.extensions import limiter
+from api.issue_fields import (
+    ISSUE,
+    KIND,
+    KIND_EVENT,
+    KIND_TREND,
+    MEMBERS,
+    TITLE,
+    ARTICLE,
+    article_member,
+    new_issue,
+)
 from api.validation import (
     EventCreateRequest,
     TrendCreateRequest,
@@ -68,43 +79,25 @@ def _extract_userspace(doc):
 
 
 def _issue_doc_from_event(validated):
-    premises = [{"type": "message", "id": link} for link in validated.article_links]
-    event_doc = {
-        "type": "issue",
-        "logos": validated.title,
-        "description": validated.description,
-        "premises": premises,
-        "longevity": "transient",
-        "status": "active",
-        "born_at": datetime.now(timezone.utc).isoformat(),
-        "passed_at": None,
-        "userspace": validated.userspace,
-    }
+    members = [article_member(link) for link in validated.article_links]
+    event_doc = new_issue(validated.title, validated.description, members, KIND_EVENT)
+    event_doc["userspace"] = validated.userspace
     return event_doc
 
 
 def _issue_doc_from_trend(validated):
-    premises = [{"type": "issue", "id": eid} for eid in validated.event_ids]
-    trend_doc = {
-        "type": "issue",
-        "logos": validated.title,
-        "description": validated.description,
-        "premises": premises,
-        "longevity": "temporal",
-        "status": "active",
-        "born_at": datetime.now(timezone.utc).isoformat(),
-        "passed_at": None,
-        "userspace": validated.userspace,
-    }
+    members = [{"type": ISSUE, "id": eid} for eid in validated.event_ids]
+    trend_doc = new_issue(validated.title, validated.description, members, KIND_TREND)
+    trend_doc["userspace"] = validated.userspace
     return trend_doc
 
 
 def _extract_article_ids(issue):
     article_ids = []
     seen = set()
-    for premise in issue.get("premises", []):
-        if premise.get("type") == "message":
-            link = premise.get("id")
+    for member in issue.get(MEMBERS, []):
+        if member.get("type") == ARTICLE:
+            link = member.get("id")
             if link and link not in seen:
                 seen.add(link)
                 article_ids.append(link)
@@ -119,9 +112,9 @@ def _extract_article_ids(issue):
 def _extract_event_ids(issue):
     event_ids = []
     seen = set()
-    for premise in issue.get("premises", []):
-        if premise.get("type") == "issue":
-            issue_id = premise.get("id")
+    for member in issue.get(MEMBERS, []):
+        if member.get("type") == ISSUE:
+            issue_id = member.get("id")
             if issue_id and issue_id not in seen:
                 seen.add(issue_id)
                 event_ids.append(issue_id)
@@ -135,14 +128,14 @@ def _extract_event_ids(issue):
 
 def _event_payload_from_issue(issue):
     payload = dict(issue)
-    payload["name"] = issue.get("logos") or issue.get("name")
+    payload["name"] = issue.get(TITLE) or issue.get("name")
     payload["article_ids"] = _extract_article_ids(issue)
     return payload
 
 
 def _trend_payload_from_issue(issue):
     payload = dict(issue)
-    payload["name"] = issue.get("logos") or issue.get("name")
+    payload["name"] = issue.get(TITLE) or issue.get("name")
     payload["event_ids"] = _extract_event_ids(issue)
     return payload
 
@@ -257,7 +250,7 @@ def list_events():
 
     selector = {
         "type": "issue",
-        "longevity": "transient",
+        KIND: KIND_EVENT,
         **_userspace_selector(userspace),
     }
     # Without the Events of the event grouping (#378) unless asked for.
@@ -288,7 +281,7 @@ def get_event(event_id):
     if not event:
         abort(404, description=ERROR_EVENT_NOT_FOUND)
 
-    if event.get("type") != "issue" or event.get("longevity") != "transient":
+    if event.get("type") != "issue" or event.get(KIND) != KIND_EVENT:
         abort(404, description=ERROR_EVENT_NOT_FOUND)
 
     if _extract_userspace(event) != userspace:
@@ -362,7 +355,7 @@ def list_trends():
 
     selector = {
         "type": "issue",
-        "longevity": "temporal",
+        KIND: KIND_TREND,
         **_userspace_selector(userspace),
     }
     issues = query_couchdb("issues", selector=selector)
@@ -391,7 +384,7 @@ def get_trend(trend_id):
     if not trend:
         abort(404, description=ERROR_TREND_NOT_FOUND)
 
-    if trend.get("type") != "issue" or trend.get("longevity") != "temporal":
+    if trend.get("type") != "issue" or trend.get(KIND) != KIND_TREND:
         abort(404, description=ERROR_TREND_NOT_FOUND)
 
     if _extract_userspace(trend) != userspace:

@@ -114,9 +114,9 @@ def test_articles_from_the_feed_become_an_issue_in_couchdb(space) -> None:
     save.assert_called_once()
     (issue,) = _find("issues", space)
     assert issue["origin"] == "event_group"
-    assert issue["logos"] == "Storm closes the port (yle.fi)"
+    assert issue["title"] == "Storm closes the port (yle.fi)"
     assert [m["id"] for m in issue["event"]["articles"]] == [first, second]
-    assert [p["id"] for p in issue["premises"]] == [
+    assert [p["id"] for p in issue["members"]] == [
         "https://www.yle.fi/a",
         "https://www.bbc.co.uk/b",
     ]

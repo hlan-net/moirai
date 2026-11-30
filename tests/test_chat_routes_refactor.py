@@ -106,8 +106,8 @@ class TestChatRoutesRefactor(unittest.TestCase):
                 "language": "fi",
                 "summary": "Article summary text",
                 "issues": [
-                    {"logos": "TPS economy"},
-                    {"logos": "Hockey financing"},
+                    {"title": "TPS economy"},
+                    {"title": "Hockey financing"},
                 ],
             },
         }
@@ -123,7 +123,7 @@ class TestChatRoutesRefactor(unittest.TestCase):
     def test_derive_context_session_title(self):
         context = {
             "type": "issue",
-            "entity_data": {"logos": "US-Israel-Iran Bombing Campaign"},
+            "entity_data": {"title": "US-Israel-Iran Bombing Campaign"},
         }
 
         title = self.chat_routes._derive_context_session_title(context, "fallback")

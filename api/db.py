@@ -6,6 +6,7 @@ import re
 import logging
 from api.db_config import get_couchdb_uri
 from api.http_session import couchdb_session
+from api.issue_fields import KIND, OLD_FIELDS, rename_issue
 from tenacity import (
     retry,
     stop_after_attempt,
@@ -69,6 +70,33 @@ NO_FULL_READ_DBS = {"articles"}
 ERROR_INVALID_DB_NAME = "Invalid database name."
 
 
+ISSUES_DB = "issues"
+
+
+def _as_read(db_name, doc):
+    """A document of ``issues`` with the new field names (#408).
+
+    During an update a pod of the previous release may write an Issue that
+    start-up has not renamed yet; every reader here sees it with the new
+    names, as if renamed. Writes are left to the rename itself.
+    """
+    if db_name == ISSUES_DB and isinstance(doc, dict):
+        return rename_issue(doc) or doc
+    return doc
+
+
+def _with_old_fields(db_name, fields):
+    """A projection of Issues that also asks for the old names of its fields."""
+    if db_name != ISSUES_DB or not fields:
+        return fields
+    old = [o for o, new in OLD_FIELDS.items() if new in fields]
+    if KIND in fields:
+        old.append("longevity")
+    if "event" in fields:
+        old.append("event")
+    return list(dict.fromkeys([*fields, *old]))
+
+
 def fetch_from_couchdb(db_name, doc_id=None):
     """Fetches data from CouchDB. If doc_id is None, lists all documents in the database."""
     if db_name not in ALLOWED_DBS:
@@ -104,9 +132,11 @@ def fetch_from_couchdb(db_name, doc_id=None):
         response.raise_for_status()
 
         if doc_id:
-            return response.json()
+            return _as_read(db_name, response.json())
         else:
-            docs = [row["doc"] for row in response.json().get("rows", [])]
+            docs = [
+                _as_read(db_name, row["doc"]) for row in response.json().get("rows", [])
+            ]
             return docs
     except requests.exceptions.RequestException as e:
         logger.error(f"Error fetching from CouchDB: {e}")
@@ -274,7 +304,7 @@ def query_couchdb(
         if sort:
             query["sort"] = sort
         if fields:
-            query["fields"] = fields
+            query["fields"] = _with_old_fields(db_name, fields)
         if use_index:
             query["use_index"] = use_index
 
@@ -288,7 +318,7 @@ def query_couchdb(
             return []
 
         response.raise_for_status()
-        return response.json().get("docs", [])
+        return [_as_read(db_name, doc) for doc in response.json().get("docs", [])]
     except requests.exceptions.RequestException as e:
         logger.error(f"Error querying CouchDB: {e}")
         if raise_on_error:
@@ -321,7 +351,7 @@ def fetch_docs_by_ids(
         )
         response.raise_for_status()
         rows = response.json().get("rows", [])
-        return [row["doc"] for row in rows if row.get("doc")]
+        return [_as_read(db_name, row["doc"]) for row in rows if row.get("doc")]
     except requests.exceptions.RequestException:
         logger.exception("Error fetching documents from CouchDB")
         if raise_on_error:

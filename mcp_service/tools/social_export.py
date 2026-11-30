@@ -59,11 +59,11 @@ def publish_to_bluesky(issue_id: str, userspace: str = "") -> dict:
         ).to_dict()
 
     # Fetch linked articles in a single bulk query
-    premises = issue.get("premises") or []
+    members = issue.get("members") or []
     article_ids = [
-        p.get("id") if isinstance(p, dict) else p
-        for p in premises[:10]
-        if (p.get("id") if isinstance(p, dict) else p)
+        m.get("id") if isinstance(m, dict) else m
+        for m in members[:10]
+        if (m.get("id") if isinstance(m, dict) else m)
     ]
     articles = (
         query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []

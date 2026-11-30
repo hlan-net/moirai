@@ -89,41 +89,41 @@ class TestIssueInternalResponses:
 
     @patch("mcp_service.tools.issues.store_doc", return_value="abc123")
     @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_forge_issue_success(self, mock_validate, mock_store):
-        from mcp_service.tools.issues import _forge_issue_internal
+    def test_create_issue_success(self, mock_validate, mock_store):
+        from mcp_service.tools.issues import _create_issue_internal
 
-        result = _forge_issue_internal(
-            logos="Test Event",
+        result = _create_issue_internal(
+            title="Test Event",
             description="Test desc",
-            premises=[{"type": "message", "id": "link1"}],
+            members=[{"type": "article", "id": "link1"}],
             userspace="00000000-0000-0000-0000-000000000001",
         )
         data = _assert_success(result)
         assert data["issue_id"] == "abc123"
-        assert data["logos"] == "Test Event"
-        assert data["longevity"] == "transient"
+        assert data["title"] == "Test Event"
+        assert data["kind"] == "event"
 
-    def test_forge_issue_invalid_userspace(self):
-        from mcp_service.tools.issues import _forge_issue_internal
+    def test_create_issue_invalid_userspace(self):
+        from mcp_service.tools.issues import _create_issue_internal
 
-        result = _forge_issue_internal(
-            logos="Test",
+        result = _create_issue_internal(
+            title="Test",
             description="Test",
-            premises=[],
+            members=[],
             userspace="not-a-uuid",
         )
         _assert_error(result, "VALIDATION_ERROR")
 
     @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_forge_issue_invalid_longevity(self, mock_validate):
-        from mcp_service.tools.issues import _forge_issue_internal
+    def test_create_issue_invalid_kind(self, mock_validate):
+        from mcp_service.tools.issues import _create_issue_internal
 
-        result = _forge_issue_internal(
-            logos="Test",
+        result = _create_issue_internal(
+            title="Test",
             description="Test",
-            premises=[],
+            members=[],
             userspace="00000000-0000-0000-0000-000000000001",
-            longevity="invalid",
+            kind="invalid",
         )
         _assert_error(result, "VALIDATION_ERROR")
 
@@ -142,7 +142,7 @@ class TestIssueInternalResponses:
         "mcp_service.tools.issues.get_doc",
         return_value={
             "_id": "abc123",
-            "logos": "Test",
+            "title": "Test",
             "userspace": "00000000-0000-0000-0000-000000000001",
             "type": "issue",
         },
@@ -183,15 +183,15 @@ class TestIssueInternalResponses:
         return_value={
             "_id": "abc123",
             "userspace": "00000000-0000-0000-0000-000000000001",
-            "premises": [],
-            "longevity": "transient",
+            "members": [],
+            "kind": "event",
         },
     )
     @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_measure_issue_success(self, mock_validate, mock_get, mock_update):
-        from mcp_service.tools.issues import _measure_issue_internal
+    def test_update_issue_success(self, mock_validate, mock_get, mock_update):
+        from mcp_service.tools.issues import _update_issue_internal
 
-        result = _measure_issue_internal(
+        result = _update_issue_internal(
             issue_id="abc123",
             userspace="00000000-0000-0000-0000-000000000001",
             description="Updated",
@@ -276,7 +276,7 @@ class TestAgentLogicResponseHandler:
         from mcp_service.responses import success
 
         response = success(
-            data={"issue_id": "abc123", "logos": "Test"},
+            data={"issue_id": "abc123", "title": "Test"},
             message="OK",
         ).to_dict()
 

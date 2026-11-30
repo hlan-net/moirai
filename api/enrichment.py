@@ -10,6 +10,7 @@ from api.db_constants import (
     MONGO_IN,
 )
 from api.extensions import get_redis_client
+from api.issue_fields import ARTICLE
 
 logger = logging.getLogger(__name__)
 
@@ -111,8 +112,8 @@ def _summary_of_row(row):
     value = row.get("value") or {}
     return {
         "id": row.get("id"),
-        "logos": value.get("logos"),
-        "longevity": value.get("longevity"),
+        "title": value.get("title"),
+        "kind": value.get("kind"),
         "status": value.get("status"),
         "origin": value.get("origin"),
         "sources": value.get("sources"),
@@ -126,7 +127,7 @@ def _article_issue_map_from_index(article_links):
     those (the trends of events, one level up), each once and only if it
     has a name. None when the view cannot answer.
     """
-    rows = _member_rows("message", article_links)
+    rows = _member_rows(ARTICLE, article_links)
     if rows is None:
         return None
 
@@ -135,7 +136,7 @@ def _article_issue_map_from_index(article_links):
     for row in rows:
         link, summary = row["key"][1], _summary_of_row(row)
         links_by_issue.setdefault(summary["id"], []).append(link)
-        if summary["logos"]:
+        if summary["title"]:
             _add_issue_once(article_issue_map, link, summary)
 
     parent_rows = _member_rows("issue", sorted(links_by_issue))
@@ -143,7 +144,7 @@ def _article_issue_map_from_index(article_links):
         return None
     for row in parent_rows:
         summary = _summary_of_row(row)
-        if not summary["logos"]:
+        if not summary["title"]:
             continue
         for link in links_by_issue.get(row["key"][1], []):
             _add_issue_once(article_issue_map, link, summary)
@@ -151,7 +152,7 @@ def _article_issue_map_from_index(article_links):
 
 
 def _fetch_issues_of(article_links):
-    """The Issues with one of these article links among their premises.
+    """The Issues with one of these article links among their members.
 
     CouchDB reads every Issue to answer this; used when the members view
     cannot be asked.
@@ -160,7 +161,7 @@ def _fetch_issues_of(article_links):
         return []
     return query_couchdb(
         "issues",
-        selector={"premises": {MONGO_ELEM_MATCH: {"id": {MONGO_IN: article_links}}}},
+        selector={"members": {MONGO_ELEM_MATCH: {"id": {MONGO_IN: article_links}}}},
         limit=1000,
     )
 
@@ -188,7 +189,7 @@ def _feed_mappings():
 
 
 def _fetch_parent_issues(issues):
-    """Issues that have one of ``issues`` as a premise: the trends of events.
+    """Issues that have one of ``issues`` as a member: the trends of events.
 
     A trend usually holds events, not articles, so it is found through the
     events its articles belong to. One level up is resolved.
@@ -199,7 +200,7 @@ def _fetch_parent_issues(issues):
     return query_couchdb(
         "issues",
         selector={
-            "premises": {
+            "members": {
                 MONGO_ELEM_MATCH: {"type": "issue", "id": {MONGO_IN: issue_ids}}
             }
         },
@@ -210,8 +211,8 @@ def _fetch_parent_issues(issues):
 def _issue_summary(issue):
     return {
         "id": issue.get("_id"),
-        "logos": issue.get("logos"),
-        "longevity": issue.get("longevity"),
+        "title": issue.get("title"),
+        "kind": issue.get("kind"),
         "status": issue.get("status"),
         "origin": issue.get("origin"),
         "sources": _source_count(issue),
@@ -242,13 +243,13 @@ def _source_count(issue):
 
 
 def _article_links_by_issue(issues):
-    """Issue id -> the article links among its premises."""
+    """Issue id -> the article links among its members."""
     links_by_issue = {}
     for issue in issues:
         links = [
-            premise["id"]
-            for premise in issue.get("premises", [])
-            if premise.get("type") == "message" and premise.get("id")
+            member["id"]
+            for member in issue.get("members", [])
+            if member.get("type") == ARTICLE and member.get("id")
         ]
         if links:
             links_by_issue[issue.get("_id")] = links
@@ -265,13 +266,13 @@ def _add_parent_issues(article_issue_map, issues, parent_issues):
     """Attach each parent issue to the articles of the issues it holds."""
     links_by_issue = _article_links_by_issue(issues)
     for parent in parent_issues:
-        if not parent.get("logos"):
+        if not parent.get("title"):
             continue
         summary = _issue_summary(parent)
         held_ids = [
-            premise.get("id")
-            for premise in parent.get("premises", [])
-            if premise.get("type") == "issue"
+            member.get("id")
+            for member in parent.get("members", [])
+            if member.get("type") == "issue"
         ]
         for held_id in held_ids:
             for link in links_by_issue.get(held_id, []):
@@ -279,21 +280,21 @@ def _add_parent_issues(article_issue_map, issues, parent_issues):
 
 
 def _build_article_issue_map(issues, parent_issues=()):
-    """Builds article link to issue logos and IDs mapping.
+    """Builds article link to issue titles and IDs mapping.
 
-    ``parent_issues`` are issues that hold some of ``issues`` as premises;
+    ``parent_issues`` are issues that hold some of ``issues`` as members;
     they are attached to the articles of those issues.
     """
     article_issue_map = {}
 
     for issue in issues:
-        issue_logos = issue.get("logos")
-        if not issue_logos:
+        issue_title = issue.get("title")
+        if not issue_title:
             continue
 
-        for premise in issue.get("premises", []):
-            if premise.get("type") == "message":
-                link = premise.get("id")
+        for member in issue.get("members", []):
+            if member.get("type") == ARTICLE:
+                link = member.get("id")
                 if link:
                     # Map link -> issue summary info
                     article_issue_map.setdefault(link, []).append(_issue_summary(issue))
@@ -333,39 +334,39 @@ def _enrich_article_issues(article, article_issue_map):
 
 def enrich_issues_with_constituents(issues, recursive=True):
     """
-    Enriches a list of issues with their full premise objects (articles or nested issues).
+    Enriches a list of issues with their full member objects (articles or nested issues).
     """
     if not issues:
         return issues
 
     for issue in issues:
-        premises = issue.get("premises", [])
-        enriched_premises = []
-        for premise in premises:
-            doc = _fetch_premise_doc(premise, recursive)
+        members = issue.get("members", [])
+        enriched_members = []
+        for member in members:
+            doc = _fetch_member_doc(member, recursive)
             if doc:
-                enriched_premises.append(doc)
+                enriched_members.append(doc)
 
-        issue["enriched_premises"] = enriched_premises
+        issue["enriched_members"] = enriched_members
     return issues
 
 
-def _fetch_premise_doc(premise, recursive):
-    """Helper to fetch a single premise document from CouchDB."""
-    p_type = premise.get("type")
-    p_id = premise.get("id")
-    if not p_id:
+def _fetch_member_doc(member, recursive):
+    """Helper to fetch a single member document from CouchDB."""
+    m_type = member.get("type")
+    m_id = member.get("id")
+    if not m_id:
         return None
 
     try:
-        if p_type == "message":
-            return fetch_from_couchdb("articles", p_id)
-        elif p_type == "issue":
-            doc = fetch_from_couchdb("issues", p_id)
+        if m_type == ARTICLE:
+            return fetch_from_couchdb("articles", m_id)
+        elif m_type == "issue":
+            doc = fetch_from_couchdb("issues", m_id)
             if doc and recursive:
                 enrich_issues_with_constituents([doc], recursive=True)
             return doc
     except Exception as e:
-        logger.warning(f"Could not fetch premise {p_id} of type {p_type}: {e}")
+        logger.warning(f"Could not fetch member {m_id} of type {m_type}: {e}")
 
     return None

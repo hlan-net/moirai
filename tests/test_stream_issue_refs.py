@@ -32,10 +32,10 @@ ARTICLE = {
 }
 
 ISSUES = [
-    {"id": "ev-1", "logos": "Derby & aftermath", "longevity": "transient"},
-    {"id": "tr-1", "logos": "League finances", "longevity": "temporal"},
-    {"id": "ep-1", "logos": "Football in Finland", "longevity": "epic"},
-    {"id": "x-1", "logos": "", "longevity": "transient"},
+    {"id": "ev-1", "title": "Derby & aftermath", "kind": "event"},
+    {"id": "tr-1", "title": "League finances", "kind": "trend"},
+    {"id": "ep-1", "title": "Football in Finland", "kind": "epic"},
+    {"id": "x-1", "title": "", "kind": "event"},
 ]
 
 
@@ -77,7 +77,7 @@ def test_article_without_issues_has_no_event_or_trend_category():
 
 
 def test_issue_without_an_id_keeps_its_name():
-    item = _item({**ARTICLE, "issues": [{"logos": "Nameless id"}]})
+    item = _item({**ARTICLE, "issues": [{"title": "Nameless id"}]})
     assert _refs(item) == [("event", "Nameless id", None)]
 
 
@@ -111,28 +111,28 @@ def test_parent_issues_are_attached_to_the_articles_of_their_events():
 
     event = {
         "_id": "ev-1",
-        "logos": "Derby aftermath",
-        "longevity": "transient",
-        "premises": [
-            {"type": "message", "id": "https://example.com/a"},
-            {"type": "message", "id": "https://example.com/b"},
+        "title": "Derby aftermath",
+        "kind": "event",
+        "members": [
+            {"type": "article", "id": "https://example.com/a"},
+            {"type": "article", "id": "https://example.com/b"},
         ],
     }
     other_event = {
         "_id": "ev-2",
-        "logos": "Transfer window",
-        "longevity": "transient",
-        "premises": [{"type": "message", "id": "https://example.com/c"}],
+        "title": "Transfer window",
+        "kind": "event",
+        "members": [{"type": "article", "id": "https://example.com/c"}],
     }
     trend = {
         "_id": "tr-1",
-        "logos": "League finances",
-        "longevity": "temporal",
+        "title": "League finances",
+        "kind": "trend",
         # Holds the event twice over (as a premise, and one article directly):
         # the article must list the trend once.
-        "premises": [
+        "members": [
             {"type": "issue", "id": "ev-1"},
-            {"type": "message", "id": "https://example.com/a"},
+            {"type": "article", "id": "https://example.com/a"},
         ],
     }
 
@@ -154,7 +154,7 @@ def test_parent_issues_are_queried_by_the_ids_of_the_direct_issues():
 
     selector = query.call_args.kwargs["selector"]
     assert selector == {
-        "premises": {"$elemMatch": {"type": "issue", "id": {"$in": ["ev-1", "ev-2"]}}}
+        "members": {"$elemMatch": {"type": "issue", "id": {"$in": ["ev-1", "ev-2"]}}}
     }
 
 
@@ -162,21 +162,21 @@ def test_issue_detail_expands_its_nested_issues_on_request():
     docs = {
         "tr-1": {
             "_id": "tr-1",
-            "logos": "League finances",
-            "longevity": "temporal",
-            "premises": [
+            "title": "League finances",
+            "kind": "trend",
+            "members": [
                 {"type": "issue", "id": "ev-1"},
                 {"type": "issue", "id": "gone"},
                 {"type": "issue", "id": "../bad id"},
-                {"type": "message", "id": "https://example.com/direct"},
+                {"type": "article", "id": "https://example.com/direct"},
             ],
         },
         "ev-1": {
             "_id": "ev-1",
-            "logos": "Derby aftermath",
-            "longevity": "transient",
-            "premises": [
-                {"type": "message", "id": "https://example.com/a"},
+            "title": "Derby aftermath",
+            "kind": "event",
+            "members": [
+                {"type": "article", "id": "https://example.com/a"},
                 {"type": "issue", "id": "deeper"},
             ],
         },
@@ -204,8 +204,8 @@ def test_issue_detail_expands_its_nested_issues_on_request():
     assert expanded.get_json()["nested_issues"] == [
         {
             "id": "ev-1",
-            "logos": "Derby aftermath",
-            "longevity": "transient",
+            "title": "Derby aftermath",
+            "kind": "event",
             "article_links": ["https://example.com/a"],
         }
     ]
@@ -241,8 +241,8 @@ def test_issue_detail_is_served_to_a_reader_who_may_read(public_read, logged_in)
 
 # ── An issue of another userspace ─────────────────────────────────────────────
 
-OTHER = {"_id": "ev-9", "logos": "Elsewhere", "userspace": "other-space"}
-DEFAULT = {"_id": "ev-1", "logos": "Here", "userspace": "default-space"}
+OTHER = {"_id": "ev-9", "title": "Elsewhere", "userspace": "other-space"}
+DEFAULT = {"_id": "ev-1", "title": "Here", "userspace": "default-space"}
 
 
 def _get_issue(issue_id, *, logged_in, may_access, path_suffix=""):
@@ -258,7 +258,7 @@ def _get_issue(issue_id, *, logged_in, may_access, path_suffix=""):
         "tr-1": {
             "_id": "tr-1",
             "userspace": "default-space",
-            "premises": [
+            "members": [
                 {"type": "issue", "id": "ev-1"},
                 {"type": "issue", "id": "ev-9"},
             ],

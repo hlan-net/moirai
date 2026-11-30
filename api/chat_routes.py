@@ -407,8 +407,8 @@ def _build_article_context_lines(entity_data):
 
     issue_names = []
     for issue in entity_data.get("issues") or []:
-        if isinstance(issue, dict) and issue.get("logos"):
-            issue_names.append(_safe_text(issue.get("logos"), 120))
+        if isinstance(issue, dict) and issue.get("title"):
+            issue_names.append(_safe_text(issue.get("title"), 120))
 
     lines = [
         f"Article title: {title}",
@@ -433,23 +433,23 @@ def _build_article_context_lines(entity_data):
 
 
 def _build_issue_context_lines(entity_data):
-    logos = _safe_text(entity_data.get("logos", "Untitled issue"), 240)
+    title = _safe_text(entity_data.get("title", "Untitled issue"), 240)
     description = _safe_text(entity_data.get("description", ""), 480)
-    longevity = _safe_text(entity_data.get("longevity", ""), 32)
+    kind = _safe_text(entity_data.get("kind", ""), 32)
     status = _safe_text(entity_data.get("status", ""), 32)
-    premises = entity_data.get("premises")
-    premises_count = len(premises) if isinstance(premises, list) else 0
+    members = entity_data.get("members")
+    members_count = len(members) if isinstance(members, list) else 0
     already_linked = []
-    if isinstance(premises, list):
-        for p in premises[:20]:
-            if isinstance(p, dict) and p.get("id"):
-                already_linked.append(_safe_text(p["id"], 200))
+    if isinstance(members, list):
+        for m in members[:20]:
+            if isinstance(m, dict) and m.get("id"):
+                already_linked.append(_safe_text(m["id"], 200))
     lines = [
-        f"Issue logos: {logos}",
+        f"Issue title: {title}",
         f"Issue description: {description or 'none'}",
-        f"Issue longevity: {longevity or 'unknown'}",
+        f"Issue kind: {kind or 'unknown'}",
         f"Issue status: {status or 'unknown'}",
-        f"Issue premises_count: {premises_count}",
+        f"Issue members_count: {members_count}",
     ]
     if already_linked:
         lines.append(
@@ -620,10 +620,10 @@ def _build_context_preamble(context, event=None):
     if context_type == "article":
         lines.append(
             "You already have the full article context above. "
-            "If asked to create an Issue from this article: Use the add_event tool (not forge_issue). "
+            "If asked to create an Issue from this article: Use the add_event tool (not create_issue). "
             "Use the Context entity_id value above as the article_links parameter. "
-            "Generate an appropriate logos (name) and description yourself from the article title and summary — "
-            "do NOT ask the user for a name, title, logos, or description. "
+            "Generate an appropriate name and description yourself from the article title and summary — "
+            "do NOT ask the user for a name, title, or description. "
             "Do NOT ask the user for the article URL, title, or ID — it is already in this context. "
             "Do NOT ask the user for a userspace — it is injected automatically."
         )
@@ -634,7 +634,7 @@ def _build_context_preamble(context, event=None):
             "The Context entity_id is this issue's ID — use it directly for any tool calls that require an issue ID. "
             "Do NOT ask the user for an Issue ID, issue name, or any other identifier — everything is already in this context. "
             "This applies to ALL operations: refining, summarising, linking articles, updating, or any other action on this issue. "
-            "If asked to find related or new articles: call search_articles with the issue logos and key terms from the description as the query — do NOT ask the user what to search for. "
+            "If asked to find related or new articles: call search_articles with the issue title and key terms from the description as the query — do NOT ask the user what to search for. "
             "Already-linked article IDs are listed above; exclude them from your suggestions."
         )
 
@@ -660,7 +660,7 @@ def _derive_context_session_title(context, fallback_title="New Chat"):
         name = entity_data.get("title") or "Untitled"
     elif context_type == "issue":
         label = "Issue"
-        name = entity_data.get("logos") or "Untitled"
+        name = entity_data.get("title") or "Untitled"
     else:
         label = "Feed"
         name = entity_data.get("title") or entity_data.get("url") or "Untitled"

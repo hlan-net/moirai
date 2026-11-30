@@ -11,16 +11,16 @@ import type { SubjectRef } from '../utils/streamSubject'
 
 interface Issue {
   _id: string
-  logos?: string
+  title?: string
   description?: string
-  longevity?: string
+  kind?: string
   status?: string
-  premises?: { type?: string; id?: string }[]
+  members?: { type?: string; id?: string }[]
   // An Event of the event grouping (#378) and its articles' publishers.
   origin?: string
   event?: { articles?: ({ publisher?: unknown } | null)[] }
   // With ?expand=issues: the issues this one holds, e.g. the events of a trend.
-  nested_issues?: { id: string; logos?: string; longevity?: string; article_links: string[] }[]
+  nested_issues?: { id: string; title?: string; kind?: string; article_links: string[] }[]
 }
 
 const props = defineProps<{
@@ -78,11 +78,11 @@ watch(
   { immediate: true }
 )
 
-const issueKind = computed(() => (issue.value?.longevity === 'transient' ? 'Event' : 'Trend'))
+const issueKind = computed(() => (issue.value?.kind === 'event' ? 'Event' : 'Trend'))
 
 const heading = computed(() => {
   if (props.subject.type === 'article') return props.article?.title || 'Article'
-  if (issue.value) return issue.value.logos || 'Untitled'
+  if (issue.value) return issue.value.title || 'Untitled'
   return issueState.value === 'loading' ? 'Loading…' : 'Not available'
 })
 
@@ -107,12 +107,12 @@ const kindLabel = computed(() => {
 const nestedIssues = computed(() => issue.value?.nested_issues || [])
 
 // The issue's own articles and those of the issues it holds: a trend's
-// articles are mostly those of its events. Premises are written by tool
+// articles are mostly those of its events. Members are written by tool
 // calls, so only an http(s) address becomes a link; anything else is text.
 const issueArticles = computed(() => {
-  const own = (issue.value?.premises || [])
-    .filter((premise) => premise.type === 'message' && premise.id)
-    .map((premise) => premise.id as string)
+  const own = (issue.value?.members || [])
+    .filter((member) => member.type === 'article' && member.id)
+    .map((member) => member.id as string)
   const nested = nestedIssues.value.flatMap((child) => child.article_links)
   return [...new Set([...own, ...nested])].map((link) => ({
     link,
@@ -134,7 +134,7 @@ const articleContext = computed<Record<string, unknown>>(() => {
     published: article.published,
     feed_title: article.feed_title,
     feed_url: article.feed_url,
-    issues: articleIssues.value.map((ref) => ({ id: ref.id, logos: ref.name })),
+    issues: articleIssues.value.map((ref) => ({ id: ref.id, title: ref.name })),
   }
 })
 
@@ -227,10 +227,10 @@ onMounted(() => closeButton.value?.focus())
               :key="child.id"
               type="button"
               class="ref-btn"
-              :title="`Open ${child.logos || 'this issue'}`"
+              :title="`Open ${child.title || 'this issue'}`"
               @click="emit('open', { type: 'issue', id: child.id })"
             >
-              {{ child.logos || 'Untitled' }}
+              {{ child.title || 'Untitled' }}
             </button>
           </div>
           <div class="side-articles">

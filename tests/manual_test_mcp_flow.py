@@ -58,7 +58,7 @@ async def test_mcp_flow():
                     # Verify we can list it using that userspace
                     list_res = await session.call_tool(
                         "list_issues",
-                        {"userspace": auto_userspace, "longevity": "transient"},
+                        {"userspace": auto_userspace, "kind": "event"},
                     )
                     print(f"List Events (Auto NS): {list_res.content[0].text}")
                 else:
@@ -81,7 +81,7 @@ async def test_mcp_flow():
                 # Verify listing
                 list_client = await session.call_tool(
                     "list_issues",
-                    {"userspace": client_userspace, "longevity": "transient"},
+                    {"userspace": client_userspace, "kind": "event"},
                 )
                 print(f"List Events (Client NS): {list_client.content[0].text}")
 
@@ -91,7 +91,7 @@ async def test_mcp_flow():
                 if auto_userspace:
                     list_iso = await session.call_tool(
                         "list_issues",
-                        {"userspace": auto_userspace, "longevity": "transient"},
+                        {"userspace": auto_userspace, "kind": "event"},
                     )
                     if "Client Event" not in list_iso.content[0].text:
                         print("SUCCESS: Client Event not found in Auto Userspace.")

@@ -51,7 +51,7 @@ def generate_bluesky_post_text(
     prompt = (
         f"Write a Bluesky post (max {BLUESKY_MAX_CHARS} characters, no hashtags) "
         f"summarizing this news issue:\n\n"
-        f"Title: {issue.get('logos', '')}\n"
+        f"Title: {issue.get('title', '')}\n"
         f"Description: {issue.get('description', '')}\n\n"
         f"Related articles:\n{article_context}\n\n"
         f"Reply with ONLY the post text, nothing else."
@@ -71,7 +71,7 @@ def generate_bluesky_post_text(
         return text[:BLUESKY_MAX_CHARS]
     except Exception as exc:
         logger.warning("LLM post generation failed, using fallback: %s", exc)
-        fallback = f"{issue.get('logos', 'Moirai issue')}: {issue.get('description', '')}".strip()
+        fallback = f"{issue.get('title', 'Moirai issue')}: {issue.get('description', '')}".strip()
         return fallback[:BLUESKY_MAX_CHARS]
 
 

@@ -110,7 +110,7 @@ async def test_crud_flow():
             assert event_id, f"Expected issue_id in response data: {data}"
             print(f"Captured Issue ID (Event): {event_id}")
 
-            # Verify issue type/longevity
+            # Verify issue type/kind
             issue_res = await session.call_tool(
                 "read_issue",
                 {"issue_id": event_id, "userspace": userspace},
@@ -118,7 +118,7 @@ async def test_crud_flow():
             issue_parsed = _parse_response(issue_res)
             issue_doc = _assert_success(issue_parsed, "read_issue (event)")
             assert issue_doc.get("type") == "issue"
-            assert issue_doc.get("longevity") == "transient"
+            assert issue_doc.get("kind") == "event"
 
             # Update
             print(f"Updating event {event_id}...")
@@ -178,7 +178,7 @@ async def test_crud_flow():
             issue_parsed = _parse_response(issue_res)
             issue_doc = _assert_success(issue_parsed, "read_issue (trend)")
             assert issue_doc.get("type") == "issue"
-            assert issue_doc.get("longevity") == "temporal"
+            assert issue_doc.get("kind") == "trend"
 
             # Update
             print(f"Updating trend {trend_id}...")
@@ -201,7 +201,7 @@ async def test_crud_flow():
             issue_parsed = _parse_response(issue_res)
             issue_doc = _assert_success(issue_parsed, "read_issue after trend update")
             # update_trend passes name as description (it's the legacy alias behavior)
-            # The logos field is not updated by update_trend - it maps to description
+            # The title field is not updated by update_trend - it maps to description
 
             # Delete
             print(f"Deleting trend {trend_id}...")

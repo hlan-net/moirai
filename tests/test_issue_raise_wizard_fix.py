@@ -1,10 +1,10 @@
 """
-Test for the Issue Raise Wizard fix (Bug: Missing premises parameter).
+Test for the Issue Raise Wizard fix (Bug: Missing premises parameter, now members).
 
 Verifies that:
 1. Context preamble for articles includes add_event instruction
 2. Article ID is passed to the context
-3. Agent is guided away from forge_issue toward add_event
+3. Agent is guided away from create_issue toward add_event
 """
 
 import sys
@@ -58,8 +58,8 @@ def test_context_preamble_includes_issue_creation_guidance():
     # Verify guidance is present
     assert "add_event" in preamble, "add_event tool not mentioned in preamble"
     assert (
-        "forge_issue" in preamble
-    ), "forge_issue warning not in preamble (should tell agent NOT to use it)"
+        "create_issue" in preamble
+    ), "create_issue warning not in preamble (should tell agent NOT to use it)"
     assert (
         "Use the add_event tool" in preamble
     ), "Clear instruction for add_event missing"
@@ -74,11 +74,11 @@ def test_context_preamble_for_non_article_unchanged():
         "entity_id": "issue-123",
         "entity_data": {
             "_id": "issue-123",
-            "logos": "Some Issue",
+            "title": "Some Issue",
             "description": "Issue description",
-            "longevity": "transient",
+            "kind": "event",
             "status": "active",
-            "premises": [],
+            "members": [],
         },
     }
 
@@ -99,14 +99,14 @@ def test_add_event_works_with_article_id():
 
     # Mock article links as they would come from add_event
     article_links = ["article-789", "article-790"]
-    premises = [{"type": "message", "id": link} for link in article_links]
+    members = [{"type": "article", "id": link} for link in article_links]
 
-    # Verify premises structure is correct
-    assert len(premises) == 2
-    assert all(p["type"] == "message" for p in premises)
-    assert premises[0]["id"] == "article-789"
-    assert premises[1]["id"] == "article-790"
-    print("✓ add_event creates correct premises structure")
+    # Verify members structure is correct
+    assert len(members) == 2
+    assert all(p["type"] == "article" for p in members)
+    assert members[0]["id"] == "article-789"
+    assert members[1]["id"] == "article-790"
+    print("✓ add_event creates correct members structure")
 
 
 if __name__ == "__main__":

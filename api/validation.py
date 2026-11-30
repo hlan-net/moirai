@@ -12,6 +12,8 @@ import bleach
 import validators
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
+from api.issue_fields import KIND_EVENT, KINDS, kind_of
+
 
 # Enums for AgentConfig
 class AgentTriggerType(str, Enum):
@@ -424,24 +426,38 @@ class ConfigUpdateRequest(BaseModel):
 
 
 class IssueCreateRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=300)
+    title: str = Field(..., min_length=1, max_length=300)
     description: str = Field(..., min_length=1, max_length=2000)
     article_links: list[str] = Field(..., min_length=1)
-    longevity: str = Field("transient")
+    kind: str = Field(KIND_EVENT)
     public: bool = Field(
         False, description="Whether this issue is visible on the public Mythology page"
     )
 
-    @field_validator("name", "description")
+    @model_validator(mode="before")
+    @classmethod
+    def accept_old_names(cls, data: Any) -> Any:
+        """``name`` and ``longevity`` as the previous release took them (#408)."""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        if "name" in data:
+            data.setdefault("title", data.pop("name"))
+        if "longevity" in data:
+            data.setdefault("kind", kind_of(data["longevity"]) or data["longevity"])
+            data.pop("longevity")
+        return data
+
+    @field_validator("title", "description")
     @classmethod
     def sanitize_text(cls, v: str) -> str:
         return _sanitize_text(v)
 
-    @field_validator("longevity")
+    @field_validator("kind")
     @classmethod
-    def validate_longevity(cls, v: str) -> str:
-        if v not in {"transient", "temporal", "epic"}:
-            raise ValueError("longevity must be one of: transient, temporal, epic")
+    def validate_kind(cls, v: str) -> str:
+        if v not in KINDS:
+            raise ValueError("kind must be one of: " + ", ".join(KINDS))
         return v
 
     @field_validator("article_links")

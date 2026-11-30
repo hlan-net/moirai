@@ -26,10 +26,10 @@ def test_search_issues_unit(mock_db):
         "docs": [
             {
                 "_id": "issue_1",
-                "logos": "Test Logos",
+                "title": "Test Logos",
                 "description": "Test Desc",
-                "premises": [],
-                "longevity": "transient",
+                "members": [],
+                "kind": "event",
                 "status": "active",
             }
         ]
@@ -43,7 +43,7 @@ def test_search_issues_unit(mock_db):
     assert result["status"] == "success"
     data = result["data"]
     assert data["count"] == 1
-    assert data["results"][0]["logos"] == "Test Logos"
+    assert data["results"][0]["title"] == "Test Logos"
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
     # The selector is narrowed to leave out the automatic Events (#378).
@@ -64,10 +64,10 @@ def test_search_events_alias_unit(mock_db):
 
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
-    # Verify it filters by transient longevity
+    # Verify it filters by the kind event
     selector = kwargs["json_data"]["selector"]["$and"][0]
     conditions = selector.get("$and", [selector])
-    assert any(condition.get("longevity") == "transient" for condition in conditions)
+    assert any(condition.get("kind") == "event" for condition in conditions)
 
 
 def test_mark_entity_stale_unit(mock_db):

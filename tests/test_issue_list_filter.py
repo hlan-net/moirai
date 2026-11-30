@@ -61,7 +61,7 @@ def test_the_mark_is_the_one_the_grouping_writes() -> None:
 
 
 def test_a_selector_is_kept_whole_beside_the_filter() -> None:
-    selector = {"longevity": "transient", "$or": [{"userspace": "u"}]}
+    selector = {"kind": "event", "$or": [{"userspace": "u"}]}
 
     assert without_automatic_events(selector) == {"$and": [selector, MADE_BY_SOMEBODY]}
 
@@ -105,7 +105,7 @@ def test_the_api_list_filters_in_the_query(api_query) -> None:
     app.test_client().get("/api/issues?longevity=transient&status=active")
 
     assert _issue_selector(api_query) == {
-        "$and": [{"longevity": "transient", "status": "active"}, MADE_BY_SOMEBODY]
+        "$and": [{"kind": "event", "status": "active"}, MADE_BY_SOMEBODY]
     }
 
 
@@ -152,9 +152,9 @@ def test_the_api_list_does_not_read_the_whole_database(api_query) -> None:
 
 
 def test_the_api_list_shows_them_when_asked(api_query) -> None:
-    app.test_client().get("/api/issues?longevity=transient&include_automatic=true")
+    app.test_client().get("/api/issues?kind=event&include_automatic=true")
 
-    assert _issue_selector(api_query) == {"longevity": "transient"}
+    assert _issue_selector(api_query) == {"kind": "event"}
 
 
 def test_the_api_list_without_filters_asks_for_everything_when_asked(
@@ -219,9 +219,9 @@ def test_the_legacy_event_list_leaves_automatic_events_out() -> None:
     assert asked.status_code == 200
     first, second = (c.kwargs["selector"] for c in query.call_args_list)
     assert _filtered(first)
-    assert first["$and"][0]["longevity"] == "transient"
+    assert first["$and"][0]["kind"] == "event"
     assert not _mentions_origin(second)
-    assert second["longevity"] == "transient"
+    assert second["kind"] == "event"
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +258,7 @@ def tool_selector():
     ("tool", "kwargs"),
     [
         (list_issues, {}),
-        (list_issues, {"longevity": "transient", "status": "active"}),
+        (list_issues, {"kind": "event", "status": "active"}),
         (list_events, {}),
         (search_issues, {"query": "storm"}),
         (search_events, {"query": "storm"}),
@@ -287,5 +287,5 @@ def test_the_event_tools_still_ask_for_events_only(tool_selector) -> None:
     listed = tool_selector(list_events)
     searched = tool_selector(search_events, query="storm")
 
-    assert listed["$and"][0]["longevity"] == "transient"
-    assert searched["$and"][0]["$and"][1]["longevity"] == "transient"
+    assert listed["$and"][0]["kind"] == "event"
+    assert searched["$and"][0]["$and"][1]["kind"] == "event"
