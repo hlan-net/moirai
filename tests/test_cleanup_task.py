@@ -355,7 +355,7 @@ def test_the_articles_of_an_event_that_could_not_be_deleted_are_not_deleted(
     with patch("tasks.cleanup_task.delete_doc", return_value=False) as mock_delete:
         cleanup_task.run_cleanup()
 
-    assert [call.args[:2] for call in mock_delete.call_args_list] == [("issues", "e")]
+    assert [made.args[:2] for made in mock_delete.call_args_list] == [("issues", "e")]
 
 
 @patch("tasks.cleanup_task.delete_doc", return_value=True)
@@ -376,7 +376,7 @@ def test_the_articles_of_an_expired_automatic_event_are_deleted_with_it(
 
     cleanup_task.run_cleanup()
 
-    assert [call.args[:2] for call in mock_delete.call_args_list] == [
+    assert [made.args[:2] for made in mock_delete.call_args_list] == [
         ("issues", "e"),
         ("articles", "a0"),
     ]
