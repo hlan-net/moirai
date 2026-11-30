@@ -60,6 +60,29 @@ def test_article_expiration_reaches_every_workload_that_ingests_or_cleans_up() -
     }
 
 
+def test_every_workload_that_caches_or_ingests_has_redis() -> None:
+    """The worker and the scheduler ingest and then clear the stream cache (#410)."""
+    docs = _render()
+
+    hosts = _workloads_with(docs, "REDIS_HOST")
+    passwords = _workloads_with(docs, "REDIS_PASSWORD")
+
+    assert set(hosts.values()) == {"moirai-redis"}
+    assert hosts.keys() <= passwords.keys()  # the Redis server has one too
+    assert hosts.keys() == {
+        "moirai-api",
+        "moirai-mcp-server",
+        "moirai-worker",
+        "moirai-scheduler",
+    }
+
+
+def test_without_redis_no_workload_is_given_it() -> None:
+    docs = _render("--set", "redis.enabled=false")
+
+    assert _workloads_with(docs, "REDIS_HOST") == {}
+
+
 def _worker(docs: list[dict]) -> dict:
     (worker,) = [d for d in docs if d["metadata"]["name"] == "moirai-worker"]
     return worker
@@ -73,6 +96,8 @@ def test_event_groups_are_off_by_default() -> None:
     assert _workloads_with(docs, "REDIS_HOST").keys() == {
         "moirai-api",
         "moirai-mcp-server",
+        "moirai-worker",
+        "moirai-scheduler",
     }
     assert "strategy" not in worker["spec"]
     assert not [d for d in docs if d["kind"] == "PersistentVolumeClaim"]

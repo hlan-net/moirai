@@ -85,6 +85,7 @@ spec:
                 value: "1"
               {{- include "moirai.llmEnv" . | nindent 14 }}
               {{- include "moirai.userspaceEnv" . | nindent 14 }}
+              {{- include "moirai.redisEnv" . | nindent 14 }}
               {{- with (include "moirai.llmVolumeMounts" .) }}
               volumeMounts:
                 {{- . | nindent 16 }}

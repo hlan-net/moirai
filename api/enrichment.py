@@ -54,10 +54,13 @@ def _get_cached_feed_mappings():
     Get cached feed title and favicon mappings.
 
     Returns:
-        Tuple of (feed_title_map, feed_favicon_map) or None if not cached
+        Tuple of (feed_title_map, feed_favicon_map), or (None, None) when
+        nothing is cached or there is no Redis: a cache, never a reason to fail
     """
     try:
         redis_client = get_redis_client()
+        if redis_client is None:
+            return None, None
         cached = redis_client.get(ENRICHMENT_CACHE_KEY)
 
         if cached:
@@ -73,6 +76,8 @@ def _cache_feed_mappings(feed_title_map, feed_favicon_map):
     """Cache feed mappings in Redis."""
     try:
         redis_client = get_redis_client()
+        if redis_client is None:
+            return
         data = {"titles": feed_title_map, "favicons": feed_favicon_map}
         redis_client.setex(ENRICHMENT_CACHE_KEY, ENRICHMENT_CACHE_TTL, json.dumps(data))
     except redis.exceptions.RedisError as e:
@@ -83,6 +88,8 @@ def invalidate_feed_mappings_cache():
     """Invalidate the feed mappings cache. Call when feeds are modified."""
     try:
         redis_client = get_redis_client()
+        if redis_client is None:
+            return
         redis_client.delete(ENRICHMENT_CACHE_KEY)
         logger.info("Invalidated feed mappings cache")
     except redis.exceptions.RedisError as e:

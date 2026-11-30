@@ -135,6 +135,7 @@ spec:
             value: "1"
           {{- include "moirai.llmEnv" . | nindent 10 }}
           {{- include "moirai.userspaceEnv" . | nindent 10 }}
+          {{- include "moirai.redisEnv" . | nindent 10 }}
           {{- if .Values.eventGroups.enabled }}
           {{- if not .Values.redis.enabled }}
           {{- fail "eventGroups.enabled needs redis.enabled: the grouping compares articles kept in Redis" }}
@@ -145,15 +146,6 @@ spec:
             value: {{ .Values.eventGroups.modelDir | quote }}
           - name: EMBEDDING_THREADS
             value: {{ .Values.eventGroups.threads | quote }}
-          - name: REDIS_HOST
-            value: "{{ include "moirai.fullname" . }}-redis"
-          - name: REDIS_PORT
-            value: "6379"
-          - name: REDIS_PASSWORD
-            valueFrom:
-              secretKeyRef:
-                name: {{ include "moirai.fullname" . }}-redis-secret
-                key: password
           {{- end }}
           {{- $llmMounts := include "moirai.llmVolumeMounts" . }}
           {{- if or $llmMounts .Values.eventGroups.enabled }}
