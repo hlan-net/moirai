@@ -11,13 +11,24 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from api.db_config import get_article_expiration_days, get_couchdb_uri
+from api.issue_fields import (
+    ARTICLE,
+    CREATED_AT,
+    ISSUE,
+    KIND,
+    KIND_EVENT,
+    KIND_TREND,
+    MEMBERS,
+    STATUS_CLOSED,
+    rename_issue,
+)
 from tasks.event_issues import is_untouched
 
 logger = logging.getLogger(__name__)
 
 ARTICLE_PAGE_SIZE = 1000
 
-# An unreferenced transient issue (an Event) is deleted after this many days.
+# An unreferenced Event is deleted after this many days.
 TRANSIENT_ISSUE_MAX_AGE_DAYS = 365
 
 
@@ -95,10 +106,10 @@ def parse_date(date_str):
     return datetime.datetime.now(datetime.timezone.utc)
 
 
-def _iter_premises(doc):
-    premises = doc.get("premises")
-    if isinstance(premises, list):
-        return premises
+def _iter_members(doc):
+    members = doc.get(MEMBERS)
+    if isinstance(members, list):
+        return [m for m in members if isinstance(m, dict)]
     return []
 
 
@@ -107,11 +118,11 @@ def _collect_linked_issue_ids(issues):
     for issue in issues:
         if issue.get("type") != "issue":
             continue
-        if issue.get("longevity") != "temporal":
+        if issue.get(KIND) != KIND_TREND:
             continue
-        for premise in _iter_premises(issue):
-            if premise.get("type") in {"issue", "event", "trend"}:
-                issue_id = premise.get("id")
+        for member in _iter_members(issue):
+            if member.get("type") in {ISSUE, "event", "trend"}:
+                issue_id = member.get("id")
                 if isinstance(issue_id, str):
                     linked_issue_ids.add(issue_id)
     return linked_issue_ids
@@ -121,9 +132,9 @@ def _collect_article_links(issue):
     links = set()
     if isinstance(issue.get("article_links"), list):
         links.update(issue["article_links"])
-    for premise in _iter_premises(issue):
-        if premise.get("type") in {"message", "article", "link"}:
-            link = premise.get("id")
+    for member in _iter_members(issue):
+        if member.get("type") == ARTICLE:
+            link = member.get("id")
             if isinstance(link, str):
                 links.add(link)
     return links
@@ -131,7 +142,7 @@ def _collect_article_links(issue):
 
 def _event_has_expired(issue, now, expiration_days):
     """Has the last article of an automatic Event passed the article limit?"""
-    last = issue["event"].get("last_published") or issue.get("born_at")
+    last = issue["event"].get("last_published") or issue.get(CREATED_AT)
     dt = parse_date(last)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=datetime.timezone.utc)
@@ -155,10 +166,10 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
             continue
 
         issue_id = issue.get("_id")
-        longevity = issue.get("longevity")
+        kind = issue.get(KIND)
         status = issue.get("status")
 
-        if longevity != "transient":
+        if kind != KIND_EVENT:
             issues_kept += 1
             active_article_links.update(_collect_article_links(issue))
             continue
@@ -177,7 +188,7 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
                 active_article_links.update(_collect_article_links(issue))
             continue
 
-        created_at = issue.get("born_at") or issue.get("created_at")
+        created_at = issue.get(CREATED_AT)
         dt = parse_date(created_at)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=datetime.timezone.utc)
@@ -186,12 +197,12 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
         should_delete = (
             issue_id not in linked_issue_ids
             and age.days > TRANSIENT_ISSUE_MAX_AGE_DAYS
-            and status != "eternal"
+            and status != STATUS_CLOSED
         )
 
         if should_delete:
             logger.info(
-                "Cleanup: Deleting orphaned transient issue %s (Age: %s days)",
+                "Cleanup: Deleting orphaned event %s (Age: %s days)",
                 issue_id,
                 age.days,
             )
@@ -241,12 +252,14 @@ def run_cleanup():
 
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    issues = get_all_docs("issues")
+    # Read with the new names (#408) even if written by a pod of the previous
+    # release since the last rename: what an Issue holds keeps its articles.
+    issues = [rename_issue(doc) or doc for doc in get_all_docs("issues")]
     linked_issue_ids = _collect_linked_issue_ids(issues)
 
     logger.info(
-        "Cleanup: Found %s temporal issues referencing %s transient issues.",
-        len([i for i in issues if i.get("longevity") == "temporal"]),
+        "Cleanup: Found %s trends referencing %s events.",
+        len([i for i in issues if i.get(KIND) == KIND_TREND]),
         len(linked_issue_ids),
     )
 

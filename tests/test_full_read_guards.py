@@ -24,12 +24,12 @@ from main import app  # noqa: E402
 
 PUBLIC_ISSUE = {
     "_id": "i1",
-    "logos": "Clotho spins",
+    "title": "Clotho spins",
     "description": "D",
-    "longevity": "temporal",
+    "kind": "trend",
     "status": "active",
-    "born_at": "2026-11-01T00:00:00+00:00",
-    "premises": [{"a": 1}, {"b": 2}],
+    "created_at": "2026-11-01T00:00:00+00:00",
+    "members": [{"a": 1}, {"b": 2}],
 }
 
 
@@ -64,12 +64,12 @@ def test_mythology_counts_and_queries_without_full_reads():
     assert body["public_issues"] == [
         {
             "_id": "i1",
-            "logos": "Clotho spins",
+            "title": "Clotho spins",
             "description": "D",
-            "longevity": "temporal",
+            "kind": "trend",
             "status": "active",
-            "born_at": "2026-11-01T00:00:00+00:00",
-            "premises_count": 2,
+            "created_at": "2026-11-01T00:00:00+00:00",
+            "members_count": 2,
         }
     ]
     fetch.assert_not_called()

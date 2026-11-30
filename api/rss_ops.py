@@ -1,5 +1,7 @@
 from xml.sax.saxutils import escape, quoteattr
 
+from api.issue_fields import KIND_EVENT
+
 # Namespace of Moirai's own attributes in /api/stream.rss (prefix ``moirai``).
 MOIRAI_RSS_NS = "https://github.com/hlan-net/moirai/ns/rss"
 
@@ -15,16 +17,14 @@ def _generate_category_tags(article):
             f'    <category domain="section">{escape(str(section))}</category>'
         )
 
-    # Events and Trends: the issues the article is a premise of, attached by
+    # Events and Trends: the issues the article is a member of, attached by
     # enrich_articles_with_issues(). Each carries the issue id in a namespaced
     # attribute, so the Stream page can open the issue (#376).
     for issue in article.get("issues") or []:
-        logos = issue.get("logos")
-        if not logos:
+        title = issue.get("title")
+        if not title:
             continue
-        domain = (
-            "event" if issue.get("longevity", "transient") == "transient" else "trend"
-        )
+        domain = "event" if issue.get("kind", KIND_EVENT) == KIND_EVENT else "trend"
         issue_id = issue.get("id")
         attrs = f" moirai:id={quoteattr(str(issue_id))}" if issue_id else ""
         # An Event of the grouping (#378) is marked, with the number of
@@ -35,7 +35,7 @@ def _generate_category_tags(article):
         if isinstance(sources, int) and not isinstance(sources, bool):
             attrs += f' moirai:sources="{sources}"'
         categories.append(
-            f'    <category domain="{domain}"{attrs}>{escape(str(logos))}</category>'
+            f'    <category domain="{domain}"{attrs}>{escape(str(title))}</category>'
         )
 
     # AI annotations

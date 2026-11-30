@@ -50,40 +50,40 @@ const STREAM = `<?xml version="1.0" encoding="UTF-8"?>
 const ISSUES: Record<string, object> = {
   'ev-1': {
     _id: 'ev-1',
-    logos: 'Derby aftermath',
+    title: 'Derby aftermath',
     description: 'What followed the derby.',
-    longevity: 'transient',
+    kind: 'event',
     status: 'active',
-    premises: [
-      { type: 'message', id: 'https://example.com/derby' },
-      { type: 'message', id: 'https://elsewhere.example/report' },
+    members: [
+      { type: 'article', id: 'https://example.com/derby' },
+      { type: 'article', id: 'https://elsewhere.example/report' },
     ],
   },
-  // A premise that is not a web address must not become a link.
+  // A member that is not a web address must not become a link.
   'ev-odd': {
     _id: 'ev-odd',
-    logos: 'Odd premises',
+    title: 'Odd members',
     description: '',
-    longevity: 'transient',
+    kind: 'event',
     status: 'active',
-    premises: [
-      { type: 'message', id: 'https://example.com/derby' },
-      { type: 'message', id: 'javascript:alert(1)' },
+    members: [
+      { type: 'article', id: 'https://example.com/derby' },
+      { type: 'article', id: 'javascript:alert(1)' },
     ],
   },
   // An Event of the event grouping (#378): three publishers, four articles.
   'ev-auto': {
     _id: 'ev-auto',
-    logos: 'Storm hits the coast',
+    title: 'Storm hits the coast',
     description: '',
-    longevity: 'transient',
+    kind: 'event',
     status: 'active',
     origin: 'event_group',
-    premises: [
-      { type: 'message', id: 'https://example.com/storm' },
-      { type: 'message', id: 'https://news.example/storm' },
-      { type: 'message', id: 'https://news.example/storm-later' },
-      { type: 'message', id: 'https://uutiset.example/myrsky' },
+    members: [
+      { type: 'article', id: 'https://example.com/storm' },
+      { type: 'article', id: 'https://news.example/storm' },
+      { type: 'article', id: 'https://news.example/storm-later' },
+      { type: 'article', id: 'https://uutiset.example/myrsky' },
     ],
     event: {
       articles: [
@@ -101,16 +101,16 @@ const ISSUES: Record<string, object> = {
   // A trend holds events, not articles: its articles come through them.
   'tr-1': {
     _id: 'tr-1',
-    logos: 'League finances',
+    title: 'League finances',
     description: '',
-    longevity: 'temporal',
+    kind: 'trend',
     status: 'active',
-    premises: [{ type: 'issue', id: 'ev-1' }],
+    members: [{ type: 'issue', id: 'ev-1' }],
     nested_issues: [
       {
         id: 'ev-1',
-        logos: 'Derby aftermath',
-        longevity: 'transient',
+        title: 'Derby aftermath',
+        kind: 'event',
         article_links: ['https://example.com/derby', 'https://elsewhere.example/report'],
       },
     ],
@@ -408,11 +408,11 @@ test('in right-to-left text the column is on the left', async ({ page }) => {
   expect(column!.x).toBeLessThan(stream!.x)
 })
 
-test('a premise that is not a web address is shown as text, not as a link', async ({ page }) => {
+test('a member that is not a web address is shown as text, not as a link', async ({ page }) => {
   await mockApi(page)
   await page.goto('/#/stream?open=issue:ev-odd')
 
-  await expect(panel(page).getByRole('heading', { name: 'Odd premises' })).toBeVisible()
+  await expect(panel(page).getByRole('heading', { name: 'Odd members' })).toBeVisible()
   await expect(panel(page).getByText('2 articles')).toBeVisible()
   await expect(panel(page).getByRole('link', { name: 'Derby Result' })).toBeVisible()
   await expect(panel(page).getByText('javascript:alert(1)')).toBeVisible()

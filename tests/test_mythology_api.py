@@ -69,27 +69,27 @@ def test_mythology_public_issue_structure():
     # If there are public issues, verify their structure
     for issue in public_issues:
         assert "_id" in issue, "Public issue must have '_id'"
-        assert "logos" in issue, "Public issue must have 'logos'"
+        assert "title" in issue, "Public issue must have 'title'"
         assert "description" in issue, "Public issue must have 'description'"
-        assert "longevity" in issue, "Public issue must have 'longevity'"
+        assert "kind" in issue, "Public issue must have 'kind'"
         assert "status" in issue, "Public issue must have 'status'"
-        assert "premises_count" in issue, "Public issue must have 'premises_count'"
+        assert "members_count" in issue, "Public issue must have 'members_count'"
 
-        # Validate longevity is one of expected values
-        assert issue["longevity"] in (
-            "transient",
-            "temporal",
+        # Validate kind is one of expected values
+        assert issue["kind"] in (
+            "event",
+            "trend",
             "epic",
-        ), f"Invalid longevity: {issue['longevity']}"
+        ), f"Invalid kind: {issue['kind']}"
 
         # Validate status is one of expected values
         assert issue["status"] in (
             "active",
-            "eternal",
+            "closed",
         ), f"Invalid status: {issue['status']}"
 
-        # premises_count should be non-negative
-        assert isinstance(issue["premises_count"], int) and issue["premises_count"] >= 0
+        # members_count should be non-negative
+        assert isinstance(issue["members_count"], int) and issue["members_count"] >= 0
 
 
 @pytest.mark.integration

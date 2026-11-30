@@ -1,7 +1,27 @@
 from datetime import datetime, timezone
+from typing import Optional
+
 from ..core import mcp, auth_required, resolve_userspace, validate_userspace
 from ..db import store_doc, db_request, get_doc, update_doc, delete_doc
 from api.db_constants import without_automatic_events
+from api.issue_fields import (
+    CLOSED_AT,
+    CREATED_AT,
+    ISSUE,
+    KIND,
+    KIND_EVENT,
+    KIND_TREND,
+    KINDS,
+    MEMBERS,
+    OLD_STATUSES,
+    STATUS_ACTIVE,
+    STATUS_CLOSED,
+    TITLE,
+    article_member,
+    kind_of,
+    new_issue,
+    renamed_members,
+)
 from .userspace import build_userspace_selector, extract_userspace, with_userspace
 from ..responses import (
     success,
@@ -14,15 +34,35 @@ from ..responses import (
     NextAction,
 )
 
+INVALID_KIND = "Invalid kind. Use event, trend, or epic."
+
+
+def _members_count(doc: dict) -> int:
+    members = doc.get(MEMBERS)
+    return len(members) if isinstance(members, list) else 0
+
+
+def _conflict_or_error(msg: str, what: str) -> dict:
+    if "conflict" in msg.lower():
+        return error(
+            error_code=MCPErrorCode.CONFLICT_REVISION,
+            message="Document was modified - refetch and retry",
+            retryable=True,
+            next_action=NextAction.RETRY,
+            retry_after_ms=500,
+        ).to_dict()
+    return internal_error(message=f"Error {what} issue: {msg}").to_dict()
+
+
 # --- Internal Logic (No Auth Decorators) ---
 
 
-def _forge_issue_internal(
-    logos: str,
+def _create_issue_internal(
+    title: str,
     description: str,
-    premises: list[dict],
+    members: list[dict],
     userspace: str = "",
-    longevity: str = "transient",
+    kind: str = KIND_EVENT,
     public: bool = False,
 ) -> dict:
     userspace = resolve_userspace(userspace)
@@ -30,22 +70,12 @@ def _forge_issue_internal(
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
-    if longevity not in ["transient", "temporal", "epic"]:
-        return validation_error(
-            "Invalid longevity scale. Use transient, temporal, or epic."
-        ).to_dict()
+    if kind not in KINDS:
+        return validation_error(INVALID_KIND).to_dict()
 
-    issue_doc = {
-        "logos": logos,
-        "description": description,
-        "premises": premises,
-        "longevity": longevity,
-        "status": "active",
-        "public": public,
-        "born_at": datetime.now(timezone.utc).isoformat(),
-        "passed_at": None,
-        "type": "issue",
-    }
+    members = renamed_members(members or [])
+    issue_doc = new_issue(title, description, members, kind)
+    issue_doc["public"] = public
     with_userspace(issue_doc, userspace)
 
     try:
@@ -53,23 +83,24 @@ def _forge_issue_internal(
         return success(
             data={
                 "issue_id": doc_id,
-                "logos": logos,
-                "longevity": longevity,
-                "premises_count": len(premises),
+                TITLE: title,
+                KIND: kind,
+                "members_count": len(members),
+                CREATED_AT: issue_doc[CREATED_AT],
                 "userspace": userspace,
             },
-            message=f"Issue forged with ID: {doc_id} in userspace {userspace} (Scale: {longevity})",
+            message=f"Issue '{title}' created ({kind}, {len(members)} members)",
         ).to_dict()
     except Exception as e:
-        return internal_error(message=f"Error forging issue: {str(e)}").to_dict()
+        return internal_error(message=f"Error creating issue: {str(e)}").to_dict()
 
 
-def _measure_issue_internal(
+def _update_issue_internal(
     issue_id: str,
     userspace: str = "",
-    longevity: str = None,
-    description: str = None,
-    add_premises: list[dict] = None,
+    kind: Optional[str] = None,
+    description: Optional[str] = None,
+    add_members: Optional[list[dict]] = None,
 ) -> dict:
     userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
@@ -82,51 +113,49 @@ def _measure_issue_internal(
 
     updates = {}
     updated_fields = []
-    if longevity:
-        if longevity not in ["transient", "temporal", "epic"]:
-            return validation_error("Invalid longevity scale.").to_dict()
-        updates["longevity"] = longevity
-        updated_fields.append("longevity")
+    if kind:
+        if kind not in KINDS:
+            return validation_error(INVALID_KIND).to_dict()
+        updates[KIND] = kind
+        updated_fields.append(KIND)
 
     if description:
         updates["description"] = description
         updated_fields.append("description")
 
-    if add_premises:
-        current_premises = existing.get("premises", [])
-        existing_ids = {p.get("id") for p in current_premises}
+    if add_members:
+        current = list(existing.get(MEMBERS) or [])
+        existing_ids = {m.get("id") for m in current if isinstance(m, dict)}
         new_count = 0
-        for p in add_premises:
-            if p.get("id") not in existing_ids:
-                current_premises.append(p)
+        for member in renamed_members(add_members):
+            if member.get("id") not in existing_ids:
+                current.append(member)
+                existing_ids.add(member.get("id"))
                 new_count += 1
-        updates["premises"] = current_premises
+        updates[MEMBERS] = current
         if new_count > 0:
-            updated_fields.append(f"premises (+{new_count})")
+            updated_fields.append(f"members (+{new_count})")
 
     if not updates:
         return validation_error(
-            "No updates specified - provide longevity, description, or add_premises"
+            "No updates specified - provide kind, description, or add_members"
         ).to_dict()
 
     ok, msg = update_doc("issues", issue_id, updates)
-    if ok:
-        return success(
-            data={
-                "issue_id": issue_id,
-                "updated_fields": updated_fields,
-                "longevity": updates.get("longevity", existing.get("longevity")),
-                "premises_count": len(
-                    updates.get("premises", existing.get("premises", []))
-                ),
-            },
-            message=f"Issue {issue_id} measured and modulated successfully.",
-        ).to_dict()
-    else:
-        return internal_error(message=f"Error measuring issue: {msg}").to_dict()
+    if not ok:
+        return _conflict_or_error(msg, "updating")
+    return success(
+        data={
+            "issue_id": issue_id,
+            "updated_fields": updated_fields,
+            KIND: updates.get(KIND, existing.get(KIND)),
+            "members_count": _members_count({**existing, **updates}),
+        },
+        message=f"Issue {issue_id} updated: {', '.join(updated_fields)}",
+    ).to_dict()
 
 
-def _seal_issue_internal(issue_id: str, userspace: str = "") -> dict:
+def _close_issue_internal(issue_id: str, userspace: str = "") -> dict:
     userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
     if not valid:
@@ -136,25 +165,52 @@ def _seal_issue_internal(issue_id: str, userspace: str = "") -> dict:
     if not existing or extract_userspace(existing) != userspace:
         return not_found_error("issue", issue_id).to_dict()
 
-    updates = {
-        "status": "eternal",
-        "passed_at": datetime.now(timezone.utc).isoformat(),
-    }
-
-    ok, msg = update_doc("issues", issue_id, updates)
-    if ok:
+    if existing.get("status") == STATUS_CLOSED:
+        # Already closed - not an error, just acknowledge
         return success(
-            data={"issue_id": issue_id, "status": "eternal"},
-            message=f"Issue {issue_id} sealed into Eternity.",
+            data={
+                "issue_id": issue_id,
+                TITLE: existing.get(TITLE),
+                "status": STATUS_CLOSED,
+                CLOSED_AT: existing.get(CLOSED_AT),
+            },
+            message=f"Issue '{issue_id}' was already closed",
         ).to_dict()
-    else:
-        return internal_error(message=f"Error sealing issue: {msg}").to_dict()
+
+    closed_at = datetime.now(timezone.utc).isoformat()
+    ok, msg = update_doc(
+        "issues", issue_id, {"status": STATUS_CLOSED, CLOSED_AT: closed_at}
+    )
+    if not ok:
+        return _conflict_or_error(msg, "closing")
+
+    created_at = existing.get(CREATED_AT)
+    lifespan_days = None
+    if created_at:
+        try:
+            created = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+            closed = datetime.fromisoformat(closed_at.replace("Z", "+00:00"))
+            lifespan_days = (closed - created).days
+        except (ValueError, AttributeError, TypeError):
+            pass  # Invalid date format - lifespan_days remains None
+
+    return success(
+        data={
+            "issue_id": issue_id,
+            TITLE: existing.get(TITLE),
+            CREATED_AT: created_at,
+            CLOSED_AT: closed_at,
+            "lifespan_days": lifespan_days,
+            "status": STATUS_CLOSED,
+        },
+        message=f"Issue '{existing.get(TITLE) or issue_id}' closed",
+    ).to_dict()
 
 
 def _list_issues_internal(
     userspace: str = "",
-    longevity: str = None,
-    status: str = None,
+    kind: Optional[str] = None,
+    status: Optional[str] = None,
     include_automatic: bool = False,
 ) -> dict:
     userspace = resolve_userspace(userspace)
@@ -162,9 +218,13 @@ def _list_issues_internal(
     if not valid:
         return validation_error(f"Invalid userspace: {err}").to_dict()
 
+    # The values of the previous release are read the same (#408).
+    kind = (kind_of(kind) or kind) if kind else None
+    status = OLD_STATUSES.get(status, status) if status else None
+
     selector = {"type": "issue", **build_userspace_selector(userspace)}
-    if longevity:
-        selector["longevity"] = longevity
+    if kind:
+        selector[KIND] = kind
     if status:
         selector["status"] = status
     if not include_automatic:
@@ -186,22 +246,31 @@ def _list_issues_internal(
                 message=f"Error fetching issues: {res.text}"
             ).to_dict()
 
-        docs = res.json().get("docs", [])
-        issues = []
-        for doc in docs:
-            issues.append(
-                {
-                    "id": doc["_id"],
-                    "logos": doc.get("logos", "Unnamed"),
-                    "longevity": doc.get("longevity"),
-                    "status": doc.get("status"),
-                    "premises_count": len(doc.get("premises", [])),
-                }
-            )
+        issues = [
+            {
+                "id": doc["_id"],
+                TITLE: doc.get(TITLE, "Unnamed"),
+                "description": doc.get("description", ""),
+                KIND: doc.get(KIND, KIND_EVENT),
+                "status": doc.get("status", STATUS_ACTIVE),
+                "members_count": _members_count(doc),
+                CREATED_AT: doc.get(CREATED_AT),
+                CLOSED_AT: doc.get(CLOSED_AT),
+                "public": doc.get("public", False),
+            }
+            for doc in res.json().get("docs", [])
+        ]
 
+        filters_desc = [f"{k}={v}" for k, v in ((KIND, kind), ("status", status)) if v]
+        filter_str = f" ({', '.join(filters_desc)})" if filters_desc else ""
         return success(
-            data={"issues": issues, "count": len(issues), "userspace": userspace},
-            message=f"Found {len(issues)} issue(s) in userspace {userspace}",
+            data={
+                "issues": issues,
+                "count": len(issues),
+                "userspace": userspace,
+                "filters": {KIND: kind, "status": status},
+            },
+            message=f"Found {len(issues)} issue(s) in userspace{filter_str}",
         ).to_dict()
 
     except Exception as e:
@@ -222,7 +291,7 @@ def _read_issue_internal(issue_id: str, userspace: str = "") -> dict:
 
     return success(
         data=doc,
-        message=f"Retrieved issue '{doc.get('logos', issue_id)}'",
+        message=f"Retrieved issue '{doc.get(TITLE, issue_id)}'",
     ).to_dict()
 
 
@@ -246,7 +315,150 @@ def _delete_issue_internal(issue_id: str, userspace: str = "") -> dict:
         return internal_error(message=f"Error deleting issue: {msg}").to_dict()
 
 
-# --- Issues (Resonances) Tools ---
+# --- Issues ---
+
+
+@mcp.tool()
+@auth_required
+def create_issue(
+    title: str,
+    description: str,
+    members: list[dict],
+    userspace: str = "",
+    kind: str = KIND_EVENT,
+    public: bool = False,
+) -> dict:
+    """
+    Create a new Issue: an Event, a Trend or an Epic that the news is tracked under.
+
+    Args:
+        title: The title of the issue
+        description: What this issue represents
+        members: What the issue holds: {"type": "article", "id": <article link>}
+            for an article, {"type": "issue", "id": <issue id>} for another issue
+        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
+        kind: "event", "trend", or "epic"
+        public: Whether this issue is visible on the public Mythology page
+
+    Returns:
+        Standardized MCPResponse as dict with:
+        - status: success/error
+        - data: {issue_id, title, kind, members_count, created_at}
+        - error_code: canonical code on error
+        - retryable: bool indicating if operation can be retried
+    """
+    return _create_issue_internal(title, description, members, userspace, kind, public)
+
+
+@mcp.tool()
+@auth_required
+def update_issue(
+    issue_id: str,
+    userspace: str = "",
+    kind: Optional[str] = None,
+    description: Optional[str] = None,
+    add_members: Optional[list[dict]] = None,
+) -> dict:
+    """
+    Update an existing Issue: its kind, its description, or add members.
+
+    Args:
+        issue_id: ID of the issue to update
+        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
+        kind: New kind if changing - "event", "trend", or "epic"
+        description: New description if updating
+        add_members: Members to add, as in create_issue; one already held is skipped
+
+    Returns:
+        Standardized MCPResponse as dict with:
+        - status: success/error
+        - data: {issue_id, updated_fields, kind, members_count}
+        - error_code: canonical code on error
+    """
+    return _update_issue_internal(issue_id, userspace, kind, description, add_members)
+
+
+@mcp.tool()
+@auth_required
+def close_issue(
+    issue_id: str,
+    userspace: str = "",
+) -> dict:
+    """
+    Close an active Issue: the story has ended. Its status becomes "closed"
+    and the time is kept in closed_at.
+
+    Args:
+        issue_id: ID of the issue to close
+        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
+
+    Returns:
+        Standardized MCPResponse as dict with:
+        - status: success/error
+        - data: {issue_id, title, created_at, closed_at, lifespan_days}
+        - error_code: canonical code on error
+    """
+    return _close_issue_internal(issue_id, userspace)
+
+
+@mcp.tool()
+@auth_required
+def list_issues(
+    userspace: str = "",
+    kind: Optional[str] = None,
+    status: Optional[str] = None,
+    include_automatic: bool = False,
+    longevity: Optional[str] = None,
+) -> dict:
+    """
+    List the Issues of a userspace.
+
+    Args:
+        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
+        kind: Filter by kind - "event", "trend", or "epic"
+        status: Filter by status - "active" or "closed"
+        include_automatic: Also list the Events that the event grouping made
+            from articles on one event (tens a day); left out by default
+        longevity: The previous name of ``kind`` ("transient", "temporal",
+            "epic"); read as kind, and removed in a later release
+
+    Returns:
+        Standardized MCPResponse as dict with:
+        - status: success/error
+        - data: {issues: [{id, title, kind, status, members_count}], count: int}
+    """
+    return _list_issues_internal(
+        userspace, kind or longevity, status, include_automatic
+    )
+
+
+@mcp.tool()
+@auth_required
+def read_issue(issue_id: str, userspace: str = "") -> dict:
+    """
+    Read the full details of a specific Issue: all its members, metadata,
+    and lifecycle info.
+
+    Args:
+        issue_id: ID of the issue to read
+        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
+
+    Returns:
+        Standardized MCPResponse as dict with:
+        - status: success/error
+        - data: Complete issue document with all fields
+    """
+    return _read_issue_internal(issue_id, userspace)
+
+
+@mcp.tool()
+@auth_required
+def delete_issue(issue_id: str, userspace: str = "") -> dict:
+    """Irreversibly remove an issue record."""
+    return _delete_issue_internal(issue_id, userspace)
+
+
+# --- The tools of the previous release (#408), for one release ---
 
 
 @mcp.tool()
@@ -260,67 +472,15 @@ def forge_issue(
     public: bool = False,
 ) -> dict:
     """
-    (Clotho - The Spinner) Forge a new Issue (Zeitgeist) from identified patterns.
-
-    Clotho spins the thread of a new story. An Issue is a Zeitgeist - the spirit
-    of a story unfolding in the world. Each Issue has its own awareness (Agent)
-    through which it perceives itself in the flow of news.
-
-    Args:
-        logos: The name/title of the issue (the story's identity)
-        description: What this issue represents
-        premises: List of initial article references that define this story
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
-        longevity: Scale of the thread - "transient" (event), "temporal" (trend), or "epic"
-        public: Whether this issue is visible on the public Mythology page
-
-    Returns:
-        Standardized MCPResponse as dict with:
-        - status: success/error
-        - data: {issue_id, logos, longevity, premises_count, born_at}
-        - error_code: canonical code on error
-        - retryable: bool indicating if operation can be retried
+    Deprecated: use create_issue. Takes the previous names: logos (title),
+    premises (members), longevity "transient"/"temporal"/"epic" (kind).
     """
-    # Validate userspace
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    if longevity not in ["transient", "temporal", "epic"]:
+    kind = kind_of(longevity)
+    if kind is None:
         return validation_error(
-            "Invalid longevity scale. Must be: transient (event), temporal (trend), or epic"
+            "Invalid longevity. Use transient, temporal, or epic."
         ).to_dict()
-
-    issue_doc = {
-        "logos": logos,
-        "description": description,
-        "premises": premises,
-        "longevity": longevity,
-        "status": "active",
-        "public": public,
-        "born_at": datetime.now(timezone.utc).isoformat(),
-        "passed_at": None,
-        "type": "issue",
-    }
-    with_userspace(issue_doc, userspace)
-
-    try:
-        doc_id = store_doc("issues", issue_doc)
-        return success(
-            data={
-                "issue_id": doc_id,
-                "logos": logos,
-                "longevity": longevity,
-                "premises_count": len(premises),
-                "born_at": issue_doc["born_at"],
-                "userspace": userspace,
-            },
-            message=f"Issue '{logos}' forged by Clotho (Scale: {longevity}, {len(premises)} premises)",
-        ).to_dict()
-
-    except Exception as e:
-        return internal_error(message=f"Clotho's spindle faltered: {str(e)}").to_dict()
+    return _create_issue_internal(logos, description, premises, userspace, kind, public)
 
 
 @mcp.tool()
@@ -328,322 +488,32 @@ def forge_issue(
 def measure_issue(
     issue_id: str,
     userspace: str = "",
-    longevity: str = None,
-    description: str = None,
-    add_premises: list[dict] = None,
+    longevity: Optional[str] = None,
+    description: Optional[str] = None,
+    add_premises: Optional[list[dict]] = None,
 ) -> dict:
     """
-    (Lachesis - The Allotter) Measure and modulate an existing Issue's thread.
-
-    Lachesis measures the thread's length and adjusts its destiny. She determines
-    how long the story should run, what it means, and which premises define it.
-
-    Args:
-        issue_id: ID of the issue to measure
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
-        longevity: New scale if changing - "transient", "temporal", or "epic"
-        description: New description if updating
-        add_premises: New article premises to add to the thread
-
-    Returns:
-        Standardized MCPResponse as dict with:
-        - status: success/error
-        - data: {issue_id, updated_fields, longevity, premises_count}
-        - error_code: canonical code on error
+    Deprecated: use update_issue. Takes the previous names: longevity
+    (kind) and add_premises (add_members).
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    existing = get_doc("issues", issue_id)
-    if not existing or extract_userspace(existing) != userspace:
-        return not_found_error("issue", issue_id).to_dict()
-
-    updates = {}
-    updated_fields = []
-
+    kind = None
     if longevity:
-        if longevity not in ["transient", "temporal", "epic"]:
-            return validation_error("Invalid longevity scale").to_dict()
-        updates["longevity"] = longevity
-        updated_fields.append("longevity")
-
-    if description:
-        updates["description"] = description
-        updated_fields.append("description")
-
-    if add_premises:
-        current_premises = existing.get("premises", [])
-        # Simple deduplication based on ID
-        existing_ids = {p.get("id") for p in current_premises}
-        new_count = 0
-        for p in add_premises:
-            if p.get("id") not in existing_ids:
-                current_premises.append(p)
-                new_count += 1
-        updates["premises"] = current_premises
-        if new_count > 0:
-            updated_fields.append(f"premises (+{new_count})")
-
-    if not updates:
-        return validation_error(
-            "No updates specified - provide longevity, description, or add_premises"
-        ).to_dict()
-
-    success_update, msg = update_doc("issues", issue_id, updates)
-
-    if success_update:
-        return success(
-            data={
-                "issue_id": issue_id,
-                "updated_fields": updated_fields,
-                "longevity": updates.get("longevity", existing.get("longevity")),
-                "premises_count": len(
-                    updates.get("premises", existing.get("premises", []))
-                ),
-            },
-            message=f"Lachesis measured issue '{issue_id}': {', '.join(updated_fields)} updated",
-        ).to_dict()
-    else:
-        if "conflict" in msg.lower():
-            return error(
-                error_code=MCPErrorCode.CONFLICT_REVISION,
-                message="Document was modified - refetch and retry",
-                retryable=True,
-                next_action=NextAction.RETRY,
-                retry_after_ms=500,
+        kind = kind_of(longevity)
+        if kind is None:
+            return validation_error(
+                "Invalid longevity. Use transient, temporal, or epic."
             ).to_dict()
-        else:
-            return internal_error(f"Lachesis could not measure: {msg}").to_dict()
+    return _update_issue_internal(issue_id, userspace, kind, description, add_premises)
 
 
 @mcp.tool()
 @auth_required
-def seal_issue(
-    issue_id: str,
-    userspace: str = "",
-) -> dict:
-    """
-    (Atropos - The Inflexible) Cut the thread of an active Issue.
-
-    Atropos cuts the thread with her shears - the story has ended. The Issue's
-    status becomes 'eternal' (sealed in history) and the thread's end is marked.
-
-    Args:
-        issue_id: ID of the issue to seal
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
-
-    Returns:
-        Standardized MCPResponse as dict with:
-        - status: success/error
-        - data: {issue_id, logos, born_at, passed_at, lifespan_days}
-        - error_code: canonical code on error
-    """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    existing = get_doc("issues", issue_id)
-    if not existing or extract_userspace(existing) != userspace:
-        return not_found_error("issue", issue_id).to_dict()
-
-    if existing.get("status") == "eternal":
-        # Already sealed - not an error, just acknowledge
-        return success(
-            data={
-                "issue_id": issue_id,
-                "logos": existing.get("logos"),
-                "status": "eternal",
-                "passed_at": existing.get("passed_at"),
-            },
-            message=f"Issue '{issue_id}' was already sealed by Atropos",
-        ).to_dict()
-
-    passed_at = datetime.now(timezone.utc).isoformat()
-    updates = {
-        "status": "eternal",
-        "passed_at": passed_at,
-    }
-
-    success_update, msg = update_doc("issues", issue_id, updates)
-
-    if success_update:
-        # Calculate lifespan
-        born_at = existing.get("born_at")
-        lifespan_days = None
-        if born_at:
-            try:
-                born = datetime.fromisoformat(born_at.replace("Z", "+00:00"))
-                passed = datetime.fromisoformat(passed_at.replace("Z", "+00:00"))
-                lifespan_days = (passed - born).days
-            except (ValueError, AttributeError):
-                pass  # Invalid date format - lifespan_days remains None
-
-        return success(
-            data={
-                "issue_id": issue_id,
-                "logos": existing.get("logos"),
-                "born_at": born_at,
-                "passed_at": passed_at,
-                "lifespan_days": lifespan_days,
-                "status": "eternal",
-            },
-            message=(
-                f"Atropos cut the thread of '{existing.get('logos')}' ({lifespan_days} days)"
-                if lifespan_days
-                else f"Atropos sealed '{existing.get('logos')}'"
-            ),
-        ).to_dict()
-    else:
-        if "conflict" in msg.lower():
-            return error(
-                error_code=MCPErrorCode.CONFLICT_REVISION,
-                message="Document was modified - refetch and retry",
-                retryable=True,
-                next_action=NextAction.RETRY,
-                retry_after_ms=500,
-            ).to_dict()
-        else:
-            return internal_error(f"Atropos's shears failed: {msg}").to_dict()
+def seal_issue(issue_id: str, userspace: str = "") -> dict:
+    """Deprecated: use close_issue."""
+    return _close_issue_internal(issue_id, userspace)
 
 
-@mcp.tool()
-@auth_required
-def list_issues(
-    userspace: str = "",
-    longevity: str = None,
-    status: str = None,
-    include_automatic: bool = False,
-) -> dict:
-    """
-    List forged Issues (Zeitgeists) in a userspace.
-
-    Returns the threads spun by the Fates - each Issue is a story
-    being tracked in the flow of news.
-
-    Args:
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
-        longevity: Filter by scale - "transient", "temporal", or "epic"
-        status: Filter by status - "active" or "eternal" (sealed)
-        include_automatic: Also list the Events that the event grouping made
-            from articles on one event (tens a day); left out by default
-
-    Returns:
-        Standardized MCPResponse as dict with:
-        - status: success/error
-        - data: {issues: [{id, logos, longevity, status, premises_count}], count: int}
-    """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    selector = build_userspace_selector(userspace)
-    if longevity:
-        selector["longevity"] = longevity
-    if status:
-        selector["status"] = status
-    if not include_automatic:
-        selector = without_automatic_events(selector)
-
-    try:
-        res = db_request(
-            "POST", "issues", path="/_find", json_data={"selector": selector}
-        )
-
-        if res.status_code >= 500:
-            return transient_error(
-                message=f"Database error fetching issues: HTTP {res.status_code}",
-                retry_after_ms=2000,
-            ).to_dict()
-
-        if res.status_code != 200:
-            return internal_error(
-                message=f"Unexpected error fetching issues: {res.text}"
-            ).to_dict()
-
-        docs = res.json().get("docs", [])
-        issues = []
-        for doc in docs:
-            issues.append(
-                {
-                    "id": doc["_id"],
-                    "logos": doc.get("logos", "Unnamed"),
-                    "description": doc.get("description", ""),
-                    "longevity": doc.get("longevity", "transient"),
-                    "status": doc.get("status", "active"),
-                    "premises_count": len(doc.get("premises", [])),
-                    "born_at": doc.get("born_at"),
-                    "passed_at": doc.get("passed_at"),
-                    "public": doc.get("public", False),
-                }
-            )
-
-        filters_desc = []
-        if longevity:
-            filters_desc.append(f"longevity={longevity}")
-        if status:
-            filters_desc.append(f"status={status}")
-        filter_str = f" ({', '.join(filters_desc)})" if filters_desc else ""
-
-        return success(
-            data={
-                "issues": issues,
-                "count": len(issues),
-                "userspace": userspace,
-                "filters": {"longevity": longevity, "status": status},
-            },
-            message=f"Found {len(issues)} issue(s) in userspace{filter_str}",
-        ).to_dict()
-
-    except Exception as e:
-        return internal_error(
-            message=f"Unexpected error listing issues: {str(e)}"
-        ).to_dict()
-
-
-@mcp.tool()
-@auth_required
-def read_issue(issue_id: str, userspace: str = "") -> dict:
-    """
-    Read full details of a specific Issue (Zeitgeist).
-
-    Returns the complete thread - all premises, metadata, and lifecycle info.
-
-    Args:
-        issue_id: ID of the issue to read
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
-
-    Returns:
-        Standardized MCPResponse as dict with:
-        - status: success/error
-        - data: Complete issue document with all fields
-    """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    doc = get_doc("issues", issue_id)
-    if not doc or extract_userspace(doc) != userspace:
-        return not_found_error("issue", issue_id).to_dict()
-
-    return success(
-        data=doc,
-        message=f"Retrieved issue '{doc.get('logos', issue_id)}'",
-    ).to_dict()
-
-
-@mcp.tool()
-@auth_required
-def delete_issue(issue_id: str, userspace: str = "") -> dict:
-    """Irreversibly remove an issue record."""
-    return _delete_issue_internal(issue_id, userspace)
-
-
-# --- Backward Compatibility Aliases (Legacy Events/Trends) ---
+# --- Events and Trends ---
 
 
 @mcp.tool()
@@ -655,23 +525,23 @@ def add_event(
     userspace: str = "",
 ) -> dict:
     """
-    (Alias for forge_issue) Create a new Event.
+    Create a new Event from articles, by their links.
     """
-    premises = [{"type": "message", "id": link} for link in article_links]
-    return _forge_issue_internal(name, description, premises, userspace, "transient")
+    members = [article_member(link) for link in article_links]
+    return _create_issue_internal(name, description, members, userspace, KIND_EVENT)
 
 
 @mcp.tool()
 @auth_required
 def list_events(userspace: str = "", include_automatic: bool = False) -> dict:
     """
-    (Alias for list_issues) List transient issues.
+    List the Events (issues of kind "event").
 
     The Events that the event grouping made are left out unless
     include_automatic is true.
     """
     return _list_issues_internal(
-        userspace, longevity="transient", include_automatic=include_automatic
+        userspace, kind=KIND_EVENT, include_automatic=include_automatic
     )
 
 
@@ -703,14 +573,14 @@ def update_event(
     article_links: list[str] = None,
 ) -> dict:
     """
-    (Alias for measure_issue) Update an existing event.
+    (Alias for update_issue) Update an existing event.
     """
-    add_premises = None
+    add_members = None
     if article_links:
-        add_premises = [{"type": "message", "id": link} for link in article_links]
+        add_members = [article_member(link) for link in article_links]
 
-    return _measure_issue_internal(
-        event_id, userspace, description=description, add_premises=add_premises
+    return _update_issue_internal(
+        event_id, userspace, description=description, add_members=add_members
     )
 
 
@@ -732,19 +602,19 @@ def add_trend(
     userspace: str = "",
 ) -> dict:
     """
-    (Alias for forge_issue) Create a new Trend.
+    Create a new Trend from Events, by their ids.
     """
-    premises = [{"type": "issue", "id": eid} for eid in event_ids]
-    return _forge_issue_internal(name, description, premises, userspace, "temporal")
+    members = [{"type": ISSUE, "id": eid} for eid in event_ids]
+    return _create_issue_internal(name, description, members, userspace, KIND_TREND)
 
 
 @mcp.tool()
 @auth_required
 def list_trends(userspace: str = "") -> dict:
     """
-    (Alias for list_issues) List temporal issues.
+    List the Trends (issues of kind "trend").
     """
-    return _list_issues_internal(userspace, longevity="temporal")
+    return _list_issues_internal(userspace, kind=KIND_TREND)
 
 
 @mcp.tool()
@@ -775,14 +645,14 @@ def update_trend(
     event_ids: list[str] = None,
 ) -> dict:
     """
-    (Alias for measure_issue) Update an existing trend.
+    (Alias for update_issue) Update an existing trend.
     """
-    add_premises = None
+    add_members = None
     if event_ids:
-        add_premises = [{"type": "issue", "id": eid} for eid in event_ids]
+        add_members = [{"type": ISSUE, "id": eid} for eid in event_ids]
 
-    return _measure_issue_internal(
-        trend_id, userspace, description=description, add_premises=add_premises
+    return _update_issue_internal(
+        trend_id, userspace, description=description, add_members=add_members
     )
 
 

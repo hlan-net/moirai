@@ -2,7 +2,7 @@
 
 ``tasks.event_groups`` finds the articles about one event. A group that
 several publishers report is kept as an Issue, of the shortest kind
-(``longevity: transient``, an Event), so that the stream, the chat and the
+(``kind: event``, an Event), so that the stream, the chat and the
 agents meet it as they meet any other Issue. The Issue is also where a group
 is remembered between runs: the articles themselves are only in the
 short-lived store of ``tasks.event_store``.
@@ -16,10 +16,10 @@ Such an Issue is marked ``origin: "event_group"`` and carries, under
     first_published  \\ the span of the members
     last_published   /
 
-Its ``premises`` name the members by link, as the premises of other Issues
-do. What a person reads and may change (``logos``, ``description``,
-``longevity``, ``status``, ``public``) is set once, when the Issue is made,
-and not written again: later runs only add premises and renew ``event``.
+Its ``members`` name the articles by link, as the members of other Issues
+do. What a person reads and may change (``title``, ``description``,
+``kind``, ``status``, ``public``) is set once, when the Issue is made,
+and not written again: later runs only add members and renew ``event``.
 A write is made against the latest version of the Issue, so that what a
 person or another worker wrote meanwhile is not overwritten.
 
@@ -53,13 +53,22 @@ from api.db import (
     update_couchdb_doc,
 )
 from api.db_constants import EVENT_GROUP_ORIGIN
+from api.issue_fields import (
+    CLOSED_AT,
+    CREATED_AT,
+    KIND,
+    KIND_EVENT,
+    MEMBERS,
+    TITLE,
+    article_member,
+)
 from tasks.event_groups import Article, EventGroups, normalise
 from tasks.event_store import pack_embedding
 
 logger = logging.getLogger(__name__)
 
 ORIGIN = EVENT_GROUP_ORIGIN
-LOGOS_CHARS = 200
+TITLE_CHARS = 200
 # More event Issues than this in one window would be a fault somewhere else.
 FIND_LIMIT = 5000
 UPDATE_ATTEMPTS = 3
@@ -110,29 +119,26 @@ def is_untouched(issue: Mapping) -> bool:
     """Is the Issue still as the grouping made it, and so its to remove?
 
     A person who renames an Event, describes it, lengthens it, seals it,
-    publishes it, gives it a premise of their own or takes one of its
-    premises away has taken it over. The
+    publishes it, gives it a member of their own or takes one of its
+    members away has taken it over. The
     grouping still adds articles to it but never deletes it.
     """
     if not is_event_issue(issue):
         return False
     event = issue["event"]
-    premises = issue.get("premises")
+    held = issue.get(MEMBERS)
     links = [a.get("link") for a in event.get("articles") or [] if isinstance(a, dict)]
     return (
-        issue.get("longevity") == "transient"
+        issue.get(KIND) == KIND_EVENT
         and issue.get("status") == "active"
         and not issue.get("public")
         and not issue.get("description")
-        and issue.get("logos") == event.get("logos")
-        and isinstance(premises, list)
-        # Each premise as the grouping writes it, with nothing changed on it.
-        and all(
-            isinstance(p, dict) and p == {"type": "message", "id": p.get("id")}
-            for p in premises
-        )
-        # Exactly the members, each once: none added, none taken away.
-        and sorted(str(p.get("id")) for p in premises) == sorted(map(str, links))
+        and issue.get(TITLE) == event.get(TITLE)
+        and isinstance(held, list)
+        # Each member as the grouping writes it, with nothing changed on it.
+        and all(isinstance(m, dict) and m == article_member(m.get("id")) for m in held)
+        # Exactly the articles, each once: none added, none taken away.
+        and sorted(str(m.get("id")) for m in held) == sorted(map(str, links))
     )
 
 
@@ -201,15 +207,15 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat()
 
 
-def _logos(title: str) -> str:
-    return bleach.clean(title or "", tags=[], strip=True).strip()[:LOGOS_CHARS]
+def _title(title: str) -> str:
+    return bleach.clean(title or "", tags=[], strip=True).strip()[:TITLE_CHARS]
 
 
-def _event(members: list[Article], links: Mapping[str, str], logos: str) -> dict:
+def _event(members: list[Article], links: Mapping[str, str], title: str) -> dict:
     members = sorted(members, key=lambda a: (a.published, a.id))
     return {
-        # The name the grouping gave; a different ``logos`` is a person's.
-        "logos": logos,
+        # The name the grouping gave; a different ``title`` is a person's.
+        TITLE: title,
         "articles": [
             {
                 "id": a.id,
@@ -225,21 +231,17 @@ def _event(members: list[Article], links: Mapping[str, str], logos: str) -> dict
     }
 
 
-def _premises(existing: Optional[list], event: Mapping) -> list[dict]:
-    """The premises there are, then a premise for each member not yet named.
-
-    Of type ``message``, as the stream and the article queries expect of a
-    premise that names an article by its link.
-    """
-    premises = []
+def _issue_members(existing: Optional[list], event: Mapping) -> list[dict]:
+    """The Issue's members there are, then one for each article not yet named."""
+    held = []
     if isinstance(existing, list):
-        premises = [p for p in existing if isinstance(p, dict)]
-    named = {p.get("id") for p in premises}
+        held = [m for m in existing if isinstance(m, dict)]
+    named = {m.get("id") for m in held}
     for article in event["articles"]:
         if article["link"] not in named:
-            premises.append({"type": "message", "id": article["link"]})
+            held.append(article_member(article["link"]))
             named.add(article["link"])
-    return premises
+    return held
 
 
 def _known_links(issues: Iterable[Mapping]) -> dict[str, str]:
@@ -260,7 +262,7 @@ def _survivor(issues: list[Mapping]) -> Mapping:
     """
     return min(
         issues,
-        key=lambda i: (is_untouched(i), str(i.get("born_at") or ""), i["_id"]),
+        key=lambda i: (is_untouched(i), str(i.get(CREATED_AT) or ""), i["_id"]),
     )
 
 
@@ -382,7 +384,7 @@ def _store(
     ids = {a.id for a in members}
     if not stored:
         first = min(members, key=lambda a: (a.published, a.id)).id
-        event = _event(members, links, _logos(titles.get(first, "")))
+        event = _event(members, links, _title(titles.get(first, "")))
         if db.create(_new_issue(userspace, event, now)):
             return []
         logger.warning("Could not store the event Issue of the group of %s", first)
@@ -397,9 +399,9 @@ def _store(
             # picture is the stale one: leave the Issue and group again.
             if not _is_live(latest) or set(_member_ids(latest)) - ids:
                 return None
-            event = _event(members, links, latest["event"].get("logos", ""))
+            event = _event(members, links, latest["event"].get(TITLE, ""))
             return {
-                "premises": _premises(latest.get("premises"), event),
+                MEMBERS: _issue_members(latest.get(MEMBERS), event),
                 "event": event,
             }
 
@@ -420,14 +422,14 @@ def _new_issue(userspace: str, event: dict, now: datetime) -> dict:
         "type": "issue",
         "userspace": userspace,
         "origin": ORIGIN,
-        "logos": event["logos"],
+        TITLE: event[TITLE],
         "description": "",
-        "premises": _premises([], event),
-        "longevity": "transient",
+        MEMBERS: _issue_members([], event),
+        KIND: KIND_EVENT,
         "status": "active",
         "public": False,
-        "born_at": _iso(now),
-        "passed_at": None,
+        CREATED_AT: _iso(now),
+        CLOSED_AT: None,
         "event": event,
     }
 

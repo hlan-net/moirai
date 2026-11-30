@@ -1,22 +1,23 @@
 from datetime import datetime, timezone
 from api.db_constants import MONGO_GT, MONGO_IN
 from api.db import fetch_from_couchdb
+from api.issue_fields import ARTICLE, ISSUE, MEMBERS
 
 
 def _get_article_ids_from_issue(issue_id):
     """
-    Recursively extract article IDs (message links) from an issue and its nested issues.
+    Recursively extract article IDs (article links) from an issue and its nested issues.
     """
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         return None
 
     article_links = []
-    for premise in issue.get("premises", []):
-        if premise.get("type") == "message":
-            article_links.append(premise.get("id"))
-        elif premise.get("type") == "issue":
-            nested_links = _get_article_ids_from_issue(premise.get("id"))
+    for member in issue.get(MEMBERS, []):
+        if member.get("type") == ARTICLE:
+            article_links.append(member.get("id"))
+        elif member.get("type") == ISSUE:
+            nested_links = _get_article_ids_from_issue(member.get("id"))
             if nested_links:
                 article_links.extend(nested_links)
 
@@ -44,7 +45,7 @@ def build_article_selector(since=None, feed_id=None, issue_id=None):
         article_ids = found_ids
 
     if article_ids:
-        # Note: 'id' in premises is actually the article 'link' in our current article schema
+        # Note: 'id' of a member is actually the article 'link' in our current article schema
         # but articles are stored with URL-based IDs. Let's ensure consistency.
         selector["link"] = {MONGO_IN: list(set(article_ids))}
     elif issue_id:

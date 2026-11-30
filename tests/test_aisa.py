@@ -229,7 +229,7 @@ class TestCallSites:
         from api.bluesky_ops import generate_bluesky_post_text
 
         text = generate_bluesky_post_text(
-            {"logos": "Headline", "description": "Body"},
+            {"title": "Headline", "description": "Body"},
             [],
             {"provider": "aisa", "model": "x"},
         )

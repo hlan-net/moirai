@@ -61,8 +61,8 @@ def test_an_automatic_event_carries_its_mark_and_sources_in_the_stream() -> None
     category = _event_category(
         {
             "id": "event-1",
-            "logos": "Storm",
-            "longevity": "transient",
+            "title": "Storm",
+            "kind": "event",
             "origin": "event_group",
             "sources": 3,
         }
@@ -76,7 +76,7 @@ def test_an_automatic_event_carries_its_mark_and_sources_in_the_stream() -> None
 
 def test_an_event_made_by_somebody_carries_neither() -> None:
     category = _event_category(
-        {"id": "ev-1", "logos": "Storm", "longevity": "transient", "origin": None}
+        {"id": "ev-1", "title": "Storm", "kind": "event", "origin": None}
     )
 
     assert _attr(category, "origin") is None
@@ -85,7 +85,7 @@ def test_an_event_made_by_somebody_carries_neither() -> None:
 
 def test_a_source_count_that_is_not_a_number_is_left_out() -> None:
     category = _event_category(
-        {"id": "e", "logos": "S", "origin": "event_group", "sources": '1" x="'}
+        {"id": "e", "title": "S", "origin": "event_group", "sources": '1" x="'}
     )
 
     assert _attr(category, "origin") == "event_group"
@@ -110,7 +110,7 @@ def _event_issue(members: list[dict], **fields) -> dict:
         "type": "issue",
         "userspace": USERSPACE,
         "origin": "event_group",
-        "logos": "Storm",
+        "title": "Storm",
         "event": {"articles": members},
         **fields,
     }
@@ -226,7 +226,7 @@ def test_the_preamble_of_an_issue_holds_the_event_lines() -> None:
     context = {
         "type": "issue",
         "entity_id": "event-1",
-        "entity_data": {"logos": "Storm", "longevity": "transient"},
+        "entity_data": {"title": "Storm", "kind": "event"},
     }
     event = {
         "articles": [

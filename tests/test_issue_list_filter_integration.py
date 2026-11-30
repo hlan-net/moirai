@@ -42,16 +42,16 @@ def userspace():
     requests.put(f"{COUCHDB}issues", timeout=10)
     name = str(uuid.uuid4())
     docs = {
-        "made": {"longevity": "transient", "logos": "Storm hits the coast"},
+        "made": {"kind": "event", "title": "Storm hits the coast"},
         "automatic": {
-            "longevity": "transient",
-            "logos": "Storm closes the harbour",
+            "kind": "event",
+            "title": "Storm closes the harbour",
             "origin": EVENT_GROUP_ORIGIN,
         },
-        "trend": {"longevity": "temporal", "logos": "Storm season"},
+        "trend": {"kind": "trend", "title": "Storm season"},
         "imported": {
-            "longevity": "transient",
-            "logos": "Storm of another origin",
+            "kind": "event",
+            "title": "Storm of another origin",
             "origin": "import",
         },
     }
@@ -114,11 +114,11 @@ def test_the_selector_of_the_whole_list_keeps_the_others(userspace) -> None:
 
 
 def test_the_selector_of_the_event_list(userspace) -> None:
-    """As the MCP tools build it: type, userspace under either name, longevity."""
+    """As the MCP tools build it: type, userspace under either name, kind."""
     selector = {
         "type": "issue",
         MONGO_OR: [{"userspace": userspace}, {"namespace": userspace}],
-        "longevity": "transient",
+        "kind": "event",
     }
 
     assert _found(userspace, selector) == {"made", "automatic", "imported"}
@@ -132,7 +132,7 @@ def test_the_selector_of_the_search(userspace) -> None:
             {MONGO_OR: [{"userspace": userspace}, {"namespace": userspace}]},
             {
                 MONGO_OR: [
-                    {"logos": {MONGO_REGEX: "(?i)storm"}},
+                    {"title": {MONGO_REGEX: "(?i)storm"}},
                     {"description": {MONGO_REGEX: "(?i)storm"}},
                 ]
             },

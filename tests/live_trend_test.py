@@ -88,7 +88,7 @@ async def live_trend_test():
                 # 5. Verify
                 print("\n--- Verifying Trend (Temporal Issue) ---")
                 list_res = await session.call_tool(
-                    "list_issues", {"userspace": userspace, "longevity": "temporal"}
+                    "list_issues", {"userspace": userspace, "kind": "trend"}
                 )
                 output = list_res.content[0].text
                 print(f"List Trends Output:\n{output}")

@@ -112,57 +112,57 @@ def test_a_group_is_stored_found_and_grown(space) -> None:
     (issue,) = CouchIssues().find(space, SINCE)
     assert issue["_id"] == issue_id(space, "a")
     assert issue["origin"] == ORIGIN
-    assert issue["logos"] == "Title of a"
+    assert issue["title"] == "Title of a"
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "c"]
-    assert issue["premises"] == [
-        {"type": "message", "id": f"https://news.example/{i}"} for i in "abc"
+    assert issue["members"] == [
+        {"type": "article", "id": f"https://news.example/{i}"} for i in "abc"
     ]
     assert issue["_rev"].startswith("2-")  # the run with nothing new wrote nothing
 
 
 def test_an_issue_id_is_taken_only_once(space) -> None:
     couch = CouchIssues()
-    doc = {"_id": issue_id(space, "a"), "userspace": space, "logos": "first"}
+    doc = {"_id": issue_id(space, "a"), "userspace": space, "title": "first"}
 
     first = couch.create(dict(doc))
-    second = couch.create({**doc, "logos": "second"})
+    second = couch.create({**doc, "title": "second"})
 
     assert (first, second) == (True, False)
-    assert _stored(doc["_id"])["logos"] == "first"
+    assert _stored(doc["_id"])["title"] == "first"
 
 
 def test_a_write_refused_for_its_revision_is_made_on_the_latest_version(space) -> None:
     couch = CouchIssues()
     doc_id = issue_id(space, "a")
-    couch.create({"_id": doc_id, "userspace": space, "premises": ["x"]})
+    couch.create({"_id": doc_id, "userspace": space, "members": ["x"]})
     seen = []
 
     def add(latest: dict) -> dict:
         seen.append(latest["_rev"])
         if len(seen) == 1:
             # Someone else writes between this read and this write.
-            other = {**latest, "premises": latest["premises"] + ["someone's"]}
+            other = {**latest, "members": latest["members"] + ["someone's"]}
             requests.put(
                 f"{COUCHDB}issues/{doc_id}", json=other, timeout=10
             ).raise_for_status()
-        return {"premises": latest["premises"] + ["mine"]}
+        return {"members": latest["members"] + ["mine"]}
 
     updated = couch.update(doc_id, add)
 
     assert updated is True
     assert len(seen) == 2
-    assert _stored(doc_id)["premises"] == ["x", "someone's", "mine"]
+    assert _stored(doc_id)["members"] == ["x", "someone's", "mine"]
 
 
 def test_a_delete_names_the_version_that_was_read(space) -> None:
     couch = CouchIssues()
     doc_id = issue_id(space, "a")
-    couch.create({"_id": doc_id, "userspace": space, "logos": "made"})
+    couch.create({"_id": doc_id, "userspace": space, "title": "made"})
     read = _stored(doc_id)
-    couch.update(doc_id, lambda latest: {"logos": "renamed by a person"})
+    couch.update(doc_id, lambda latest: {"title": "renamed by a person"})
 
     stale = couch.delete(read)
-    still_there = _stored(doc_id).get("logos")
+    still_there = _stored(doc_id).get("title")
     current = couch.delete(_stored(doc_id))
 
     assert (stale, still_there, current) == (False, "renamed by a person", True)
@@ -211,7 +211,7 @@ def test_two_issues_whose_groups_merge_become_one_in_couchdb(space) -> None:
     _run(space, [a, b, c], [d])
     CouchIssues().update(
         issue_id(space, "a"),
-        lambda latest: {"born_at": (NOW - timedelta(hours=2)).isoformat()},
+        lambda latest: {"created_at": (NOW - timedelta(hours=2)).isoformat()},
     )
 
     outcome = _run(space, [a, b, c, d], [e])

@@ -43,8 +43,8 @@ export interface Article {
   feed_url: string
   issues?: {
     id: string
-    logos: string
-    longevity: string
+    title: string
+    kind: string
     status: string
     origin?: string | null
     sources?: number | null

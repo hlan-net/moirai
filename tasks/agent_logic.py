@@ -303,7 +303,7 @@ def create_event_from_articles(
                     agent_name,
                     userspace,
                     data["issue_id"],
-                    data.get("logos", name),
+                    data.get("title", name),
                 )
             else:
                 # Legacy string response
@@ -382,8 +382,8 @@ def add_articles_to_event(
         return
 
     existing_ids = {
-        (p.get("id") if isinstance(p, dict) else p)
-        for p in event_doc.get("premises", [])
+        (m.get("id") if isinstance(m, dict) else m)
+        for m in event_doc.get("members", [])
     }
 
     # Only offer articles not already linked
@@ -408,7 +408,7 @@ def add_articles_to_event(
     prompt = (
         "You are a news analysis agent. Decide which of these new articles are "
         "relevant to the following event and should be added to it.\n\n"
-        f"Event: {event_doc.get('logos', '')}\n"
+        f"Event: {event_doc.get('title', '')}\n"
         f"Description: {event_doc.get('description', '')}\n\n"
         f"Candidate articles:\n{article_lines}\n\n"
         "Reply with ONLY a JSON object listing the _id values of relevant articles:\n"

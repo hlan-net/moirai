@@ -64,7 +64,7 @@ def issues():
 
 
 def _message(link: str) -> dict:
-    return {"type": "message", "id": link}
+    return {"type": "article", "id": link}
 
 
 def test_the_view_emits_each_member_of_an_issue_once(issues) -> None:
@@ -73,45 +73,45 @@ def test_the_view_emits_each_member_of_an_issue_once(issues) -> None:
     event = write(
         "event",
         type="issue",
-        logos="Storm",
-        longevity="transient",
+        title="Storm",
+        kind="event",
         status="active",
-        premises=[
+        members=[
             _message(a),
             _message(a),  # named twice
             _message(b),
             {"type": "issue", "id": f"{tag}-child"},
             {"type": "link", "id": f"https://example.com/{tag}/other-type"},
-            {"type": "message"},  # no id
-            {"type": "message", "id": 7},
+            {"type": "article"},  # no id
+            {"type": "article", "id": 7},
             None,
             "text",
         ],
     )
-    write("no-premises", logos="Empty")
-    write("odd-premises", logos="Odd", premises="none")
+    write("no-members", title="Empty")
+    write("odd-members", title="Odd", members="none")
 
     rows = query_view_keys(
         "issues",
         ISSUE_MEMBERS_DESIGN_DOC,
         ISSUE_MEMBERS_VIEW,
         [
-            ["message", a],
-            ["message", b],
+            ["article", a],
+            ["article", b],
             ["issue", f"{tag}-child"],
             ["link", f"https://example.com/{tag}/other-type"],
-            ["message", f"https://example.com/{tag}/nobody"],
+            ["article", f"https://example.com/{tag}/nobody"],
         ],
     )
 
     assert [(row["id"], row["key"]) for row in rows] == [
-        (event, ["message", a]),
-        (event, ["message", b]),
+        (event, ["article", a]),
+        (event, ["article", b]),
         (event, ["issue", f"{tag}-child"]),
     ]
     assert rows[0]["value"] == {
-        "logos": "Storm",
-        "longevity": "transient",
+        "title": "Storm",
+        "kind": "event",
         "status": "active",
         "origin": None,
         "sources": None,
@@ -125,26 +125,26 @@ def test_the_stream_gets_the_same_answer_from_the_view_as_from_the_issues(
     a, b, c, d = (f"https://example.com/{tag}/{name}" for name in "abcd")
     event = write(
         "event",
-        logos="Storm",
-        longevity="transient",
+        title="Storm",
+        kind="event",
         status="active",
-        premises=[_message(a), _message(b)],
+        members=[_message(a), _message(b)],
     )
     write(
         "other",
-        logos="Vote",
-        longevity="transient",
+        title="Vote",
+        kind="event",
         origin="event_group",
-        premises=[_message(c)],
+        members=[_message(c)],
         event={"articles": [{"id": "1", "publisher": "x.example"}]},
     )
-    write("unnamed", logos="", longevity="transient", premises=[_message(b)])
+    write("unnamed", title="", kind="event", members=[_message(b)])
     write(
         "trend",
-        logos="Weather",
-        longevity="temporal",
+        title="Weather",
+        kind="trend",
         status="active",
-        premises=[{"type": "issue", "id": event}, _message(a)],
+        members=[{"type": "issue", "id": event}, _message(a)],
     )
     links = [a, b, c, d]
 
@@ -167,8 +167,8 @@ def test_the_stream_gets_the_same_answer_from_the_view_as_from_the_issues(
     (shown,) = [i for i in from_view[c]]
     assert shown == {
         "id": f"{tag}-other",
-        "logos": "Vote",
-        "longevity": "transient",
+        "title": "Vote",
+        "kind": "event",
         "status": None,
         "origin": "event_group",
         "sources": 1,
@@ -184,7 +184,7 @@ def test_an_issue_written_after_the_view_was_built_is_found(issues) -> None:
     a = f"https://example.com/{tag}/late"
     assert enrichment._article_issue_map_from_index([a]) == {}
 
-    write("late", logos="Late", longevity="transient", premises=[_message(a)])
+    write("late", title="Late", kind="event", members=[_message(a)])
 
     assert [i["id"] for i in enrichment._article_issue_map_from_index([a])[a]] == [
         f"{tag}-late"
@@ -198,11 +198,11 @@ def test_the_view_counts_the_publishers_of_an_automatic_event(issues) -> None:
     automatic = write(
         "automatic",
         type="issue",
-        logos="Storm",
-        longevity="transient",
+        title="Storm",
+        kind="event",
         status="active",
         origin="event_group",
-        premises=[_message(a), _message(b)],
+        members=[_message(a), _message(b)],
         event={
             "articles": [
                 {"id": "1", "publisher": "example.com"},
@@ -218,14 +218,14 @@ def test_the_view_counts_the_publishers_of_an_automatic_event(issues) -> None:
     made = write(
         "made",
         type="issue",
-        logos="Storm",
-        longevity="transient",
-        premises=[_message(a)],
+        title="Storm",
+        kind="event",
+        members=[_message(a)],
         event={"articles": [{"id": "1", "publisher": "example.com"}]},
     )
 
     rows = query_view_keys(
-        "issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEW, [["message", a]]
+        "issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEW, [["article", a]]
     )
 
     values = {row["id"]: row["value"] for row in rows}

@@ -135,10 +135,10 @@ def create_issues_indexes() -> int:
     logger.info("Creating indexes for issues collection...")
 
     indexes = [
-        {"index": {"fields": ["longevity"]}, "name": "idx_longevity", "type": "json"},
+        {"index": {"fields": ["kind"]}, "name": "idx_kind", "type": "json"},
         {
-            "index": {"fields": ["userspace", "longevity"]},
-            "name": "idx_userspace_longevity",
+            "index": {"fields": ["userspace", "kind"]},
+            "name": "idx_userspace_kind",
             "type": "json",
         },
         {"index": {"fields": ["feed_urls"]}, "name": "idx_feed_urls", "type": "json"},

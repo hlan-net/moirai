@@ -60,7 +60,7 @@ async def verify_trends():
                 # 3. List Issues (Temporal) and Verify
                 print("\n--- Verifying Trend Existence (Temporal Issue) ---")
                 list_res = await session.call_tool(
-                    "list_issues", {"userspace": userspace, "longevity": "temporal"}
+                    "list_issues", {"userspace": userspace, "kind": "trend"}
                 )
                 output = list_res.content[0].text
                 print(f"List Trends Output:\n{output}")

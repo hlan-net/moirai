@@ -100,10 +100,10 @@ def test_two_publishers_on_one_event_become_an_issue(world) -> None:
 
     (issue,) = world.couch.issues()
     assert issue["userspace"] == SPACE
-    assert issue["logos"] == "Storm"
+    assert issue["title"] == "Storm"
     publishers = [m["publisher"] for m in issue["event"]["articles"]]
     assert publishers == ["yle.fi", "bbc.co.uk"]
-    assert [p["id"] for p in issue["premises"]] == [
+    assert [p["id"] for p in issue["members"]] == [
         "https://www.yle.fi/a",
         "https://www.bbc.co.uk/b",
     ]

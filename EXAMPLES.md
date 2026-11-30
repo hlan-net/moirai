@@ -16,12 +16,12 @@ curl -u <YOUR_USERNAME>:<YOUR_PASSWORD> http://localhost:8088/api/feeds
 curl -X DELETE -u <YOUR_USERNAME>:<YOUR_PASSWORD> http://localhost:8088/api/articles/<ARTICLE_ID>
 ```
 
-### Remove a Premise from an Issue (Event/Trend)
+### Remove a Member from an Issue (Event/Trend)
 ```bash
 curl -X DELETE -u <YOUR_USERNAME>:<YOUR_PASSWORD> \
      -H "Content-Type: application/json" \
      -d '{"id": "https://example.com/noisy-article"}' \
-     http://localhost:8088/api/issues/<ISSUE_ID>/premises
+     http://localhost:8088/api/issues/<ISSUE_ID>/members
 ```
 
 ---
@@ -63,7 +63,7 @@ If you are using an LLM agent, it will "see" these tools. Here is how they are s
 
 **Synthesize an Event (Transient Issue):**
 ```json
-// Tool: add_event (alias for forge_issue)
+// Tool: add_event (an Event made with create_issue)
 {
   "name": "Linux Kernel 6.13 Release",
   "description": "A summary of the latest kernel features based on these articles.",
@@ -91,7 +91,7 @@ The UI tests verify the frontend loads and the columns are visible.
 ```bash
 cd ui
 # Install browsers if running for the first time
-npx playwright install 
+npx playwright install
 
 # Run the tests
 yarnpkg playwright test
