@@ -239,6 +239,9 @@ def test_a_missing_record_is_removed_from_the_index(redis) -> None:
         ("embedding", ""),
         ("embedding", "AAAAAAA="),  # five bytes: not whole 32-bit floats
         ("published", "yesterday"),
+        ("published", 20261130),
+        ("publisher", {}),
+        ("publisher", None),
     ],
 )
 def test_a_record_with_a_damaged_field_is_skipped(redis, field, value) -> None:
@@ -254,7 +257,11 @@ def test_a_record_with_a_damaged_field_is_skipped(redis, field, value) -> None:
     loaded = event_store.load_window(SPACE, now=NOW)
 
     assert [a.id for a in loaded] == ["good"]
-    EventGroups().add(loaded)  # what is returned can always be grouped
+    groups = EventGroups()
+    groups.add(loaded)  # what is returned can always be grouped
+    assert groups.publishers("good") == {"yle.fi"}
+    # The damaged record is not read and logged again on the next read.
+    assert list(redis.sorted[f"events:window:{SPACE}"]) == ["good"]
 
 
 def test_a_record_without_words_is_an_article_without_words(redis) -> None:
@@ -267,3 +274,19 @@ def test_a_record_without_words_is_an_article_without_words(redis) -> None:
     redis.values[key] = json.dumps(record)
 
     assert event_store.load_window(SPACE, now=NOW)[0].words == {}
+
+
+def test_a_stored_time_without_an_offset_is_taken_as_utc(redis) -> None:
+    import json
+
+    event_store.save_article(SPACE, _article("a", source="yle.fi"), now=NOW)
+    event_store.save_article(SPACE, _article("b", source="hs.fi"), now=NOW)
+    key = f"events:article:{SPACE}:a"
+    record = json.loads(redis.values[key])
+    record["published"] = "2026-11-30T12:00:00"
+    redis.values[key] = json.dumps(record)
+
+    loaded = event_store.load_window(SPACE, now=NOW)
+
+    assert {a.id: a.published for a in loaded} == {"a": NOW, "b": NOW}
+    EventGroups().add(loaded)  # aware and naive times would not compare

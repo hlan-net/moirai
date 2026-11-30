@@ -71,6 +71,12 @@ def _utc(moment: datetime) -> datetime:
     return moment
 
 
+def _publisher(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("publisher is not text")
+    return value
+
+
 def _words(value: object) -> dict[str, float]:
     """The weighted words of a stored record, or ValueError if it is not that."""
     if value is None:
@@ -149,17 +155,18 @@ def load_window(userspace: str, now: Optional[datetime] = None) -> list[Article]
             articles.append(
                 Article(
                     id=article_id,
-                    published=datetime.fromisoformat(data["published"]),
-                    publisher=data["publisher"],
+                    published=_utc(datetime.fromisoformat(data["published"])),
+                    publisher=_publisher(data["publisher"]),
                     embedding=_unpack(data["embedding"]),
                     words=_words(data.get("words")),
                 )
             )
         except (ValueError, KeyError, TypeError, struct.error) as exc:
+            missing.append(article_id)  # do not read and log it again
             logger.warning("Skipping a damaged grouping record %s: %s", article_id, exc)
     if missing:
         # The index has no lifetime of its own; without this it would keep
-        # the ids of evicted records until their scores age out.
+        # the ids of evicted or damaged records until their scores age out.
         try:
             client.zrem(_window_key(userspace), *missing)
         except Exception as exc:
