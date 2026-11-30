@@ -4,7 +4,15 @@ from typing import Any, Optional
 from ..core import mcp, auth_required, resolve_userspace, validate_userspace
 from ..db import db_request
 from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
-from api.issue_fields import KIND, KIND_EVENT, KIND_TREND, MEMBERS, TITLE, kind_of
+from api.issue_fields import (
+    KIND,
+    KIND_EVENT,
+    KIND_TREND,
+    MEMBERS,
+    TITLE,
+    kind_of,
+    rename_issue,
+)
 from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
@@ -125,7 +133,8 @@ def _search_issues_internal(
         if resp.status_code != 200:
             return internal_error(message=f"Search failed: {resp.text}").to_dict()
 
-        docs = resp.json().get("docs", [])
+        # With the new names even if not yet renamed in the database (#408).
+        docs = [rename_issue(d) or d for d in resp.json().get("docs", [])]
 
         results = []
         for doc in docs:

@@ -272,7 +272,7 @@ def _list_issues_internal(
                 CLOSED_AT: doc.get(CLOSED_AT),
                 "public": doc.get("public", False),
             }
-            for doc in res.json().get("docs", [])
+            for doc in (rename_issue(d) or d for d in res.json().get("docs", []))
         ]
 
         filters_desc = [f"{k}={v}" for k, v in ((KIND, kind), ("status", status)) if v]

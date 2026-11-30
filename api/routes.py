@@ -764,7 +764,8 @@ def _all_issues(selector: dict) -> list[dict]:
             limit=ISSUE_LIST_PAGE,
             raise_on_error=True,
         )
-        issues.extend(page)
+        # With the new names even if not yet renamed in the database (#408).
+        issues.extend(rename_issue(doc) or doc for doc in page)
         if len(page) < ISSUE_LIST_PAGE:
             return issues
         after = page[-1]["_id"]
@@ -1556,7 +1557,10 @@ def search_issues_endpoint():
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
 
-    issues = query_couchdb("issues", selector=selector, limit=limit)
+    issues = [
+        rename_issue(doc) or doc
+        for doc in query_couchdb("issues", selector=selector, limit=limit)
+    ]
 
     results = []
     for issue in issues:

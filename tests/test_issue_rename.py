@@ -5,10 +5,16 @@ of type ``message``), ``born_at``, ``passed_at``, ``longevity`` and the status
 ``eternal``. Start-up rewrites it to the new names, once.
 """
 
+import os
 from unittest.mock import MagicMock, patch
 
-from api.issue_fields import OLD_NAMES_SELECTOR, kind_of, rename_issue
-from tasks import cleanup_task, init
+os.environ.setdefault("ADMIN_PASSWORD", "test_password")
+os.environ.setdefault(
+    "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
+)
+
+from api.issue_fields import OLD_NAMES_SELECTOR, kind_of, rename_issue  # noqa: E402
+from tasks import cleanup_task, init  # noqa: E402
 
 OLD = {
     "_id": "i1",
@@ -279,3 +285,102 @@ def test_the_api_removes_a_member_of_an_issue_not_yet_renamed() -> None:
     doc = write.call_args.args[2]
     assert "premises" not in doc and "logos" not in doc
     assert [m["id"] for m in doc["members"]] == ["https://a.example/2", "ev-1"]
+
+
+# --- the readers that see an Issue not yet renamed (#408) ------------------------
+
+OLD_EVENT = {
+    "_id": "ev-1",
+    "_rev": "3-a",
+    "type": "issue",
+    "userspace": USERSPACE,
+    "origin": "event_group",
+    "logos": "Storm",
+    "description": "",
+    "premises": [{"type": "message", "id": "https://a.example/1"}],
+    "longevity": "transient",
+    "status": "active",
+    "public": False,
+    "born_at": "2026-11-29T00:00:00+00:00",
+    "event": {
+        "logos": "Storm",
+        "articles": [{"id": "a1", "link": "https://a.example/1"}],
+        "last_published": "2026-11-29T08:00:00+00:00",
+    },
+}
+
+
+def test_the_grouping_reads_an_event_not_yet_renamed_with_the_new_names() -> None:
+    from tasks.event_issues import CouchIssues, is_untouched
+
+    with patch("tasks.event_issues.query_couchdb", return_value=[dict(OLD_EVENT)]):
+        (found,) = CouchIssues().find(USERSPACE, init.datetime.datetime(2026, 11, 1))
+
+    assert found["title"] == found["event"]["title"] == "Storm"
+    assert is_untouched(found)
+
+
+def test_the_grouping_keeps_the_title_of_an_event_not_yet_renamed() -> None:
+    """Its update writes the Event back whole, with the new names."""
+    from tasks.event_issues import CouchIssues
+
+    def add_one(latest: dict) -> dict:
+        members = latest["members"] + [{"type": "article", "id": "https://b.x/2"}]
+        return {"members": members, "event": {**latest["event"]}}
+
+    with (
+        patch("tasks.event_issues.fetch_from_couchdb", return_value=dict(OLD_EVENT)),
+        patch("tasks.event_issues.update_couchdb_doc", return_value=True) as write,
+    ):
+        assert CouchIssues().update("ev-1", add_one)
+
+    doc = write.call_args.args[2]
+    assert doc["_rev"] == "3-a"
+    assert doc["title"] == doc["event"]["title"] == "Storm"
+    assert [m["id"] for m in doc["members"]] == ["https://a.example/1", "https://b.x/2"]
+    assert not {"logos", "premises", "longevity", "born_at"} & set(doc)
+    assert "logos" not in doc["event"]
+
+
+def test_the_issue_list_answers_with_the_new_names() -> None:
+    import os
+
+    os.environ.setdefault(
+        "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
+    )
+    from main import app
+
+    with (
+        patch("api.routes.check_public_read_access", return_value=True),
+        patch("api.routes.query_couchdb", return_value=[dict(OLD)]),
+    ):
+        listed = app.test_client().get("/api/issues").get_json()
+
+    (issue,) = listed
+    assert (issue["title"], issue["kind"], issue["status"]) == (
+        "Storm",
+        "trend",
+        "closed",
+    )
+    assert "logos" not in issue
+
+
+def test_each_round_of_the_scheduler_loop_renames() -> None:
+    from tasks import scheduler
+
+    class Stop(Exception):
+        pass
+
+    with (
+        patch.object(scheduler, "get_dynamic_interval", return_value=600),
+        patch.object(scheduler, "add_scheduler_log"),
+        patch.object(scheduler, "_process_feeds", return_value={}),
+        patch.object(scheduler, "rename_issue_fields") as rename,
+        patch.object(scheduler.time, "sleep", side_effect=Stop),
+    ):
+        try:
+            scheduler.scheduler_loop(600)
+        except Stop:
+            pass
+
+    rename.assert_called_once_with()
