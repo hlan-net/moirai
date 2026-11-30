@@ -21,6 +21,10 @@ updates:
       # google-genai lifts the cap.
       - dependency-name: tenacity
         versions: [">=9.2"]
+      # atproto requires httpx<0.29 (as of atproto 0.0.75); a bump past it
+      # makes the requirements unresolvable. Drop this when atproto lifts the cap.
+      - dependency-name: httpx
+        versions: [">=0.29"]
     # Group minor/patch updates into a single PR to reduce noise
     groups:
       opentelemetry:
