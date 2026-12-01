@@ -118,8 +118,8 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:-username}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:-super_secret_test_key_that_is_at_least_32_chars_long}
-      - COUCHDB_USER=admin # Explicitly set COUCHDB_USER for create_dbs.sh
-      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD must be set} # Explicitly set COUCHDB_PASSWORD for create_dbs.sh
+      - COUCHDB_USER=admin
+      - COUCHDB_PASSWORD=${COUCHDB_PASSWORD:?COUCHDB_PASSWORD must be set}
       - REDIS_HOST=redis # Added Redis host
       - REDIS_PORT=6379 # Added Redis port
       - REDIS_PASSWORD=${REDIS_PASSWORD:?REDIS_PASSWORD must be set} # Added Redis password

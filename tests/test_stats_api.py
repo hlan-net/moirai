@@ -32,21 +32,3 @@ def test_stats_endpoint_data():
     assert "feeds" in data
     assert "health" in data["feeds"]
     assert "total" in data["feeds"]
-
-
-if __name__ == "__main__":
-    # Manual test run
-    print(f"Testing Stats API at {BASE_URL}/api/stats...")
-    try:
-        res = requests.get(
-            f"{BASE_URL}/api/stats", auth=(ADMIN_USERNAME, ADMIN_PASSWORD)
-        )
-        if res.status_code == 200:
-            print("SUCCESS: Stats API returned data:")
-            import json
-
-            print(json.dumps(res.json(), indent=2))
-        else:
-            print(f"FAILED: {res.status_code} {res.text}")
-    except Exception as e:
-        print(f"Error connecting to API: {e}")

@@ -30,7 +30,3 @@ class TestArticleProcessor(unittest.TestCase):
         self.assertEqual(articles[0]["title"], "Test Article")
         self.assertEqual(articles[0]["link"], "http://example.com/article")
         self.assertEqual(articles[0]["summary"], "This is a summary.")
-
-
-if __name__ == "__main__":
-    unittest.main()

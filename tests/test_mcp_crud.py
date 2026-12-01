@@ -211,9 +211,3 @@ async def test_crud_flow():
             parsed = _parse_response(res)
             _assert_success(parsed, "delete_trend")
             print(f"Result: {parsed['message']}")
-
-
-if __name__ == "__main__":
-    import asyncio
-
-    asyncio.run(test_crud_flow())

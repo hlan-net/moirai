@@ -100,19 +100,3 @@ def test_mythology_endpoint_rate_limited():
     res = requests.get(f"{BASE_URL}/api/mythology")
     assert res.status_code == 200
     # If rate limited, we'd get 429 - but we shouldn't hit it with one request
-
-
-if __name__ == "__main__":
-    # Manual test run
-    print(f"Testing Mythology API at {BASE_URL}/api/mythology...")
-    try:
-        res = requests.get(f"{BASE_URL}/api/mythology")
-        if res.status_code == 200:
-            import json
-
-            print("SUCCESS: Mythology API returned data:")
-            print(json.dumps(res.json(), indent=2))
-        else:
-            print(f"FAILED: {res.status_code} {res.text}")
-    except Exception as e:
-        print(f"Error connecting to API: {e}")
