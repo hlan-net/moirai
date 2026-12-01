@@ -4,7 +4,6 @@ Requires MCP server to be running on localhost:8090.
 Run with: python tests/test_list_articles_integration.py
 """
 
-import asyncio
 import pytest
 from mcp.client.sse import sse_client
 from mcp import ClientSession
@@ -84,7 +83,3 @@ async def test_list_articles():
         import traceback
 
         traceback.print_exc()
-
-
-if __name__ == "__main__":
-    asyncio.run(test_list_articles())

@@ -179,7 +179,3 @@ class TestGeminiProvider(unittest.TestCase):
         # Item 2: User (Function Response)
         self.assertEqual(contents[2].role, "user")
         self.assertEqual(contents[2].parts[0].function_response.name, "get_weather")
-
-
-if __name__ == "__main__":
-    unittest.main()

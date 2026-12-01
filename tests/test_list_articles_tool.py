@@ -3,7 +3,6 @@ Test for the list_articles MCP tool.
 This test mocks the database to verify the tool's logic.
 """
 
-import pytest
 from unittest.mock import Mock
 
 
@@ -136,7 +135,3 @@ def test_list_articles_filter_by_feed():
     # Should only have one article
     assert len(articles) == 1
     assert articles[0]["title"] == "Feed A Article"
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])

@@ -149,7 +149,3 @@ class TestChatRoutesHelpers(unittest.TestCase):
         text = self.chat_routes._format_agent_error_message("openai", None, messages)
         self.assertTrue(text.startswith("Agent Error:"))
         self.assertIn("ValueError: bad schema", text)
-
-
-if __name__ == "__main__":
-    unittest.main()
