@@ -325,7 +325,7 @@ def chat_client():
         {"_id": "s-new", "created_at": "2026-11-20T10:00:00+00:00"},
     ]
     # Patch the namespace of the view the app actually serves, not the module
-    # attribute: a reload of api.chat_routes (tests/test_chat_routes_refactor.py)
+    # attribute: a reload of api.chat_routes (tests/test_chat_routes_helpers.py)
     # must not be able to separate the two.
     view = next(
         fn

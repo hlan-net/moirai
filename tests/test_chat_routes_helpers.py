@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
 
-class TestChatRoutesRefactor(unittest.TestCase):
+class TestChatRoutesHelpers(unittest.TestCase):
     def setUp(self):
         # Patch sys.modules to mock dependencies dynamically
         self.modules_patcher = patch.dict(

@@ -81,7 +81,6 @@ RUN chown -R root:appuser /app && \
     chmod -R 550 /app && \
     chmod -R 700 /app/feeds && \
     chmod -R 770 /app/ui/dist && \
-    chmod +x /app/create_dbs.sh && \
     # /tmp must stay world-writable with the sticky bit for the non-root user;
     # the base image ships it that way, so assert it instead of re-granting it.
     test "$(stat -c %a /tmp)" = "1777" && \

@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### 1.0 cleanup: dead files, manual test scripts and unused requirements (#423)
+The first part of the cleanup before 1.0.0 (#427) removes what nothing used. `create_dbs.sh` said of itself that it would be removed in v0.5.0; `init_db.py` has been the one place that creates the databases since then, and the MCP server of the Helm chart now starts with it, as the one in Docker Compose already did. `build.sh`, `check_balance.py`, `helm/values-dev-internal.yaml`, `EXAMPLES.md` (it described HTTP Basic Auth) and the Vite template logo are gone. So are the scripts in `tests/` that were run by hand against a local stack, and the test that fetched a feed from the internet during the unit test run. Three test files named after a finished fix or after the Playwright sample are renamed for what they test.
+
+`schedule`, `python-dateutil`, `starlette-prometheus`, `google-auth-oauthlib` and `msal` are no longer installed: nothing imports them and no other package needs them. `websockets` and `cryptography` stay, with a comment saying what needs them.
+
+**Upgrade note:** a Helm values file that overrides `mcpServer.command` with `/app/create_dbs.sh && ...` has to change it to `python init_db.py && ...`; the script is no longer in the image.
+
 ### Issues: plain names for their fields (#408)
 An Issue's fields had names from rhetoric and mythology that hid what they hold, and one of them was wrong for it: a member of type `message` was an article, and in #407 that cost an Event its place in the stream. They are now plain words, in the stored documents, the REST API, the UI and the MCP tools: `logos` → `title`, `premises` → `members`, a member of type `message` → `article`, `born_at` / `passed_at` → `created_at` / `closed_at`, the status `eternal` → `closed`, and `longevity` with `transient`, `temporal` and `epic` → `kind` with `event`, `trend` and `epic`. The names live in `api/issue_fields.py`.
 

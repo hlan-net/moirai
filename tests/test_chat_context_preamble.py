@@ -1,16 +1,8 @@
+"""The context preamble of a conversation about an article or an Issue.
+
+An article context tells the model to use add_event with the article's id
+(and not create_issue, which needs members); an Issue context does not.
 """
-Test for the Issue Raise Wizard fix (Bug: Missing premises parameter, now members).
-
-Verifies that:
-1. Context preamble for articles includes add_event instruction
-2. Article ID is passed to the context
-3. Agent is guided away from create_issue toward add_event
-"""
-
-import sys
-import os
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.chat_routes import _build_article_context_lines, _build_context_preamble
 
@@ -34,7 +26,6 @@ def test_article_context_includes_add_event_instruction():
     assert "add_event" in context_text, "add_event tool not mentioned in context"
     assert "article-123" in context_text, "Article ID not included in context"
     assert "article_links" in context_text, "article_links parameter not mentioned"
-    print("✓ Article context includes add_event instruction")
 
 
 def test_context_preamble_includes_issue_creation_guidance():
@@ -64,11 +55,10 @@ def test_context_preamble_includes_issue_creation_guidance():
         "Use the add_event tool" in preamble
     ), "Clear instruction for add_event missing"
     assert "article_links" in preamble, "article_links parameter not mentioned"
-    print("✓ Context preamble includes issue creation guidance")
 
 
 def test_context_preamble_for_non_article_unchanged():
-    """Test that non-article context is not affected."""
+    """An Issue context carries no add_event guidance."""
     context = {
         "type": "issue",
         "entity_id": "issue-123",
@@ -91,37 +81,3 @@ def test_context_preamble_for_non_article_unchanged():
     assert (
         "Create a new Issue" not in preamble.lower() or "contextual chat" in preamble
     ), "Issue context should not repeat issue creation instructions"
-    print("✓ Non-article context unaffected by fix")
-
-
-def test_add_event_works_with_article_id():
-    """Test that add_event (the alias) works correctly."""
-
-    # Mock article links as they would come from add_event
-    article_links = ["article-789", "article-790"]
-    members = [{"type": "article", "id": link} for link in article_links]
-
-    # Verify members structure is correct
-    assert len(members) == 2
-    assert all(p["type"] == "article" for p in members)
-    assert members[0]["id"] == "article-789"
-    assert members[1]["id"] == "article-790"
-    print("✓ add_event creates correct members structure")
-
-
-if __name__ == "__main__":
-    try:
-        test_article_context_includes_add_event_instruction()
-        test_context_preamble_includes_issue_creation_guidance()
-        test_context_preamble_for_non_article_unchanged()
-        test_add_event_works_with_article_id()
-        print("\n✅ All Issue Raise Wizard fix tests passed!")
-    except AssertionError as e:
-        print(f"\n❌ Test failed: {e}")
-        sys.exit(1)
-    except Exception as e:
-        print(f"\n❌ Unexpected error: {e}")
-        import traceback
-
-        traceback.print_exc()
-        sys.exit(1)
