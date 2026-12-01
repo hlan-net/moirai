@@ -36,38 +36,65 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the latest release and the full history.
 
 ## 🎯 Current priorities
 
-Since v0.12.0 the UI is the Stream page, Login and Settings (#375). The views that were removed keep their backend, and their functions return selectively as parts of the Stream page. The work order is **"bring functions back to the Stream, finish what we started, fix the boring stuff, defer the moonshots"**:
+The production instance is close to what its owner uses every day, so the next goal is **v1.0.0**. Here 1.0 means that the REST API, the MCP tools and the stored data model are stable, and that the instance can be used daily without surprises. The work order:
 
-1. **The Stream as the whole UI** — return the functions of the removed views as parts of the Stream page (#376 to #379).
-2. **Finish observability & intervention** — give the v0.8.0 backend a place in the reduced UI, ship operational metrics + alerts.
-3. **Foundation** — security hardening and deployment UX. Overdue.
-4. **Agentic autonomy (deferred)** — Plan-Execute-Reflect, persistent agent memory. Last.
+1. **v0.13.0**: release what is on `main` now, together with the userspace check of the MCP tools (#399).
+2. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches.
+3. **After 1.0**: trends, more MCP tools, sharing, then visible agents and the foundation work below.
+4. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
 
 ---
 
-## 🚀 Next up: The Stream as the whole UI
+## 🚀 Next up: v0.13.0
 
-**Focus:** What the removed views did comes back where the reader already is, one function at a time, each when it has a place on the Stream page.
+**Focus:** Release the work since v0.12.1 and close the userspace gap of the MCP tools before the instance is used more widely.
 
 | Issue | What | Status |
 |---|---|---|
-| #376 | **Side column** for a conversation about an article, or for an event or a trend, beside the stream | Shipped in v0.12.1 |
-| #377 | **Search** from the Stream page, for a logged-in reader | Shipped in v0.12.1 |
-| #378 | **A flag on an article whose story is covered by several sources**: it opens the side column with the story's articles as links, and a conversation that knows their summaries and sources. Each article keeps its own row | Open |
-| #379 | **Share an article to Bluesky**, with the post text reviewed before sending | Open |
-| #309 | **Convergence feed**: an RSS output of subjects several sources pick up, alongside `stream.rss` | Idea, not scheduled |
-
-#378 and #309 need the same answer to "are these two articles the same story"; whatever decides it should serve both.
+| #387 | **Article search from an index**: a search for a rare word, or one that matches nothing, no longer reads the whole articles database (in production 19 to 33 s before, 4 to 6 s measured with the index) | On `main`; time after rollout to be recorded |
+| #394 | **The cleanup deletes articles by `ARTICLE_EXPIRATION_DAYS`** | On `main` |
+| #410 | **The stream answers without Redis**, and every workload that ingests has it | On `main` |
+| #391 | **The side column scrolls as one area** | On `main` |
+| #378 | **Event groups**: articles about one event from several publishers become an Issue, with a flag and its sources on the Stream page. Released **switched off** (`EVENT_EMBEDDING_ENABLED`) | On `main`, off by default |
+| #408 | **Plain names for the Issue fields** (`title`, `members`, `kind`, `created_at`, `closed_at`, `closed`). The old names are still accepted for this one release | On `main` |
+| #399 | **MCP tools check the userspace**: a tool refuses a userspace the caller may not use, by the rule the REST API already has (`can_access_userspace`: everyone may use the deployment's userspace, others only their owner and admins). The same check for `POST /api/agents`, and `POST /api/issues` stores the deployment's userspace instead of the user's own | Open |
+| — | **CHANGELOG** brought up to date (the event groups section predates the flag and the new names) with upgrade notes | Open |
 
 ---
 
-## 🔭 After that: Visible Agents
+## 🏁 Then: v1.0.0
 
-> This was planned as v0.9.0. The v0.9–v0.12 releases shipped other work (see "What's shipped"), so it is not yet assigned to a version.
+**Focus:** Stable contracts and a reader that can be relied on every day.
+
+| Issue | What | Status |
+|---|---|---|
+| #408 | **Remove the old Issue names**: the MCP tools `forge_issue`, `measure_issue` and `seal_issue`, `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py`. 1.0 is the last break of compatibility before the contracts are frozen | Planned |
+| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured; an automatic Event can be kept as one's own from the side column (the last acceptance criterion). Then #378 is closed | Planned |
+| #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | Open |
+| #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | Open |
+| #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | Open |
+| — | **Documentation for 1.0**: README, installation and Helm values, and which interfaces are stable (the REST API and the MCP tools) | Planned |
+
+---
+
+## 🔭 After 1.0
+
+| Issue | What |
+|---|---|
+| #393 | **Trends**: link event groups into long-term subjects |
+| #398 | **MCP tools for exploring event groups and trends** |
+| #379 | **Share an article to Bluesky**, with the post text reviewed before sending |
+| #309 | **Convergence feed**: an RSS output of subjects several sources pick up, alongside `stream.rss` (idea, not scheduled) |
+
+#378 and #309 need the same answer to "are these two articles the same story"; whatever decides it should serve both.
+
+### Visible Agents
+
+> This was planned as v0.9.0. The v0.9–v0.12 releases shipped other work (see "What's shipped"), and it now comes after 1.0.
 
 **Focus:** Make the v0.8.0 agent observability/intervention work usable by the human in the loop, and surface platform health to the operator.
 
-### Track 1 — Observability & Intervention UI
+#### Track 1 — Observability & Intervention UI
 See [`docs/observability-intervention-ui.md`](docs/observability-intervention-ui.md) for the conceptual treatment. That document describes separate `/sessions` and `/approvals` pages. A Sessions list and session detail shipped in v0.8.2 and were removed with the other views in #375, so the shape below has to be decided again as parts of the Stream page or Settings before it is built.
 
 - **Sessions list** — recent agent and chat sessions for the active userspace.
@@ -76,7 +103,7 @@ See [`docs/observability-intervention-ui.md`](docs/observability-intervention-ui
 
 No backend changes — every endpoint is already in place from v0.8.0.
 
-### Track 2 — Metrics & Alerting
+#### Track 2 — Metrics & Alerting
 See [`docs/metrics-and-alerting.md`](docs/metrics-and-alerting.md) for full conceptual treatment.
 
 - **Moirai-specific Prometheus metrics** — `moirai_articles_ingested_total`, `moirai_articles_per_issue_total`, `moirai_agent_sessions_*`, `moirai_agent_tool_call_latency_seconds`, `moirai_approvals_*`. Labels include `feed_id`, `issue_id`, `agent_id`, `userspace`.
@@ -92,11 +119,11 @@ See [`docs/metrics-and-alerting.md`](docs/metrics-and-alerting.md) for full conc
 ### Foundation Hardening (unscheduled; originally pencilled in as v0.10.0)
 **Focus:** Security and deployment ergonomics. Not glamorous, overdue.
 
-- **[Security Hardening](docs/security-enhancements.md):** JWT session model, Role-Based Access Control (RBAC), server-side userspace isolation.
+- **[Security Hardening](docs/security-enhancements.md):** JWT session model, Role-Based Access Control (RBAC), server-side userspace isolation. The userspace check of the MCP tools and of agent creation comes first, in v0.13.0 (#399); rights per tool are needed before the MCP server is opened to clients outside the cluster.
 - **Deployment UX:** Reduce the operator overhead of running Moirai in varied environments. No design document yet.
 
-### v1.0.0 (deferred): Agent Autonomy
-**Focus:** The speculative agentic bets — explicitly last in the priority order.
+### Agent Autonomy (deferred, after 1.0)
+**Focus:** The speculative agentic bets — explicitly last in the priority order. This was pencilled in as v1.0.0; 1.0 now means stable contracts and a daily reader instead.
 
 - **[Agentic Infrastructure](docs/agentic-improvements.md):** Plan-Execute-Reflect loops, persistent agent memory.
 
