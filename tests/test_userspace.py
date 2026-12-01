@@ -178,3 +178,41 @@ class TestCanAccessUserspace:
             "api.userspace_ops.fetch_from_couchdb", return_value=None
         ):
             assert not can_access_userspace(DEFAULT_UUID, "someone", "user")
+
+
+class TestDropStoredLlmConfig:
+    def test_removes_the_block_and_leaves_other_documents(self):
+        docs = [
+            {"_id": "_design/x"},
+            {"_id": "a", "_rev": "1-a", "name": "A", "llm_config": {"k": "secret"}},
+            {"_id": "b", "_rev": "1-b", "name": "B"},
+        ]
+        with patch("api.userspace_ops.fetch_from_couchdb", return_value=docs), patch(
+            "api.userspace_ops.update_couchdb_doc", return_value=True
+        ) as update:
+            from api.userspace_ops import drop_stored_llm_config
+
+            assert drop_stored_llm_config() == 1
+
+        update.assert_called_once_with(
+            "userspaces", "a", {"_id": "a", "_rev": "1-a", "name": "A"}
+        )
+
+
+class TestUserspaceResponse:
+    def test_secrets_are_not_returned(self):
+        from api.userspace_routes import _public
+
+        shown = _public(
+            {
+                "_id": "a",
+                "name": "A",
+                "llm_config": {"openai_api_key": "sk-x"},
+                "bluesky_handle": "me.bsky.social",
+                "bluesky_app_password": "pw",
+            }
+        )
+        assert "llm_config" not in shown
+        assert "bluesky_app_password" not in shown
+        assert shown["bluesky_configured"] is True
+        assert shown["bluesky_handle"] == "me.bsky.social"

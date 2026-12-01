@@ -452,7 +452,7 @@ def migrate_userspaces():
     Uses _all_docs with pagination to handle any number of users without a
     hardcoded limit.
     """
-    from api.userspace_ops import ensure_user_userspace
+    from api.userspace_ops import drop_stored_llm_config, ensure_user_userspace
 
     migrated = 0
     batch_size = 200
@@ -484,6 +484,10 @@ def migrate_userspaces():
             logger.info(
                 "Userspace migration: all users already have userspace documents."
             )
+
+        dropped = drop_stored_llm_config()
+        if dropped:
+            logger.info("Removed llm_config from %d userspace document(s).", dropped)
     except Exception as exc:
         logger.error("migrate_userspaces: unexpected error: %s", exc)
 

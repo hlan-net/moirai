@@ -12,7 +12,7 @@ import os
 import uuid
 from typing import Optional
 
-from api.db import fetch_from_couchdb, store_to_couchdb
+from api.db import fetch_from_couchdb, store_to_couchdb, update_couchdb_doc
 from api.llm.catalog import configured_models, default_entry
 
 logger = logging.getLogger(__name__)
@@ -99,6 +99,27 @@ def can_access_userspace(
         return True
     doc = get_userspace(userspace_id)
     return bool(doc) and doc.get("owner_user_id") == user_id
+
+
+def drop_stored_llm_config() -> int:
+    """Remove the ``llm_config`` block from every userspace document.
+
+    Up to 0.13 a userspace carried its own LLM configuration, API keys
+    included. Nothing reads it any more (#424), so it is not kept. Safe to run
+    at every start: a document without the block is left alone. Returns the
+    number of documents changed.
+    """
+    changed = 0
+    for doc in fetch_from_couchdb(USERSPACES_DB) or []:
+        if doc.get("_id", "").startswith("_design/") or "llm_config" not in doc:
+            continue
+        doc = dict(doc)
+        del doc["llm_config"]
+        if update_couchdb_doc(USERSPACES_DB, doc["_id"], doc):
+            changed += 1
+        else:
+            logger.error("Could not remove llm_config from userspace %s", doc["_id"])
+    return changed
 
 
 def ensure_user_userspace(user_doc: dict) -> bool:

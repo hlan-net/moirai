@@ -17,6 +17,7 @@ Part of the cleanup before 1.0.0 (#427). Three transitions that finished long ag
 - List every purpose the deployment uses (`annotation`, `chat`, `event_synthesis`, `social_export`) in the Helm `llm.purposes`, or check that the environment default serves it. A purpose that came from a userspace's `llm_config` now comes from the environment default.
 - MCP clients: the tool `migrate_agent_configs_userspace` no longer exists.
 - `POST` and `PATCH /api/userspaces` ignore an `llm_config` field.
+- At startup the `llm_config` block, API keys included, is removed from every userspace document. The userspace routes no longer return it, nor the Bluesky app password (they say `bluesky_configured` instead).
 
 ### Issues: plain names for their fields (#408)
 An Issue's fields had names from rhetoric and mythology that hid what they hold, and one of them was wrong for it: a member of type `message` was an article, and in #407 that cost an Event its place in the stream. They are now plain words, in the stored documents, the REST API, the UI and the MCP tools: `logos` → `title`, `premises` → `members`, a member of type `message` → `article`, `born_at` / `passed_at` → `created_at` / `closed_at`, the status `eternal` → `closed`, and `longevity` with `transient`, `temporal` and `epic` → `kind` with `event`, `trend` and `epic`. The names live in `api/issue_fields.py`.

@@ -142,8 +142,8 @@ Return what changed:
 return success(
     data={
         "issue_id": issue_id,
-        "updated_fields": ["longevity", "description"],
-        "longevity": new_longevity
+        "updated_fields": ["kind", "description"],
+        "kind": new_kind
     },
     message="Issue updated successfully"
 ).to_dict()

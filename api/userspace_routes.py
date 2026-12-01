@@ -25,6 +25,21 @@ from api.extensions import limiter
 from api.userspace_ops import USERSPACES_DB, get_userspace
 from api.validation import UserspaceCreateRequest, UserspaceUpdateRequest
 
+# Fields of a userspace document that are never sent back: the Bluesky app
+# password, and the LLM configuration (with API keys) a userspace carried up
+# to 0.13.
+_SECRET_FIELDS = ("bluesky_app_password", "llm_config")
+
+
+def _public(doc: dict) -> dict:
+    """*doc* without its secrets, saying whether Bluesky is configured."""
+    shown = {k: v for k, v in doc.items() if k not in _SECRET_FIELDS}
+    shown["bluesky_configured"] = bool(
+        doc.get("bluesky_handle") and doc.get("bluesky_app_password")
+    )
+    return shown
+
+
 logger = logging.getLogger(__name__)
 
 userspace_blueprint = Blueprint("userspaces", __name__)
@@ -65,7 +80,7 @@ def create_userspace():
         return jsonify({"error": "Failed to create userspace"}), 500
 
     created = fetch_from_couchdb(USERSPACES_DB, doc["_id"])
-    return jsonify(created), 201
+    return jsonify(_public(created or {})), 201
 
 
 @userspace_blueprint.route("/userspaces/<userspace_id>", methods=["GET"])
@@ -76,7 +91,7 @@ def get_userspace_route(userspace_id: str):
     if not doc:
         abort(404, description=ERROR_NOT_FOUND)
     _check_ownership(doc)
-    return jsonify(doc)
+    return jsonify(_public(doc))
 
 
 @userspace_blueprint.route("/userspaces/<userspace_id>", methods=["PATCH"])
@@ -108,7 +123,7 @@ def update_userspace(userspace_id: str):
         return jsonify({"error": "Failed to update userspace"}), 500
 
     updated = get_userspace(userspace_id)
-    return jsonify(updated)
+    return jsonify(_public(updated or {}))
 
 
 @userspace_blueprint.route("/userspaces/<userspace_id>", methods=["DELETE"])
