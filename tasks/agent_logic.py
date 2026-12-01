@@ -375,11 +375,15 @@ def add_articles_to_event(
         for m in event_doc.get("members", [])
     }
 
-    # Only offer articles not already members; a member names its article by link
+    # Only offer articles not already members. A member names its article by
+    # link; Events this agent made before #425 name them by document id.
     candidates = [
         a
         for a in new_articles
-        if a.get("_id") and a.get("link") and a["link"] not in existing_ids
+        if a.get("_id")
+        and a.get("link")
+        and a["link"] not in existing_ids
+        and a["_id"] not in existing_ids
     ]
     if not candidates:
         logger.info(

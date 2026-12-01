@@ -32,9 +32,10 @@ The core abstraction is the **Hourglass**: articles are grains of sand (raw sign
 - **Port:** `8090`
 - **Transport:** SSE (Server-Sent Events)
 - **Role:** Exposes tools for LLM agents to interact with the system.
-- **Security:** Namespace (userspace GUID) required on all data tools.
+- **Security:** Every data tool takes a userspace (UUID) and refuses one the caller may not use (#399).
 - **Tools:**
-  - `add_feed`, `read_feed`, `list_feeds`, `list_articles` — ingestion & collection
+  - `add_feed`, `read_feed`, `list_feeds`, `delete_feed`, `update_feed_category` — feeds
+  - `search_articles`, `get_recent_articles` — articles
   - `create_issue` — create a new Issue from observed signal (Clotho)
   - `update_issue` — change an Issue's kind or description, or add members (Lachesis)
   - `close_issue` — close an Issue that has passed (Atropos)

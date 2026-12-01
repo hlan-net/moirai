@@ -87,6 +87,20 @@ def test_members_already_in_the_event_are_not_offered():
     assert "[art1]" not in prompt
 
 
+def test_members_by_document_id_from_before_are_not_offered():
+    """Events made before #425 name their articles by document id."""
+    event = {"title": "Storm", "members": [{"type": "article", "id": "art1"}]}
+    client = _client({"status": "success", "data": event})
+    with patch.object(
+        agent_logic, "_call_llm", return_value='{"relevant_ids": ["art2"]}'
+    ) as llm:
+        agent_logic.add_articles_to_event(CONFIG, client, new_articles=ARTICLES)
+
+    prompt = llm.call_args.args[0]
+    assert "[art2]" in prompt
+    assert "[art1]" not in prompt
+
+
 def test_ids_the_llm_was_not_shown_are_not_added():
     event = {"title": "Storm", "members": [{"type": "article", "id": STORM}]}
     client = _client({"status": "success", "data": event})
