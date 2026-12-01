@@ -6,8 +6,6 @@ from ..db import db_request
 from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
 from api.issue_fields import (
     KIND,
-    KIND_EVENT,
-    KIND_TREND,
     MEMBERS,
     TITLE,
     kind_of,
@@ -350,51 +348,14 @@ def search_issues(
     kind: Optional[str] = None,
     limit: int = 50,
     include_automatic: bool = False,
-    longevity: Optional[str] = None,
 ) -> dict:
     """
     Search Issues by keyword in their title and description within a userspace.
 
-    kind narrows the search to "event", "trend", or "epic"; longevity is its
-    previous name, read the same and removed in a later release. The Events
-    that the event grouping made are left out unless include_automatic is true.
+    kind narrows the search to "event", "trend", or "epic". The Events that
+    the event grouping made are left out unless include_automatic is true.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    return _search_issues_internal(
-        query, userspace, kind or longevity, limit, include_automatic
-    )
-
-
-@mcp.tool()
-def search_events(
-    query: str, userspace: str = "", limit: int = 50, include_automatic: bool = False
-) -> dict:
-    """
-    (Alias for search_issues) Search events by keyword.
-
-    The Events that the event grouping made are left out unless
-    include_automatic is true.
-
-    Returns:
-        Standardized MCPResponse as dict.
-    """
-    return _search_issues_internal(
-        query,
-        userspace,
-        kind=KIND_EVENT,
-        limit=limit,
-        include_automatic=include_automatic,
-    )
-
-
-@mcp.tool()
-def search_trends(query: str, userspace: str = "", limit: int = 20) -> dict:
-    """
-    (Alias for search_issues) Search trends by keyword.
-
-    Returns:
-        Standardized MCPResponse as dict.
-    """
-    return _search_issues_internal(query, userspace, kind=KIND_TREND, limit=limit)
+    return _search_issues_internal(query, userspace, kind, limit, include_automatic)

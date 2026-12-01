@@ -10,7 +10,7 @@ from api.db import (
     delete_from_couchdb,
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
-from mcp_service.core import mcp, resolve_userspace, validate_userspace
+from mcp_service.core import experimental_tool, resolve_userspace, validate_userspace
 
 from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
@@ -24,7 +24,9 @@ from ..responses import (
 AGENT_CONFIGS_DB = "agent_configs"
 
 
-@mcp.tool(name="add_agent_config", description="Adds a new agent configuration.")
+@experimental_tool(
+    name="add_agent_config", description="Adds a new agent configuration."
+)
 def add_agent_config(
     userspace: str,
     name: str,
@@ -83,7 +85,7 @@ def add_agent_config(
         return internal_error(message="Failed to add agent configuration.").to_dict()
 
 
-@mcp.tool(
+@experimental_tool(
     name="get_agent_config", description="Retrieves an agent configuration by ID."
 )
 def get_agent_config(agent_id: str, userspace: str) -> dict:
@@ -107,7 +109,7 @@ def get_agent_config(agent_id: str, userspace: str) -> dict:
     return not_found_error("agent_config", agent_id).to_dict()
 
 
-@mcp.tool(
+@experimental_tool(
     name="list_agent_configs",
     description="Lists agent configurations filtered by userspace.",
 )
@@ -134,7 +136,7 @@ def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> d
     ).to_dict()
 
 
-@mcp.tool(
+@experimental_tool(
     name="update_agent_config", description="Updates an existing agent configuration."
 )
 def update_agent_config(
@@ -199,7 +201,9 @@ def update_agent_config(
         return internal_error(message="Failed to update agent configuration.").to_dict()
 
 
-@mcp.tool(name="delete_agent_config", description="Deletes an agent configuration.")
+@experimental_tool(
+    name="delete_agent_config", description="Deletes an agent configuration."
+)
 def delete_agent_config(agent_id: str, userspace: str) -> dict:
     """
     Deletes a specific agent configuration.

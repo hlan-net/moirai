@@ -6,6 +6,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### 1.0 cleanup: which interfaces are stable, and the alias tools go (#425)
+Part of the cleanup before 1.0.0 (#427). Since #375 much of the API has no user in this repository, and shipping it unmarked in 1.0 would have made it a promise. Every REST route and MCP tool now has a state, listed in [`docs/external-api.md`](docs/external-api.md#stability-in-10): **stable** (kept compatible from 1.0) or **experimental** (kept, but outside the promise). Stable are the routes the UI uses and the feed, Issue, article, staleness and annotation tools. Experimental are agents, sessions and approvals, `/api/userspaces`, `/api/mythology`, the `/mcp/*` routes, the Google and Entra logins, the user administration and agent configuration tools, and the routes no client in this repository calls (writing Issues, `/api/stats` and others). An experimental MCP tool says so in the first sentence of its description. A test keeps the list complete: a new route or tool without a state fails it.
+
+The twelve Event and Trend alias tools, `search_events` and `search_trends` are removed, and so are the previous names of the Issue tools (`forge_issue`, `measure_issue`, `seal_issue`) and the `longevity` parameter of `list_issues` and `search_issues` (#408). The agent logic and the chat's instructions for an article use `create_issue`, `read_issue` and `update_issue` with `kind`. The agents `create_event_from_articles` and `add_articles_to_event` gave an article as a member by its document id; they now give its link, as a member is defined, so their Events show beside their articles and keep them from expiring. Events they made before keep the ids.
+
+**Upgrade notes**
+- MCP clients: use the Issue tools with `kind` instead of the removed ones. `add_event` → `create_issue(kind="event", members=[{"type": "article", "id": ...}])`; `add_trend` → `create_issue(kind="trend", members=[{"type": "issue", "id": ...}])`; `list_events` / `list_trends` → `list_issues(kind=...)`; `read_*` / `get_*` → `read_issue`; `update_*` → `update_issue(add_members=...)`; `delete_*` → `delete_issue`; `search_events` / `search_trends` → `search_issues(kind=...)`; `forge_issue`, `measure_issue`, `seal_issue` → `create_issue`, `update_issue`, `close_issue`; `longevity=` → `kind=`.
+- An agent configuration whose `logic_module` is one of the built-in ones needs no change.
+
 ### 1.0 cleanup: the transition code is removed (#424)
 Part of the cleanup before 1.0.0 (#427). Three transitions that finished long ago kept code that carried old data and old callers across them. A read-only check of production (2026-12-01, in #424) found no data that still needs it.
 

@@ -25,6 +25,7 @@ from .db import (
 )
 from .auth import jwt_required
 from .db_constants import EVENT_GROUP_ORIGIN
+from .issue_fields import article_member
 from .userspace_ops import (
     can_access_userspace,
     get_default_userspace,
@@ -423,10 +424,14 @@ def _build_article_context_lines(entity_data):
         lines.append("Currently linked issues: none")
 
     # Instructions for issue creation from article
-    article_id = entity_data.get("_id", "")
-    if article_id:
+    # A member names its article by link; the side column sends the link as
+    # the _id too. Not cleaned: an escaped "&" would no longer match the link.
+    article_link = str(entity_data.get("link") or entity_data.get("_id") or "")
+    if article_link:
         lines.append(
-            f"To create an Issue from this article, use the add_event tool with article_links=['{article_id}']"
+            "To create an Issue from this article, use the create_issue tool with "
+            # repr quotes the link, an apostrophe in it included.
+            f"kind='event' and members=[{article_member(article_link)!r}]"
         )
 
     return lines
@@ -620,8 +625,8 @@ def _build_context_preamble(context, event=None):
     if context_type == "article":
         lines.append(
             "You already have the full article context above. "
-            "If asked to create an Issue from this article: Use the add_event tool (not create_issue). "
-            "Use the Context entity_id value above as the article_links parameter. "
+            "If asked to create an Issue from this article: use the create_issue tool with kind 'event', "
+            "and give the article as its one member: {'type': 'article', 'id': <the Context entity_id above>}. "
             "Generate an appropriate name and description yourself from the article title and summary — "
             "do NOT ask the user for a name, title, or description. "
             "Do NOT ask the user for the article URL, title, or ID — it is already in this context. "

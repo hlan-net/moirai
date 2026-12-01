@@ -27,8 +27,8 @@ from api.db_constants import (  # noqa: E402
     without_automatic_events,
 )
 from main import app  # noqa: E402
-from mcp_service.tools.issues import list_events, list_issues  # noqa: E402
-from mcp_service.tools.search import search_events, search_issues  # noqa: E402
+from mcp_service.tools.issues import list_issues  # noqa: E402
+from mcp_service.tools.search import search_issues  # noqa: E402
 from tasks import event_issues  # noqa: E402
 
 USERSPACE = "00000000-0000-0000-0000-000000000000"
@@ -262,9 +262,8 @@ def tool_selector():
     [
         (list_issues, {}),
         (list_issues, {"kind": "event", "status": "active"}),
-        (list_events, {}),
         (search_issues, {"query": "storm"}),
-        (search_events, {"query": "storm"}),
+        (search_issues, {"query": "storm", "kind": "event"}),
     ],
 )
 def test_a_tool_leaves_automatic_events_out(tool_selector, tool, kwargs) -> None:
@@ -275,9 +274,9 @@ def test_a_tool_leaves_automatic_events_out(tool_selector, tool, kwargs) -> None
     ("tool", "kwargs"),
     [
         (list_issues, {}),
-        (list_events, {}),
+        (list_issues, {"kind": "event"}),
         (search_issues, {"query": "storm"}),
-        (search_events, {"query": "storm"}),
+        (search_issues, {"query": "storm", "kind": "event"}),
     ],
 )
 def test_a_tool_shows_them_when_asked(tool_selector, tool, kwargs) -> None:
@@ -286,9 +285,9 @@ def test_a_tool_shows_them_when_asked(tool_selector, tool, kwargs) -> None:
     assert not _mentions_origin(selector)
 
 
-def test_the_event_tools_still_ask_for_events_only(tool_selector) -> None:
-    listed = tool_selector(list_events)
-    searched = tool_selector(search_events, query="storm")
+def test_kind_event_asks_for_events_only(tool_selector) -> None:
+    listed = tool_selector(list_issues, kind="event")
+    searched = tool_selector(search_issues, query="storm", kind="event")
 
     assert listed["$and"][0]["kind"] == "event"
     assert searched["$and"][0]["$and"][1]["kind"] == "event"

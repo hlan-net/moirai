@@ -96,16 +96,17 @@ async def test_crud_flow():
             # Add
             print("Adding event...")
             res = await session.call_tool(
-                "add_event",
+                "create_issue",
                 {
-                    "name": "Test Event",
+                    "title": "Test Event",
                     "description": "Initial description",
-                    "article_links": ["http://link1.com"],
+                    "members": [{"type": "article", "id": "http://link1.com"}],
+                    "kind": "event",
                     "userspace": userspace,
                 },
             )
             parsed = _parse_response(res)
-            data = _assert_success(parsed, "add_event")
+            data = _assert_success(parsed, "create_issue (event)")
             event_id = data.get("issue_id")
             assert event_id, f"Expected issue_id in response data: {data}"
             print(f"Captured Issue ID (Event): {event_id}")
@@ -123,15 +124,15 @@ async def test_crud_flow():
             # Update
             print(f"Updating event {event_id}...")
             res = await session.call_tool(
-                "update_event",
+                "update_issue",
                 {
-                    "event_id": event_id,
+                    "issue_id": event_id,
                     "userspace": userspace,
                     "description": "Updated description",
                 },
             )
             parsed = _parse_response(res)
-            _assert_success(parsed, "update_event")
+            _assert_success(parsed, "update_issue (event)")
             print(f"Result: {parsed['message']}")
 
             issue_res = await session.call_tool(
@@ -145,10 +146,10 @@ async def test_crud_flow():
             # Delete
             print(f"Deleting event {event_id}...")
             res = await session.call_tool(
-                "delete_event", {"event_id": event_id, "userspace": userspace}
+                "delete_issue", {"issue_id": event_id, "userspace": userspace}
             )
             parsed = _parse_response(res)
-            _assert_success(parsed, "delete_event")
+            _assert_success(parsed, "delete_issue (event)")
             print(f"Result: {parsed['message']}")
 
             # 3. Trends CRUD (Temporal Issues)
@@ -157,16 +158,17 @@ async def test_crud_flow():
             # Add
             print("Adding trend...")
             res = await session.call_tool(
-                "add_trend",
+                "create_issue",
                 {
-                    "name": "Test Trend",
+                    "title": "Test Trend",
                     "description": "Initial trend desc",
-                    "event_ids": [],
+                    "members": [],
+                    "kind": "trend",
                     "userspace": userspace,
                 },
             )
             parsed = _parse_response(res)
-            data = _assert_success(parsed, "add_trend")
+            data = _assert_success(parsed, "create_issue (trend)")
             trend_id = data.get("issue_id")
             assert trend_id, f"Expected issue_id in response data: {data}"
             print(f"Captured Issue ID (Trend): {trend_id}")
@@ -183,15 +185,15 @@ async def test_crud_flow():
             # Update
             print(f"Updating trend {trend_id}...")
             res = await session.call_tool(
-                "update_trend",
+                "update_issue",
                 {
-                    "trend_id": trend_id,
+                    "issue_id": trend_id,
                     "userspace": userspace,
-                    "name": "Updated Trend Name",
+                    "description": "Updated trend desc",
                 },
             )
             parsed = _parse_response(res)
-            _assert_success(parsed, "update_trend")
+            _assert_success(parsed, "update_issue (trend)")
             print(f"Result: {parsed['message']}")
 
             issue_res = await session.call_tool(
@@ -200,14 +202,13 @@ async def test_crud_flow():
             )
             issue_parsed = _parse_response(issue_res)
             issue_doc = _assert_success(issue_parsed, "read_issue after trend update")
-            # update_trend passes name as description (it's the legacy alias behavior)
-            # The title field is not updated by update_trend - it maps to description
+            assert issue_doc.get("description") == "Updated trend desc"
 
             # Delete
             print(f"Deleting trend {trend_id}...")
             res = await session.call_tool(
-                "delete_trend", {"trend_id": trend_id, "userspace": userspace}
+                "delete_issue", {"issue_id": trend_id, "userspace": userspace}
             )
             parsed = _parse_response(res)
-            _assert_success(parsed, "delete_trend")
+            _assert_success(parsed, "delete_issue (trend)")
             print(f"Result: {parsed['message']}")

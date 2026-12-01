@@ -279,8 +279,6 @@ class TestDestructiveTools:
         "tool_name",
         [
             "delete_issue",
-            "delete_event",
-            "delete_trend",
             "delete_feed",
             "delete_stale_entities",
             "publish_to_bluesky",
@@ -292,7 +290,7 @@ class TestDestructiveTools:
 
     @pytest.mark.parametrize(
         "tool_name",
-        ["read_feed", "search_issues", "add_event", "list_users"],
+        ["read_feed", "search_issues", "create_issue", "list_users"],
     )
     def test_safe_tools_not_in_set(self, tool_name):
         assert tool_name not in DESTRUCTIVE_TOOLS
