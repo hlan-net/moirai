@@ -80,7 +80,9 @@ def test_check_and_run_agents_scheduled(mock_update_safe, mock_query, orchestrat
         assert (
             call_args[1]["selector"]["trigger_type"] == AgentTriggerType.SCHEDULED.value
         )
-        mock_execute.assert_called_once_with(agent_config, llm_config={})
+        # check_event_staleness has no catalog purpose: the environment default.
+        _, kwargs = mock_execute.call_args
+        assert kwargs["llm_config"]["catalog_entry"] == "default"
 
 
 def test_is_scheduled_agent_due(orchestrator):

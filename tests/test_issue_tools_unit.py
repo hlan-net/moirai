@@ -142,7 +142,7 @@ def test_list_issues_unit(mock_db):
     _, kwargs = mock_db["request"].call_args
     # The selector is narrowed to leave out the automatic Events (#378).
     asked = kwargs["json_data"]["selector"]["$and"][0]
-    assert {"userspace": userspace} in asked["$or"]
+    assert asked["userspace"] == userspace
 
 
 def test_list_events_alias_unit(mock_db):

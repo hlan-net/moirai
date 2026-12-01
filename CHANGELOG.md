@@ -6,6 +6,19 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### 1.0 cleanup: the transition code is removed (#424)
+Part of the cleanup before 1.0.0 (#427). Three transitions that finished long ago kept code that carried old data and old callers across them. A read-only check of production (2026-12-01, in #424) found no data that still needs it.
+
+- **`namespace` → `userspace`.** Queries no longer ask for a document's userspace under the old field name `namespace` as well, and no code reads it. The migration of agent configurations to `userspace` and `owner_user_id`, which ran at every start of the agent orchestrator, is removed, with the MCP tool `migrate_agent_configs_userspace`.
+- **MCP responses as strings.** Every tool has returned the response envelope since v0.8.0. The agents no longer accept a bare string as a successful answer, and `wrap_legacy_response()` is gone. The contract is now in [`docs/mcp-tool-responses.md`](docs/mcp-tool-responses.md); the migration guide moved to the archive.
+- **LLM configuration in three layers.** A model comes from the catalog, or for a purpose the catalog does not list, from the environment default (`DEFAULT_LLM_PROVIDER`, `MODEL_NAME`, …). The `llm_config` block of a userspace document is no longer read, and `/api/userspaces` no longer takes one. The userspace a user gets at startup no longer copies LLM settings from the user's settings.
+
+**Upgrade notes**
+- List every purpose the deployment uses (`annotation`, `chat`, `event_synthesis`, `social_export`) in the Helm `llm.purposes`, or check that the environment default serves it. A purpose that came from a userspace's `llm_config` now comes from the environment default.
+- MCP clients: the tool `migrate_agent_configs_userspace` no longer exists.
+- `POST` and `PATCH /api/userspaces` ignore an `llm_config` field.
+- At startup the `llm_config` block, API keys included, is removed from every userspace document. The userspace routes no longer return it, nor the Bluesky app password (they say `bluesky_configured` instead).
+
 ### Issues: plain names for their fields (#408)
 An Issue's fields had names from rhetoric and mythology that hid what they hold, and one of them was wrong for it: a member of type `message` was an article, and in #407 that cost an Event its place in the stream. They are now plain words, in the stored documents, the REST API, the UI and the MCP tools: `logos` → `title`, `premises` → `members`, a member of type `message` → `article`, `born_at` / `passed_at` → `created_at` / `closed_at`, the status `eternal` → `closed`, and `longevity` with `transient`, `temporal` and `epic` → `kind` with `event`, `trend` and `epic`. The names live in `api/issue_fields.py`.
 

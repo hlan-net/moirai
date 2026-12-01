@@ -213,8 +213,8 @@ gemini:
 ollama:
   endpoint: "https://ollama.example.com"
 
-# -- Default LLM used by background workers (article annotation) and as the
-# chat fallback when a userspace has no llm_config. The model must be
+# -- Default LLM for every purpose the model catalog (llm.catalog /
+# llm.purposes) does not list. The model must be
 # installed on the provider (for Ollama: `ollama list`).
 llm:
   # -- ollama | openai | gemini | aisa (aisa requires aisa.enabled below)
@@ -231,8 +231,9 @@ llm:
     languages: "en"
   # -- Model catalog: named LLM endpoints and what they can do. When set, it
   # is rendered into a ConfigMap (LLM_CATALOG_FILE) and `purposes` decides
-  # which entries each job uses, in fallback order. A purpose not listed keeps
-  # the legacy configuration above. Keys: provider (ollama | openai | gemini |
+  # which entries each job uses, in fallback order. A purpose not listed uses
+  # the environment default (provider / model, and `annotation` above for
+  # annotation). Keys: provider (ollama | openai | gemini |
   # aisa), endpoint, model (aisa: defaults to the Secret's model),
   # capabilities (default [chat, json]), languages (empty = any), apiKeyEnv.
   # API keys never go here. Example replacing `annotation` above:

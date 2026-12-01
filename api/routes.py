@@ -208,7 +208,7 @@ def get_component_versions() -> dict[str, str]:
 
 
 def _extract_userspace(doc: dict[str, Any]) -> str | None:
-    return doc.get("userspace") or doc.get("namespace")
+    return doc.get("userspace")
 
 
 def get_public_read_setting():
@@ -1054,7 +1054,7 @@ def share_issue(issue_id: str):
         query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
     )
 
-    llm_config = resolve_llm_config(userspace_id, PURPOSE_SOCIAL_EXPORT)
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     post_text = generate_bluesky_post_text(issue, articles, llm_config)
 
     try:

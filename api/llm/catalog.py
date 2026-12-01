@@ -21,9 +21,9 @@ ConfigMap) and is found through ``LLM_CATALOG_FILE``. Each purpose maps to an
 ordered fallback list; :func:`resolve_models` returns the entries usable for an
 article in a given language.
 
-Without a file, or for a purpose the file does not list, the legacy
-environment variables are synthesised into the same shape, so existing
-deployments behave exactly as before:
+Without a file, or for a purpose the file does not list, the environment
+variables are synthesised into the same shape, so a deployment without a
+catalog file works:
 
     annotation : ``primary``  (ANNOTATION_OLLAMA_BASE_URL + ANNOTATION_MODEL_NAME,
                                languages from ANNOTATION_LANGUAGES)
@@ -324,7 +324,7 @@ def default_model_name(provider: str) -> str:
     return model or DEFAULT_MODEL
 
 
-def legacy_default_entry(model: Optional[str] = None) -> ModelEntry:
+def default_entry(model: Optional[str] = None) -> ModelEntry:
     """The process-wide default LLM from DEFAULT_LLM_PROVIDER / MODEL_NAME."""
     # OLLAMA_BASE_URL is set via docker-compose.yml; no hardcoded default
     # to avoid SonarCloud S5332 (http:// in source).
@@ -337,7 +337,7 @@ def legacy_default_entry(model: Optional[str] = None) -> ModelEntry:
     )
 
 
-def legacy_annotation_primary() -> Optional[ModelEntry]:
+def annotation_primary_entry() -> Optional[ModelEntry]:
     """The dedicated annotation backend from the ANNOTATION_* variables."""
     base_url = os.environ.get("ANNOTATION_OLLAMA_BASE_URL", "")
     model = os.environ.get("ANNOTATION_MODEL_NAME", "")
@@ -352,11 +352,11 @@ def legacy_annotation_primary() -> Optional[ModelEntry]:
     )
 
 
-def _legacy_entries(purpose: str) -> list[ModelEntry]:
+def _environment_entries(purpose: str) -> list[ModelEntry]:
     if purpose == PURPOSE_ANNOTATION:
-        primary = legacy_annotation_primary()
-        return ([primary] if primary else []) + [legacy_default_entry()]
-    return [legacy_default_entry()]
+        primary = annotation_primary_entry()
+        return ([primary] if primary else []) + [default_entry()]
+    return [default_entry()]
 
 
 def configured_models(purpose: str) -> list[ModelEntry]:
@@ -365,7 +365,7 @@ def configured_models(purpose: str) -> list[ModelEntry]:
     if catalog and catalog.purposes.get(purpose):
         entries = [catalog.entries[n] for n in catalog.purposes[purpose]]
     else:
-        entries = _legacy_entries(purpose)
+        entries = _environment_entries(purpose)
     needed = PURPOSE_CAPABILITIES.get(purpose)
     return [entry for entry in entries if not needed or needed in entry.capabilities]
 
@@ -384,24 +384,6 @@ def resolve_models(purpose: str, language: Optional[str] = None) -> list[ModelEn
     ]
 
 
-def catalog_models(purpose: str) -> list[ModelEntry]:
-    """Entries the catalog file lists for *purpose* (empty when it lists none).
-
-    Unlike :func:`configured_models` there is no legacy synthesis: callers
-    whose legacy configuration lives elsewhere (the userspace document) fall
-    back on their own.
-    """
-    catalog = load_catalog()
-    if not catalog or not catalog.purposes.get(purpose):
-        return []
-    needed = PURPOSE_CAPABILITIES.get(purpose)
-    return [
-        catalog.entries[n]
-        for n in catalog.purposes[purpose]
-        if not needed or needed in catalog.entries[n].capabilities
-    ]
-
-
 def catalog_entry(name: str) -> Optional[ModelEntry]:
     """The catalog entry called *name*, or ``None``."""
     catalog = load_catalog()
@@ -412,7 +394,7 @@ def describe_catalog() -> str:
     """One-line summary of the active catalog for startup logs (no keys)."""
     catalog = load_catalog()
     if not catalog:
-        return "LLM catalog: none (legacy environment configuration)"
+        return "LLM catalog: none (environment configuration)"
     source = catalog_source()
     purposes = ", ".join(
         f"{p}=[{', '.join(names)}]" for p, names in sorted(catalog.purposes.items())

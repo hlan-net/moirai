@@ -12,7 +12,6 @@ from api.db_config import get_couchdb_uri
 from api.validation import ALLOWED_LOGIC_MODULES, AgentStatus, AgentTriggerType
 from api.llm.catalog import PURPOSE_EVENT_SYNTHESIS, catalog_entry
 from api.userspace_ops import get_default_userspace, resolve_llm_config
-from tasks.agent_config_migration import migrate_legacy_agent_configs
 from tasks.sections import is_section_rewrite
 from tasks.session_logger import (
     SessionLogger,
@@ -39,12 +38,12 @@ LOGIC_MODULE_PURPOSES = {
 _SECRET_LLM_KEYS = ("openai_api_key", "gemini_api_key")
 
 
-def resolve_agent_llm_config(agent_config: dict, userspace: str) -> dict:
+def resolve_agent_llm_config(agent_config: dict) -> dict:
     """LLM config for an agent run.
 
     An agent's ``llm_model_config.catalog_entry`` pins one catalog entry;
     otherwise the catalog purpose of its logic module decides, with the
-    userspace document as the legacy fallback.
+    environment default for a purpose the catalog does not list.
     """
     pinned = (agent_config.get("llm_model_config") or {}).get("catalog_entry")
     if pinned:
@@ -56,7 +55,7 @@ def resolve_agent_llm_config(agent_config: dict, userspace: str) -> dict:
             "using the purpose default."
         )
     purpose = LOGIC_MODULE_PURPOSES.get(agent_config.get("logic_module", ""))
-    return resolve_llm_config(userspace, purpose)
+    return resolve_llm_config(purpose)
 
 
 def redact_llm_config(llm_config: dict) -> dict:
@@ -311,7 +310,7 @@ class AgentOrchestrator(threading.Thread):
 
         dispatch_count = 0
         for agent_config in active_agents:
-            userspace = agent_config.get("userspace") or agent_config.get("namespace")
+            userspace = agent_config.get("userspace")
             if not userspace:
                 logger.warning(
                     f"Agent {agent_config.get('_id')} missing userspace; skipping dispatch."
@@ -328,7 +327,7 @@ class AgentOrchestrator(threading.Thread):
                     f"Dispatching on_new_article agent {agent_config.get('_id')} "
                     f"with {len(agent_articles)} articles."
                 )
-                llm_config = resolve_agent_llm_config(agent_config, userspace)
+                llm_config = resolve_agent_llm_config(agent_config)
                 self.execute_agent_logic(
                     agent_config,
                     new_articles=agent_articles,
@@ -352,12 +351,6 @@ class AgentOrchestrator(threading.Thread):
     def run(self):
         self.running = True
         logger.info(f"Agent Orchestrator {self.leader_id} started.")
-
-        migrate_result = migrate_legacy_agent_configs()
-        if migrate_result.get("migrated"):
-            logger.info(
-                "Migrated %s legacy agent configs", migrate_result.get("migrated")
-            )
 
         # Start the changes feed thread for on_new_article agents
         changes_thread = threading.Thread(
@@ -416,9 +409,9 @@ class AgentOrchestrator(threading.Thread):
 
         for agent_config in active_agents:
             agent_id = agent_config.get("_id", "N/A")
-            if not (agent_config.get("userspace") or agent_config.get("namespace")):
+            if not agent_config.get("userspace"):
                 logger.error(
-                    "Agent %s missing userspace after migration; marking as error.",
+                    "Agent %s has no userspace; marking as error.",
                     agent_id,
                 )
                 update_couchdb_doc_safe(
@@ -458,10 +451,7 @@ class AgentOrchestrator(threading.Thread):
 
         if self.is_scheduled_agent_due(last_run_at_str, schedule_interval):
             logger.info(f"Triggering scheduled agent {agent_id}.")
-            userspace = agent_config.get("userspace") or agent_config.get(
-                "namespace", ""
-            )
-            llm_config = resolve_agent_llm_config(agent_config, userspace)
+            llm_config = resolve_agent_llm_config(agent_config)
             self.execute_agent_logic(agent_config, llm_config=llm_config)
 
     def is_scheduled_agent_due(
@@ -512,7 +502,7 @@ class AgentOrchestrator(threading.Thread):
             return
 
         agent_id = agent_config.get("_id", "")
-        userspace = agent_config.get("userspace") or agent_config.get("namespace", "")
+        userspace = agent_config.get("userspace", "")
         trigger_type = agent_config.get("trigger_type", "")
         session_type = (
             SESSION_TYPE_ON_NEW_ARTICLE

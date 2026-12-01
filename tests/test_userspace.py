@@ -2,7 +2,7 @@
 Unit tests for userspace document management and LLM config resolution.
 """
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -11,56 +11,21 @@ import pytest
 # ---------------------------------------------------------------------------
 
 
-class TestResolveUserspaceLlmConfig:
-    def test_returns_llm_config_when_userspace_exists(self):
-        llm_cfg = {"provider": "openai", "model": "gpt-4o", "openai_api_key": "sk-test"}
-        doc = {"_id": "uid", "llm_config": llm_cfg}
-        with patch("api.userspace_ops.fetch_from_couchdb", return_value=doc):
-            from api.userspace_ops import resolve_llm_config
-
-            result = resolve_llm_config("uid")
-        assert result == llm_cfg
-
-    def test_returns_empty_dict_when_userspace_missing(self):
-        with patch("api.userspace_ops.fetch_from_couchdb", return_value=None):
-            from api.userspace_ops import resolve_llm_config
-
-            result = resolve_llm_config("missing-id")
-        assert result == {}
-
-    def test_returns_empty_dict_when_llm_config_absent(self):
-        doc = {"_id": "uid", "owner_user_id": "uid"}
-        with patch("api.userspace_ops.fetch_from_couchdb", return_value=doc):
-            from api.userspace_ops import resolve_llm_config
-
-            result = resolve_llm_config("uid")
-        assert result == {}
-
-
-class TestMigrateUserLlmSettingsToUserspace:
+class TestEnsureUserUserspace:
     def test_creates_userspace_for_new_user(self):
-        user_doc = {
-            "_id": "user-uuid",
-            "settings": {
-                "moirai_llm_provider": "openai",
-                "moirai_model": "gpt-4o",
-                "moirai_openai_api_key": "sk-test",
-                "moirai_ollama_endpoint_url": None,
-            },
-        }
+        user_doc = {"_id": "user-uuid", "settings": {"moirai_llm_provider": "openai"}}
         with patch("api.userspace_ops.fetch_from_couchdb", return_value=None), patch(
             "api.userspace_ops.store_to_couchdb", return_value={"ok": True}
         ) as mock_store:
-            from api.userspace_ops import migrate_user_llm_settings_to_userspace
+            from api.userspace_ops import ensure_user_userspace
 
-            result = migrate_user_llm_settings_to_userspace(user_doc)
+            result = ensure_user_userspace(user_doc)
 
         assert result is True
         stored_doc = mock_store.call_args[0][1]
         assert stored_doc["_id"] == "user-uuid"
         assert stored_doc["owner_user_id"] == "user-uuid"
-        assert stored_doc["llm_config"]["provider"] == "openai"
-        assert stored_doc["llm_config"]["openai_api_key"] == "sk-test"
+        assert "llm_config" not in stored_doc
 
     def test_skips_existing_userspace(self):
         user_doc = {"_id": "user-uuid", "settings": {}}
@@ -68,34 +33,21 @@ class TestMigrateUserLlmSettingsToUserspace:
         with patch(
             "api.userspace_ops.fetch_from_couchdb", return_value=existing
         ), patch("api.userspace_ops.store_to_couchdb") as mock_store:
-            from api.userspace_ops import migrate_user_llm_settings_to_userspace
+            from api.userspace_ops import ensure_user_userspace
 
-            result = migrate_user_llm_settings_to_userspace(user_doc)
+            result = ensure_user_userspace(user_doc)
 
         assert result is False
         mock_store.assert_not_called()
 
     def test_returns_false_without_user_id(self):
         with patch("api.userspace_ops.store_to_couchdb") as mock_store:
-            from api.userspace_ops import migrate_user_llm_settings_to_userspace
+            from api.userspace_ops import ensure_user_userspace
 
-            result = migrate_user_llm_settings_to_userspace({})
+            result = ensure_user_userspace({})
 
         assert result is False
         mock_store.assert_not_called()
-
-    def test_creates_userspace_with_defaults_when_no_settings(self):
-        user_doc = {"_id": "user-uuid", "settings": {}}
-        with patch("api.userspace_ops.fetch_from_couchdb", return_value=None), patch(
-            "api.userspace_ops.store_to_couchdb", return_value={"ok": True}
-        ) as mock_store:
-            from api.userspace_ops import migrate_user_llm_settings_to_userspace
-
-            migrate_user_llm_settings_to_userspace(user_doc)
-
-        stored_doc = mock_store.call_args[0][1]
-        assert stored_doc["llm_config"]["provider"] == "ollama"
-        assert stored_doc["llm_config"]["model"] == "llama3.1"
 
 
 # ---------------------------------------------------------------------------
@@ -103,50 +55,11 @@ class TestMigrateUserLlmSettingsToUserspace:
 # ---------------------------------------------------------------------------
 
 
-class TestLLMConfigRequest:
-    def test_valid_ollama_config(self):
-        from api.validation import LLMConfigRequest
-
-        cfg = LLMConfigRequest(
-            provider="ollama",
-            model="llama3.1",
-            ollama_endpoint="http://localhost:11434/v1",
-        )
-        assert cfg.provider == "ollama"
-
-    def test_valid_openai_config(self):
-        from api.validation import LLMConfigRequest
-
-        cfg = LLMConfigRequest(
-            provider="openai", model="gpt-4o", openai_api_key="sk-test"
-        )
-        assert cfg.openai_api_key == "sk-test"
-
-    def test_invalid_provider_rejected(self):
-        from api.validation import LLMConfigRequest
-        from pydantic import ValidationError
-
-        with pytest.raises(ValidationError):
-            LLMConfigRequest(provider="unknown-llm", model="x")
-
-    def test_invalid_ollama_endpoint_rejected(self):
-        from api.validation import LLMConfigRequest
-        from pydantic import ValidationError
-
-        with pytest.raises(ValidationError):
-            LLMConfigRequest(
-                provider="ollama", model="llama3.1", ollama_endpoint="not-a-url"
-            )
-
-
 class TestUserspaceCreateRequest:
     def test_valid_request(self):
-        from api.validation import UserspaceCreateRequest, LLMConfigRequest
+        from api.validation import UserspaceCreateRequest
 
-        req = UserspaceCreateRequest(
-            name="My Userspace",
-            llm_config=LLMConfigRequest(provider="ollama", model="llama3.1"),
-        )
+        req = UserspaceCreateRequest(name="My Userspace")
         assert req.name == "My Userspace"
 
     def test_name_required(self):
@@ -265,3 +178,70 @@ class TestCanAccessUserspace:
             "api.userspace_ops.fetch_from_couchdb", return_value=None
         ):
             assert not can_access_userspace(DEFAULT_UUID, "someone", "user")
+
+
+class TestDropStoredLlmConfig:
+    def test_removes_the_block_and_leaves_other_documents(self):
+        docs = [
+            {"_id": "_design/x"},
+            {"_id": "a", "_rev": "1-a", "name": "A", "llm_config": {"k": "secret"}},
+            {"_id": "b", "_rev": "1-b", "name": "B"},
+        ]
+        with patch("api.userspace_ops.fetch_from_couchdb", return_value=docs), patch(
+            "api.userspace_ops.remove_couchdb_doc_fields_safe", return_value=True
+        ) as remove:
+            from api.userspace_ops import drop_stored_llm_config
+
+            assert drop_stored_llm_config() == 1
+
+        remove.assert_called_once_with("userspaces", "a", ("llm_config",))
+
+
+class TestRemoveDocFieldsSafe:
+    def _response(self, status: int) -> MagicMock:
+        response = MagicMock()
+        response.status_code = status
+        return response
+
+    def test_a_conflict_retries_from_the_latest_revision(self):
+        stale = {"_id": "a", "_rev": "1-a", "llm_config": {"k": "s"}}
+        fresh = {"_id": "a", "_rev": "2-a", "name": "new", "llm_config": {"k": "s"}}
+        with patch("api.db.fetch_from_couchdb", side_effect=[stale, fresh]), patch(
+            "api.db._request",
+            side_effect=[self._response(409), self._response(201)],
+        ) as request, patch("api.db.time.sleep"):
+            from api.db import remove_couchdb_doc_fields_safe
+
+            assert remove_couchdb_doc_fields_safe("userspaces", "a", ("llm_config",))
+
+        written = request.call_args_list[-1].kwargs["json"]
+        assert written == {"_id": "a", "_rev": "2-a", "name": "new"}
+
+    def test_nothing_is_written_when_the_field_is_already_gone(self):
+        with patch(
+            "api.db.fetch_from_couchdb", return_value={"_id": "a", "_rev": "3-a"}
+        ), patch("api.db._request") as request:
+            from api.db import remove_couchdb_doc_fields_safe
+
+            assert remove_couchdb_doc_fields_safe("userspaces", "a", ("llm_config",))
+
+        request.assert_not_called()
+
+
+class TestUserspaceResponse:
+    def test_secrets_are_not_returned(self):
+        from api.userspace_routes import _public
+
+        shown = _public(
+            {
+                "_id": "a",
+                "name": "A",
+                "llm_config": {"openai_api_key": "sk-x"},
+                "bluesky_handle": "me.bsky.social",
+                "bluesky_app_password": "pw",
+            }
+        )
+        assert "llm_config" not in shown
+        assert "bluesky_app_password" not in shown
+        assert shown["bluesky_configured"] is True
+        assert shown["bluesky_handle"] == "me.bsky.social"

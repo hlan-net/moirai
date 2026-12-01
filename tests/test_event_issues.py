@@ -587,7 +587,7 @@ def test_the_issues_of_the_window_are_asked_of_couchdb() -> None:
     selector = q.call_args.kwargs["selector"]
     assert selector["origin"] == ORIGIN
     assert selector["type"] == "issue"
-    assert {"userspace": SPACE} in selector["$or"]
+    assert selector["userspace"] == SPACE
     assert selector["event.last_published"] == {"$gte": since.isoformat()}
     assert q.call_args.kwargs["raise_on_error"] is True
 

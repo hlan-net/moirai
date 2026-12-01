@@ -2,7 +2,7 @@ from typing import Any
 
 
 def extract_userspace(doc: dict[str, Any]) -> str | None:
-    return doc.get("userspace") or doc.get("namespace")
+    return doc.get("userspace")
 
 
 def with_userspace(doc: dict[str, Any], userspace: str) -> dict[str, Any]:
@@ -11,4 +11,4 @@ def with_userspace(doc: dict[str, Any], userspace: str) -> dict[str, Any]:
 
 
 def build_userspace_selector(userspace: str) -> dict[str, Any]:
-    return {"$or": [{"userspace": userspace}, {"namespace": userspace}]}
+    return {"userspace": userspace}
