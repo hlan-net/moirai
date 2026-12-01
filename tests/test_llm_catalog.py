@@ -162,7 +162,7 @@ class TestCatalogFile:
         assert _names(cat.resolve_models("annotation")) == ["default"]
 
     def test_describe_catalog(self, catalog_file):
-        assert "legacy" in cat.describe_catalog()
+        assert "environment" in cat.describe_catalog()
         catalog_file(CATALOG)
         text = cat.describe_catalog()
         assert "3 entries" in text
@@ -250,26 +250,24 @@ class TestLlmConfigFromCatalog:
         assert gpt["ollama_endpoint"] is None
         assert cat.catalog_entry("missing") is None
 
-    def test_catalog_models_has_no_legacy_synthesis(self, catalog_file):
-        assert cat.catalog_models("event_synthesis") == []
-        catalog_file(PURPOSES_CATALOG)
-        assert _names(cat.catalog_models("event_synthesis")) == ["aisa", "cpu-llama"]
-        assert cat.catalog_models("social_export") == []
-
-    def test_resolve_llm_config_uses_catalog_then_userspace(self, catalog_file):
+    def test_resolve_llm_config_uses_catalog_then_environment(
+        self, catalog_file, monkeypatch
+    ):
         from api import userspace_ops
 
-        legacy = {"provider": "ollama", "model": "legacy"}
+        monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "ollama")
+        monkeypatch.setenv("MODEL_NAME", "env-model")
         catalog_file(PURPOSES_CATALOG)
-        with patch.object(
-            userspace_ops, "get_userspace", return_value={"llm_config": legacy}
-        ) as get:
-            config = userspace_ops.resolve_llm_config("uid", "event_synthesis")
-            assert config["catalog_entry"] == "aisa"
-            assert [f["catalog_entry"] for f in config["fallbacks"]] == ["cpu-llama"]
-            get.assert_not_called()
-            assert userspace_ops.resolve_llm_config("uid", "social_export") == legacy
-            assert userspace_ops.resolve_llm_config("uid") == legacy
+        config = userspace_ops.resolve_llm_config("event_synthesis")
+        assert config["catalog_entry"] == "aisa"
+        assert [f["catalog_entry"] for f in config["fallbacks"]] == ["cpu-llama"]
+        # A purpose the catalog does not list, and no purpose: the environment.
+        for config in (
+            userspace_ops.resolve_llm_config("social_export"),
+            userspace_ops.resolve_llm_config(),
+        ):
+            assert config["catalog_entry"] == "default"
+            assert config["model"] == "env-model"
 
 
 class TestCallLlmFallbacks:
@@ -301,7 +299,7 @@ class TestAgentLlmConfig:
         from tasks.agent_orchestrator import resolve_agent_llm_config
 
         catalog_file(PURPOSES_CATALOG)
-        config = resolve_agent_llm_config({"logic_module": self.CREATE}, "uid")
+        config = resolve_agent_llm_config({"logic_module": self.CREATE})
         assert config["catalog_entry"] == "aisa"
 
     def test_pinned_catalog_entry_wins(self, catalog_file):
@@ -312,7 +310,7 @@ class TestAgentLlmConfig:
             "logic_module": self.CREATE,
             "llm_model_config": {"catalog_entry": "cpu-llama"},
         }
-        config = resolve_agent_llm_config(agent, "uid")
+        config = resolve_agent_llm_config(agent)
         assert config["catalog_entry"] == "cpu-llama"
         assert "fallbacks" not in config
 
@@ -325,16 +323,16 @@ class TestAgentLlmConfig:
             "llm_model_config": {"catalog_entry": "gone"},
         }
         assert (
-            agent_orchestrator.resolve_agent_llm_config(agent, "uid")["catalog_entry"]
+            agent_orchestrator.resolve_agent_llm_config(agent)["catalog_entry"]
             == "aisa"
         )
         with patch.object(
             agent_orchestrator, "resolve_llm_config", return_value={}
         ) as resolve:
             agent_orchestrator.resolve_agent_llm_config(
-                {"logic_module": "tasks.agent_logic.check_event_staleness"}, "uid"
+                {"logic_module": "tasks.agent_logic.check_event_staleness"}
             )
-        resolve.assert_called_once_with("uid", None)
+        resolve.assert_called_once_with(None)
 
     def test_redact_strips_keys_in_fallbacks(self):
         from tasks.agent_orchestrator import redact_llm_config

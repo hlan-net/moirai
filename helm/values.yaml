@@ -213,8 +213,8 @@ gemini:
 ollama:
   endpoint: "https://ollama.example.com"
 
-# -- Default LLM used by background workers (article annotation) and as the
-# chat fallback when a userspace has no llm_config. The model must be
+# -- Default LLM for every purpose the model catalog (llm.catalog /
+# llm.purposes) does not list. The model must be
 # installed on the provider (for Ollama: `ollama list`).
 llm:
   # -- ollama | openai | gemini | aisa (aisa requires aisa.enabled below)

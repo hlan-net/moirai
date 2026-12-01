@@ -71,11 +71,11 @@ def _normalize_trend_payload(payload):
 
 
 def _userspace_selector(userspace):
-    return {"$or": [{"userspace": userspace}, {"namespace": userspace}]}
+    return {"userspace": userspace}
 
 
 def _extract_userspace(doc):
-    return doc.get("userspace") or doc.get("namespace")
+    return doc.get("userspace")
 
 
 def _issue_doc_from_event(validated):

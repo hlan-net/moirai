@@ -11,7 +11,6 @@ from api.db import (
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
 from mcp_service.core import mcp
-from tasks.agent_config_migration import migrate_legacy_agent_configs
 
 from .userspace import extract_userspace
 from ..responses import (
@@ -111,9 +110,7 @@ def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> d
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace_selector: dict[str, Any] = {
-        "$or": [{"userspace": userspace}, {"namespace": userspace}]
-    }
+    userspace_selector: dict[str, Any] = {"userspace": userspace}
     selector: dict[str, Any] = userspace_selector
     if owner_user_id:
         selector = {"$and": [userspace_selector, {"owner_user_id": owner_user_id}]}
@@ -198,24 +195,3 @@ def delete_agent_config(agent_id: str, userspace: str) -> dict:
         ).to_dict()
     else:
         return internal_error(message="Failed to delete agent configuration.").to_dict()
-
-
-@mcp.tool(
-    name="migrate_agent_configs_userspace",
-    description="Migrates legacy agent configs to userspace + owner_user_id fields.",
-)
-def migrate_agent_configs_userspace() -> dict:
-    """
-    Migrates legacy agent configs.
-
-    Returns:
-        Standardized MCPResponse as dict.
-    """
-    result = migrate_legacy_agent_configs()
-    return success(
-        data={
-            "migrated": result.get("migrated", 0),
-            "skipped": result.get("skipped", 0),
-        },
-        message=f"Migration complete: {result.get('migrated', 0)} migrated, {result.get('skipped', 0)} skipped",
-    ).to_dict()

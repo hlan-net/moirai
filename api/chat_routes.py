@@ -485,7 +485,7 @@ def _event_articles(context, user_id, role):
     issue = fetch_from_couchdb("issues", issue_id)
     if not isinstance(issue, dict) or issue.get("origin") != EVENT_GROUP_ORIGIN:
         return None
-    userspace = issue.get("userspace") or issue.get("namespace") or ""
+    userspace = issue.get("userspace") or ""
     if not userspace or not can_access_userspace(userspace, user_id, role):
         return None
     members = [
@@ -730,9 +730,7 @@ async def run_agent(
     effective_userspace_id = userspace_id
     if isinstance(context, dict) and context.get("type") == "issue":
         entity_data = context.get("entity_data") or {}
-        issue_userspace = (
-            entity_data.get("userspace") or entity_data.get("namespace") or ""
-        ).strip()
+        issue_userspace = (entity_data.get("userspace") or "").strip()
         if issue_userspace:
             effective_userspace_id = issue_userspace
 
@@ -833,7 +831,7 @@ def _chat_userspace() -> str:
 @chat_blueprint.route("/models", methods=["GET"])
 @jwt_required
 def list_models():
-    userspace_llm = resolve_llm_config(_chat_userspace(), PURPOSE_CHAT)
+    userspace_llm = resolve_llm_config(PURPOSE_CHAT)
     llm_endpoint = (
         request.args.get("llm_endpoint")
         or userspace_llm.get("provider")
@@ -879,9 +877,9 @@ def chat():
     history = data.get("history", [])
     context = data.get("context")
 
-    # Resolve LLM config: the catalog's chat purpose, else the userspace document.
+    # Resolve LLM config: the catalog's chat purpose, else the environment default.
     # The request body may override provider and model for this chat session only.
-    userspace_llm = resolve_llm_config(_chat_userspace(), PURPOSE_CHAT)
+    userspace_llm = resolve_llm_config(PURPOSE_CHAT)
 
     llm_endpoint = (
         data.get("llm_endpoint")

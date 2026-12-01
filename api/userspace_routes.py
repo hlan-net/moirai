@@ -54,7 +54,6 @@ def create_userspace():
         "type": "userspace",
         "owner_user_id": g.user_id,
         "name": payload.name,
-        "llm_config": payload.llm_config.model_dump() if payload.llm_config else {},
         "preferences": payload.preferences or {},
         "created_at": now,
         "updated_at": now,
@@ -97,8 +96,6 @@ def update_userspace(userspace_id: str):
     updates: dict = {"updated_at": datetime.now(timezone.utc).isoformat()}
     if payload.name is not None:
         updates["name"] = payload.name
-    if payload.llm_config is not None:
-        updates["llm_config"] = payload.llm_config.model_dump()
     if payload.preferences is not None:
         updates["preferences"] = payload.preferences
     if payload.bluesky_handle is not None:

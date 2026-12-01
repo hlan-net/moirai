@@ -31,7 +31,7 @@ from api.llm.catalog import (
     PURPOSE_ANNOTATION,
     ModelEntry,
     configured_models,
-    legacy_default_entry,
+    default_entry,
     resolve_models,
 )
 from api.llm.factory import LLMProviderFactory
@@ -156,14 +156,14 @@ MODEL_NOT_FOUND_BACKOFF_SECONDS = 600
 _paused_until: dict[str, float] = {}
 
 # Annotation backends are model catalog entries (``api/llm/catalog.py``): the
-# ``annotation`` purpose of LLM_CATALOG_FILE, or without one the legacy
+# ``annotation`` purpose of LLM_CATALOG_FILE, or without one the environment's
 # ``primary`` (ANNOTATION_* env vars) and ``default`` (DEFAULT_LLM_PROVIDER,
 # OLLAMA_BASE_URL, MODEL_NAME) backends.
 AnnotationBackend = ModelEntry
 
 
 def _default_backend(model: Optional[str] = None) -> AnnotationBackend:
-    return legacy_default_entry(model)
+    return default_entry(model)
 
 
 def _configured_backends() -> list[AnnotationBackend]:

@@ -4,7 +4,7 @@ Standardized MCP Tool Response Envelope
 This module defines the canonical response format for all MCP tools,
 ensuring consistent error handling, retry guidance, and observability.
 
-See docs/mcp-tool-migration.md for the contract and migration guide.
+See docs/mcp-tool-responses.md for the contract.
 """
 
 from enum import Enum
@@ -254,55 +254,5 @@ def partial_success(
         data=data,
         message=message,
         next_action=next_action,
-        correlation_id=correlation_id,
-    )
-
-
-# --- Helper for wrapping existing string-based tools ---
-
-
-def wrap_legacy_response(
-    legacy_response: str, correlation_id: Optional[str] = None
-) -> MCPResponse:
-    """
-    Wrap a legacy string response in the standardized envelope.
-
-    This is a temporary helper to gradually migrate existing tools.
-    Detects error patterns in the string and maps to appropriate response types.
-
-    Args:
-        legacy_response: The old-style string response
-        correlation_id: Optional correlation ID for tracing
-
-    Returns:
-        MCPResponse with best-effort classification
-    """
-    lower = legacy_response.lower()
-
-    # Error detection patterns - check specific errors before generic "error" keyword
-
-    # Check for duplicate/already exists (may not contain "error" keyword)
-    if "already exists" in lower or "duplicate" in lower:
-        return error(
-            error_code=MCPErrorCode.DUPLICATE_RESOURCE,
-            message=legacy_response,
-            retryable=False,
-            next_action=NextAction.REPLAN,
-            correlation_id=correlation_id,
-        )
-
-    # Check for explicit "error" keyword
-    if "error" in lower:
-        if "not found" in lower or "denied" in lower:
-            return not_found_error("resource", "unknown", correlation_id)
-        elif "invalid" in lower or "validation" in lower:
-            return validation_error(legacy_response, correlation_id)
-        else:
-            return internal_error(legacy_response, correlation_id)
-
-    # Success - treat as data
-    return success(
-        data={"message": legacy_response},
-        message=legacy_response,
         correlation_id=correlation_id,
     )

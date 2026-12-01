@@ -452,7 +452,7 @@ def migrate_userspaces():
     Uses _all_docs with pagination to handle any number of users without a
     hardcoded limit.
     """
-    from api.userspace_ops import migrate_user_llm_settings_to_userspace
+    from api.userspace_ops import ensure_user_userspace
 
     migrated = 0
     batch_size = 200
@@ -470,7 +470,7 @@ def migrate_userspaces():
             ]
 
             for user in user_docs:
-                if migrate_user_llm_settings_to_userspace(user):
+                if ensure_user_userspace(user):
                     migrated += 1
 
             if len(rows) < batch_size:

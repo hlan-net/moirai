@@ -155,7 +155,7 @@ The `AgentOrchestrator` runs in the MCP server as a daemon thread:
 - **SCHEDULED agents:** Checked every 60s (poll interval). Respects `last_run_at` and `schedule_interval`.
 - **ON_NEW_ARTICLE agents:** Dispatched via `_changes` feed longpoll on `articles` database. Each agent receives only articles from its own `userspace`. Sequence tracking persists across restarts.
 - **Errors:** On exception, agent is marked with `status: ERROR` and logged; `last_run_at` is updated before dispatch so failed runs still count.
-- **LLM config:** Resolved by the orchestrator via `resolve_agent_llm_config()` before dispatch: an agent's `llm_model_config.catalog_entry`, else the model catalog purpose of its logic module (`LOGIC_MODULE_PURPOSES`), else the userspace document. Logic modules receive `llm_config` as a kwarg and must NOT re-resolve it themselves.
+- **LLM config:** Resolved by the orchestrator via `resolve_agent_llm_config()` before dispatch: an agent's `llm_model_config.catalog_entry`, else the model catalog purpose of its logic module (`LOGIC_MODULE_PURPOSES`), else the environment default (`DEFAULT_LLM_PROVIDER`, `MODEL_NAME`). A userspace document carries no LLM configuration. Logic modules receive `llm_config` as a kwarg and must NOT re-resolve it themselves.
 
 ### Agentic Philosophy
 

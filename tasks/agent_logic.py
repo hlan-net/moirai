@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 def _handle_mcp_response(result: Any, context: str) -> tuple[bool, Any]:
     """
-    Handle MCP tool response (standardized dict or legacy string).
+    Handle an MCP tool response (the MCPResponse envelope as a dict).
 
     Returns:
         (success: bool, data: Any)
@@ -29,7 +29,6 @@ def _handle_mcp_response(result: Any, context: str) -> tuple[bool, Any]:
 
     Logs errors and warnings as appropriate.
     """
-    # New standardized response format (dict)
     if isinstance(result, dict):
         status = result.get("status")
 
@@ -70,15 +69,6 @@ def _handle_mcp_response(result: Any, context: str) -> tuple[bool, Any]:
         else:
             logger.error("%s: Unknown response status: %s", context, status)
             return False, None
-
-    # Legacy string response format
-    elif isinstance(result, str):
-        if "error" in result.lower():
-            logger.error("%s: %s", context, result)
-            return False, None
-        else:
-            logger.info("%s: %s", context, result)
-            return True, result
 
     else:
         logger.error("%s: Unexpected response type: %s", context, type(result))
@@ -296,20 +286,14 @@ def create_event_from_articles(
         )
 
         if success:
-            # New format includes issue_id in data
-            if isinstance(data, dict) and "issue_id" in data:
-                logger.info(
-                    "Agent '%s' (%s): Event created - ID: %s, Name: '%s'",
-                    agent_name,
-                    userspace,
-                    data["issue_id"],
-                    data.get("title", name),
-                )
-            else:
-                # Legacy string response
-                logger.info(
-                    "Agent '%s' (%s): Event created successfully", agent_name, userspace
-                )
+            data = data if isinstance(data, dict) else {}
+            logger.info(
+                "Agent '%s' (%s): Event created - ID: %s, Name: '%s'",
+                agent_name,
+                userspace,
+                data.get("issue_id"),
+                data.get("title", name),
+            )
         else:
             logger.error(
                 "Agent '%s' (%s): Failed to create event", agent_name, userspace

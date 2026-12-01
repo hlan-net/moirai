@@ -1,6 +1,17 @@
 # LLM Configuration Guide
 
-Moirai supports multiple LLM providers to power its agentic capabilities. You can configure these settings directly from the web interface.
+Moirai supports multiple LLM providers to power its agentic capabilities.
+
+## Where a model comes from
+
+Each use of an LLM has a **purpose** (`annotation`, `chat`, `event_synthesis`, `social_export`). The model for a purpose comes from one of two places, in this order:
+
+1. **The model catalog** (`LLM_CATALOG_FILE`, in Helm `llm.catalog` / `llm.purposes`), when it lists the purpose. See [Model catalog](#model-catalog) below.
+2. **The environment default**: `DEFAULT_LLM_PROVIDER`, `MODEL_NAME`, `OLLAMA_BASE_URL` and the provider keys (in Helm `llm.provider` / `llm.model`). For `annotation` the `ANNOTATION_*` variables come first.
+
+A userspace document carries no LLM configuration. Up to 0.13 its `llm_config` block was a third layer between these two; it is no longer read, so list every purpose a deployment uses in the catalog, or rely on the environment default.
+
+The provider settings below in Settings (User Settings) are kept in the browser and the user's settings. The side column conversation does not use them.
 
 ## Accessing Configuration
 
@@ -61,14 +72,14 @@ under its own names so they never collide with a direct OpenAI key:
 Resolution order for inference credentials, per provider selection:
 
 1. **Direct provider selected** (`openai`, `gemini`, explicit `ollama` endpoint): the
-   userspace's own key / endpoint, falling back to `OPENAI_API_KEY` / `GEMINI_API_KEY` /
+   `OPENAI_API_KEY` / `GEMINI_API_KEY` (or the catalog entry's `apiKeyEnv`) and
    `OLLAMA_BASE_URL` from the environment. AISA variables are ignored.
 2. **`aisa` selected**: `AISA_BASE_URL` + `AISA_API_KEY_FILE` / `AISA_API_KEY` from the
-   environment (the AISA Secret). The userspace document never stores AISA credentials.
+   environment (the AISA Secret).
 3. **Nothing configured**: the local Ollama default (`http://host.docker.internal:11434/v1`).
 
 Unknown keys in the Secret are ignored. Set `DEFAULT_LLM_PROVIDER=aisa` to make AISA the
-process-wide default for new userspaces and the annotation worker (`MODEL_NAME` still wins
+process-wide default for every purpose the catalog does not list (`MODEL_NAME` still wins
 over the Secret's default model).
 
 Every service logs the resolved provider, base URL and model at startup
@@ -246,10 +257,10 @@ changes, so editing the values and running `helm upgrade` needs no restart
 (kubelet refreshes the mount within about a minute). Outside Kubernetes, point
 `LLM_CATALOG_FILE` at a JSON file with the same `catalog` and `purposes` keys.
 
-Without a catalog, or for a purpose it does not list, the legacy settings stay
-in effect: for `annotation`, `llm.annotation` (`ANNOTATION_*`) then
-`llm.provider` / `llm.model`; for the other purposes, the Settings page
-configuration stored in the userspace document.
+Without a catalog, or for a purpose it does not list, the environment default
+applies: for `annotation`, `llm.annotation` (`ANNOTATION_*`) then
+`llm.provider` / `llm.model`; for the other purposes, `llm.provider` /
+`llm.model`.
 The startup log line `LLM catalog (<source>): ...` shows which applies.
 
 ### Editing in the admin UI

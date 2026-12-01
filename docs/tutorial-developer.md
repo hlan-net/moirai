@@ -144,7 +144,6 @@ moirai/
 │   ├── agent_orchestrator.py     # Main agent dispatcher (distributed lock)
 │   ├── annotation_worker.py      # LLM article annotation (changes feed)
 │   ├── agent_logic.py            # Agent logic functions
-│   ├── agent_config_migration.py # Legacy config migration
 │   └── annotator.py              # LLM annotation service
 │
 ├── ui/                           # Vue.js 3 frontend
