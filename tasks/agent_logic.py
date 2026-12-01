@@ -273,7 +273,8 @@ def create_event_from_articles(
         )
         return
 
-    members = [article_member(a["_id"]) for a in new_articles if a.get("_id")]
+    # A member names its article by link, as the stream and the cleanup read it.
+    members = [article_member(a["link"]) for a in new_articles if a.get("link")]
 
     try:
         result = mcp_client.call_tool(
@@ -374,9 +375,11 @@ def add_articles_to_event(
         for m in event_doc.get("members", [])
     }
 
-    # Only offer articles not already linked
+    # Only offer articles not already members; a member names its article by link
     candidates = [
-        a for a in new_articles if a.get("_id") and a["_id"] not in existing_ids
+        a
+        for a in new_articles
+        if a.get("_id") and a.get("link") and a["link"] not in existing_ids
     ]
     if not candidates:
         logger.info(
@@ -410,8 +413,17 @@ def add_articles_to_event(
     if not decision:
         return
 
-    relevant_ids = [str(i) for i in decision.get("relevant_ids", []) if i]
-    if not relevant_ids:
+    # The LLM answers with the ids it was shown; only those become members,
+    # by their links.
+    links_by_id = {a["_id"]: a["link"] for a in candidates[:20]}
+    relevant_links = list(
+        dict.fromkeys(
+            links_by_id[str(i)]
+            for i in decision.get("relevant_ids", [])
+            if str(i) in links_by_id
+        )
+    )
+    if not relevant_links:
         logger.info(
             "Agent '%s' (%s): LLM found no relevant articles for event %s.",
             agent_name,
@@ -424,10 +436,10 @@ def add_articles_to_event(
         "Agent '%s' (%s): adding %d article(s) to event %s.",
         agent_name,
         userspace,
-        len(relevant_ids),
+        len(relevant_links),
         event_id,
     )
-    _call_update_event(agent_name, userspace, event_id, relevant_ids, mcp_client)
+    _call_update_event(agent_name, userspace, event_id, relevant_links, mcp_client)
 
 
 def _call_update_event(

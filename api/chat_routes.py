@@ -423,11 +423,13 @@ def _build_article_context_lines(entity_data):
         lines.append("Currently linked issues: none")
 
     # Instructions for issue creation from article
-    article_id = entity_data.get("_id", "")
-    if article_id:
+    # A member names its article by link; the side column sends the link as
+    # the _id too. Not cleaned: an escaped "&" would no longer match the link.
+    article_link = str(entity_data.get("link") or entity_data.get("_id") or "")
+    if article_link:
         lines.append(
             "To create an Issue from this article, use the create_issue tool with "
-            f"kind='event' and members=[{{'type': 'article', 'id': '{article_id}'}}]"
+            f"kind='event' and members=[{{'type': 'article', 'id': '{article_link}'}}]"
         )
 
     return lines

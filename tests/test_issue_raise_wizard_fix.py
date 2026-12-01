@@ -34,6 +34,14 @@ def test_article_context_includes_create_issue_instruction():
     assert "{'type': 'article', 'id': 'article-123'}" in context_text
 
 
+def test_the_article_member_is_its_link():
+    """A member names its article by link, unescaped."""
+    link = "https://a.example/story?id=1&lang=en"
+    lines = _build_article_context_lines({"_id": "abc123", "link": link})
+
+    assert f"{{'type': 'article', 'id': '{link}'}}" in "\n".join(lines)
+
+
 def test_context_preamble_includes_issue_creation_guidance():
     """Test that context preamble for articles includes issue creation guidance."""
     context = {
