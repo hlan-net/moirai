@@ -1,7 +1,7 @@
 """
 Integration test for the list_articles MCP tool.
 Requires MCP server to be running on localhost:8090.
-Run with: python tests/test_list_articles_integration.py
+Run with: pytest -m integration tests/test_list_articles_integration.py
 """
 
 import pytest
