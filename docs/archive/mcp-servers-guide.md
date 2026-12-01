@@ -1,5 +1,7 @@
 # MCP Servers Guide for Claude Code + Moirai
 
+> **Archived (#426).** A guide to one developer's own MCP client setup (GitHub, Kubernetes, SonarQube and other servers), not to Moirai's MCP server. Its examples name tools and a wizard that no longer exist. Which of Moirai's MCP tools are stable is in [`external-api.md`](../external-api.md).
+
 This guide explains how to configure and use MCP (Model Context Protocol) servers with Claude Code, including Moirai's own MCP server and external servers for development.
 
 ---

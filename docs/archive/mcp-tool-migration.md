@@ -418,7 +418,7 @@ elif response["next_action"] == "escalate":
     ...
 ```
 
-For runtime integration, see [`agentic-improvements.md`](agentic-improvements.md), sections 2 (Agent Observability & Intervention) and 4 (Plan-Execute-Reflect).
+For runtime integration, see [`agentic-improvements.md`](../agentic-improvements.md), sections 2 (Agent Observability & Intervention) and 4 (Plan-Execute-Reflect).
 
 ---
 
@@ -434,4 +434,4 @@ See `mcp_service/tools/feeds.py` for fully migrated examples:
 
 - Response envelope design: See `mcp_service/responses.py`
 - Error code taxonomy: See `MCPErrorCode` enum
-- Agent runtime behavior: See [`agentic-improvements.md`](agentic-improvements.md), sections 2 and 4
+- Agent runtime behavior: See [`agentic-improvements.md`](../agentic-improvements.md), sections 2 and 4
