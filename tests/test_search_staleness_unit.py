@@ -4,7 +4,7 @@ os.environ.setdefault("ADMIN_PASSWORD", "test_password")
 
 import pytest
 from unittest.mock import patch, MagicMock
-from mcp_service.tools.search import search_issues, search_events
+from mcp_service.tools.search import search_issues
 from mcp_service.tools.staleness import mark_entity_stale
 
 
@@ -51,7 +51,7 @@ def test_search_issues_unit(mock_db):
     assert asked["$and"][0] == {"userspace": userspace}
 
 
-def test_search_events_alias_unit(mock_db):
+def test_search_issues_by_kind_unit(mock_db):
     userspace = "00000000-0000-0000-0000-000000000000"
     mock_response = MagicMock()
     mock_response.status_code = 200
@@ -59,7 +59,7 @@ def test_search_events_alias_unit(mock_db):
     mock_db["request"].return_value = mock_response
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        search_events(query="test", userspace=userspace)
+        search_issues(query="test", userspace=userspace, kind="event")
 
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args

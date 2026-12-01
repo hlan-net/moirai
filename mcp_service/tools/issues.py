@@ -7,17 +7,14 @@ from api.db_constants import without_automatic_events
 from api.issue_fields import (
     CLOSED_AT,
     CREATED_AT,
-    ISSUE,
     KIND,
     KIND_EVENT,
-    KIND_TREND,
     KINDS,
     MEMBERS,
     OLD_STATUSES,
     STATUS_ACTIVE,
     STATUS_CLOSED,
     TITLE,
-    article_member,
     kind_of,
     new_issue,
     rename_issue,
@@ -418,7 +415,6 @@ def list_issues(
     kind: Optional[str] = None,
     status: Optional[str] = None,
     include_automatic: bool = False,
-    longevity: Optional[str] = None,
 ) -> dict:
     """
     List the Issues of a userspace.
@@ -429,17 +425,13 @@ def list_issues(
         status: Filter by status - "active" or "closed"
         include_automatic: Also list the Events that the event grouping made
             from articles on one event (tens a day); left out by default
-        longevity: The previous name of ``kind`` ("transient", "temporal",
-            "epic"); read as kind, and removed in a later release
 
     Returns:
         Standardized MCPResponse as dict with:
         - status: success/error
         - data: {issues: [{id, title, kind, status, members_count}], count: int}
     """
-    return _list_issues_internal(
-        userspace, kind or longevity, status, include_automatic
-    )
+    return _list_issues_internal(userspace, kind, status, include_automatic)
 
 
 @mcp.tool()
@@ -464,195 +456,3 @@ def read_issue(issue_id: str, userspace: str = "") -> dict:
 def delete_issue(issue_id: str, userspace: str = "") -> dict:
     """Irreversibly remove an issue record."""
     return _delete_issue_internal(issue_id, userspace)
-
-
-# --- The tools of the previous release (#408), for one release ---
-
-
-@mcp.tool()
-def forge_issue(
-    logos: str,
-    description: str,
-    premises: list[dict],
-    userspace: str = "",
-    longevity: str = "transient",
-    public: bool = False,
-) -> dict:
-    """
-    Deprecated: use create_issue. Takes the previous names: logos (title),
-    premises (members), longevity "transient"/"temporal"/"epic" (kind).
-    """
-    kind = kind_of(longevity)
-    if kind is None:
-        return validation_error(
-            "Invalid longevity. Use transient, temporal, or epic."
-        ).to_dict()
-    return _create_issue_internal(logos, description, premises, userspace, kind, public)
-
-
-@mcp.tool()
-def measure_issue(
-    issue_id: str,
-    userspace: str = "",
-    longevity: Optional[str] = None,
-    description: Optional[str] = None,
-    add_premises: Optional[list[dict]] = None,
-) -> dict:
-    """
-    Deprecated: use update_issue. Takes the previous names: longevity
-    (kind) and add_premises (add_members).
-    """
-    kind = None
-    if longevity:
-        kind = kind_of(longevity)
-        if kind is None:
-            return validation_error(
-                "Invalid longevity. Use transient, temporal, or epic."
-            ).to_dict()
-    return _update_issue_internal(issue_id, userspace, kind, description, add_premises)
-
-
-@mcp.tool()
-def seal_issue(issue_id: str, userspace: str = "") -> dict:
-    """Deprecated: use close_issue."""
-    return _close_issue_internal(issue_id, userspace)
-
-
-# --- Events and Trends ---
-
-
-@mcp.tool()
-def add_event(
-    name: str,
-    description: str,
-    article_links: list[str],
-    userspace: str = "",
-) -> dict:
-    """
-    Create a new Event from articles, by their links.
-    """
-    members = [article_member(link) for link in article_links]
-    return _create_issue_internal(name, description, members, userspace, KIND_EVENT)
-
-
-@mcp.tool()
-def list_events(userspace: str = "", include_automatic: bool = False) -> dict:
-    """
-    List the Events (issues of kind "event").
-
-    The Events that the event grouping made are left out unless
-    include_automatic is true.
-    """
-    return _list_issues_internal(
-        userspace, kind=KIND_EVENT, include_automatic=include_automatic
-    )
-
-
-@mcp.tool()
-def read_event(event_id: str, userspace: str = "") -> dict:
-    """
-    (Alias for read_issue) Get details of a specific event.
-    """
-    return _read_issue_internal(event_id, userspace)
-
-
-@mcp.tool()
-def get_event(event_id: str, userspace: str = "") -> dict:
-    """
-    (Alias for read_issue) Returns the event document as a dictionary.
-    """
-    return _read_issue_internal(event_id, userspace)
-
-
-@mcp.tool()
-def update_event(
-    event_id: str,
-    userspace: str = "",
-    name: str = None,
-    description: str = None,
-    article_links: list[str] = None,
-) -> dict:
-    """
-    (Alias for update_issue) Update an existing event.
-    """
-    add_members = None
-    if article_links:
-        add_members = [article_member(link) for link in article_links]
-
-    return _update_issue_internal(
-        event_id, userspace, description=description, add_members=add_members
-    )
-
-
-@mcp.tool()
-def delete_event(event_id: str, userspace: str = "") -> dict:
-    """
-    (Alias for delete_issue) Delete an event.
-    """
-    return _delete_issue_internal(event_id, userspace)
-
-
-@mcp.tool()
-def add_trend(
-    name: str,
-    description: str,
-    event_ids: list[str],
-    userspace: str = "",
-) -> dict:
-    """
-    Create a new Trend from Events, by their ids.
-    """
-    members = [{"type": ISSUE, "id": eid} for eid in event_ids]
-    return _create_issue_internal(name, description, members, userspace, KIND_TREND)
-
-
-@mcp.tool()
-def list_trends(userspace: str = "") -> dict:
-    """
-    List the Trends (issues of kind "trend").
-    """
-    return _list_issues_internal(userspace, kind=KIND_TREND)
-
-
-@mcp.tool()
-def read_trend(trend_id: str, userspace: str = "") -> dict:
-    """
-    (Alias for read_issue) Get details of a specific trend.
-    """
-    return _read_issue_internal(trend_id, userspace)
-
-
-@mcp.tool()
-def get_trend(trend_id: str, userspace: str = "") -> dict:
-    """
-    (Alias for read_issue) Returns the trend document as a dictionary.
-    """
-    return _read_issue_internal(trend_id, userspace)
-
-
-@mcp.tool()
-def update_trend(
-    trend_id: str,
-    userspace: str = "",
-    name: str = None,
-    description: str = None,
-    event_ids: list[str] = None,
-) -> dict:
-    """
-    (Alias for update_issue) Update an existing trend.
-    """
-    add_members = None
-    if event_ids:
-        add_members = [{"type": ISSUE, "id": eid} for eid in event_ids]
-
-    return _update_issue_internal(
-        trend_id, userspace, description=description, add_members=add_members
-    )
-
-
-@mcp.tool()
-def delete_trend(trend_id: str, userspace: str = "") -> dict:
-    """
-    (Alias for delete_issue) Delete a trend.
-    """
-    return _delete_issue_internal(trend_id, userspace)

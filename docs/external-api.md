@@ -1,22 +1,61 @@
 # External REST API Documentation
 
-## Note
-This documentation describes the **REST API endpoints** served by the Flask backend (Port 8088) under the `/mcp` prefix.
+## Stability in 1.0
+
+From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable route or tool changes only in a backwards-compatible way until 2.0. **Experimental** interfaces are kept and work, but they are outside that promise and may change or go in any release. Decided in #425.
+
+### REST API (port 8088)
+
+| State | Routes |
+|---|---|
+| Stable | `GET /api/stream.rss`, `GET /api/articles/search` |
+| Stable | `GET`, `POST /api/feeds`; `PUT`, `DELETE /api/feeds/<id>`; `POST /api/feeds/bulk`; `POST /api/feeds/refresh` |
+| Stable | `GET /api/issues/<id>` |
+| Stable | `POST /api/chat`; `GET`, `POST /api/chat/history`; `PUT /api/chat/history/<id>` (the conversation of the side column) |
+| Stable | `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/login/github`, `GET /api/auth/config`, `GET /api/auth/me`, `PUT /api/auth/me/settings` |
+| Stable | `GET`, `PUT /api/config`; `GET`, `PUT`, `DELETE /api/llm/catalog`; `GET /api/llm/providers`; `GET /api/models`; `GET /api/scheduler/logs` |
+| Stable | `GET /api/health`, `GET /metrics` |
+| Experimental | `/api/agents` (all methods) |
+| Experimental | `/api/sessions`, `/api/sessions/*`, `/api/approvals/*` |
+| Experimental | `/api/userspaces` (all methods) |
+| Experimental | `GET /api/mythology` |
+| Experimental | `/mcp/articles`, `/mcp/events`, `/mcp/trends` (described below) |
+| Experimental | `POST /api/auth/login/google`, `POST /api/auth/login/entra` (not working end to end) |
+| Experimental | Writing Issues: `POST /api/issues`, `PATCH`, `DELETE /api/issues/<id>`, `DELETE /api/issues/<id>/members`, `POST /api/issues/<id>/share`; and `GET /api/issues`, `GET /api/issues/search` |
+| Experimental | `GET /api/articles`, `GET /api/articles/recent`, `DELETE /api/articles/<id>`, `POST /api/feeds/refresh/<url>`, `GET /api/stats`, `GET`, `DELETE /api/chat/history/<id>`, `GET /api/chat/history/<id>/export` |
+| Goes in 1.0 | `DELETE /api/issues/<id>/premises`, the previous name of `/members`, with the other old Issue names (#408) |
+
+### MCP tools (port 8090)
+
+| State | Tools |
+|---|---|
+| Stable | Feeds: `add_feed`, `list_feeds`, `delete_feed`, `read_feed`, `update_feed_category` |
+| Stable | Issues: `create_issue`, `update_issue`, `close_issue`, `list_issues`, `read_issue`, `delete_issue`, `search_issues` |
+| Stable | Articles: `search_articles`, `get_recent_articles` |
+| Stable | Staleness: `mark_entity_stale`, `delete_stale_entities` |
+| Stable | Annotations: `reannotate_article`, `list_unannotated_articles`, `get_annotation_stats` |
+| Experimental | Users: `list_users`, `add_user`, `delete_user`, `update_user_role` |
+| Experimental | Agents: `add_agent_config`, `get_agent_config`, `list_agent_configs`, `update_agent_config`, `delete_agent_config` |
+| Removed in 1.0 | The Event and Trend aliases (`add_event`, `list_events`, `read_event`, `get_event`, `update_event`, `delete_event`, the same six for trends, `search_events`, `search_trends`) and the previous names `forge_issue`, `measure_issue`, `seal_issue`. Use the Issue tools with `kind` |
+
+An experimental MCP tool says so in the first sentence of its description, which is what a client and the model see in the tool list.
+
+## The `/mcp` routes
+
+These routes are **experimental** (see above).
+
+This part describes the **REST API endpoints** served by the Flask backend (Port 8088) under the `/mcp` prefix.
 
 **This is NOT the Model Context Protocol (MCP) Server.**
 The actual MCP Server runs on Port 8090 via SSE (Server-Sent Events) and is designed for direct connection with MCP clients (like Claude Desktop or the Moirai Chat Agent).
 
 These REST endpoints are provided for external non-MCP services or legacy integrations that need to access the data via standard HTTP methods.
 
-## Introduction
-
-The External API provides a set of RESTful endpoints...
-
-## Authentication
+### Authentication
 
 Every `/mcp` endpoint requires admin credentials: a JWT of an admin user in `Authorization: Bearer <token>` (from `POST /api/auth/login`) or HTTP Basic with the admin credentials. Requests without credentials get `401`, and non-admin users get `403`. The endpoints take a `userspace` from the caller without an ownership check, which is why they are admin-only. The Helm chart's nginx forwards only `/api` to the backend, so these endpoints are reachable only inside the cluster.
 
-## Endpoints
+### Endpoints
 
 ### Articles
 

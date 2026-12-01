@@ -1,5 +1,6 @@
-import os
 import functools
+import inspect
+import os
 import uuid
 from mcp.server.mcpserver import MCPServer
 
@@ -14,6 +15,24 @@ mcp = MCPServer("Moirai MCP Server", dependencies=["requests", "feedparser"])
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD")
 if not ADMIN_PASSWORD:
     raise RuntimeError("ADMIN_PASSWORD environment variable must be set for MCP server")
+
+
+# Said first in the description of a tool outside the stable 1.0 interface
+# (#425), so a client and the model reading the tool list both see it.
+EXPERIMENTAL_NOTE = (
+    "Experimental: not part of the stable 1.0 interface; it may change or be "
+    "removed in any release."
+)
+
+
+def experimental_tool(name: str | None = None, description: str | None = None):
+    """Register an MCP tool whose description starts with EXPERIMENTAL_NOTE."""
+
+    def decorator(func):
+        text = description or inspect.getdoc(func) or ""
+        return mcp.tool(name=name, description=f"{EXPERIMENTAL_NOTE}\n\n{text}")(func)
+
+    return decorator
 
 
 def admin_required(func):

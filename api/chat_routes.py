@@ -426,7 +426,8 @@ def _build_article_context_lines(entity_data):
     article_id = entity_data.get("_id", "")
     if article_id:
         lines.append(
-            f"To create an Issue from this article, use the add_event tool with article_links=['{article_id}']"
+            "To create an Issue from this article, use the create_issue tool with "
+            f"kind='event' and members=[{{'type': 'article', 'id': '{article_id}'}}]"
         )
 
     return lines
@@ -620,8 +621,8 @@ def _build_context_preamble(context, event=None):
     if context_type == "article":
         lines.append(
             "You already have the full article context above. "
-            "If asked to create an Issue from this article: Use the add_event tool (not create_issue). "
-            "Use the Context entity_id value above as the article_links parameter. "
+            "If asked to create an Issue from this article: use the create_issue tool with kind 'event', "
+            "and give the article as its one member: {'type': 'article', 'id': <the Context entity_id above>}. "
             "Generate an appropriate name and description yourself from the article title and summary — "
             "do NOT ask the user for a name, title, or description. "
             "Do NOT ask the user for the article URL, title, or ID — it is already in this context. "

@@ -7,13 +7,7 @@ from unittest.mock import patch, MagicMock
 from mcp_service.tools.issues import (
     close_issue,
     create_issue,
-    forge_issue,
-    measure_issue,
-    seal_issue,
-    add_event,
-    add_trend,
     list_issues,
-    list_events,
 )
 
 
@@ -60,56 +54,6 @@ def test_create_issue_unit(mock_db):
     assert args[1]["kind"] == "event"
 
 
-def test_add_event_alias_unit(mock_db):
-    mock_db["store"].return_value = "event_123"
-    userspace = "00000000-0000-0000-0000-000000000000"
-
-    with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = add_event(
-            name="Test Event",
-            description="Event Desc",
-            article_links=["http://link1.com"],
-            userspace=userspace,
-        )
-
-    assert isinstance(result, dict)
-    assert result["status"] == "success"
-    assert result["data"]["issue_id"] == "event_123"
-    assert result["data"]["title"] == "Test Event"
-    assert result["data"]["kind"] == "event"
-    mock_db["store"].assert_called_once()
-    args, _ = mock_db["store"].call_args
-    assert args[0] == "issues"  # Verify it uses issues DB
-    assert args[1]["title"] == "Test Event"
-    assert args[1]["kind"] == "event"
-    assert args[1]["members"] == [{"type": "article", "id": "http://link1.com"}]
-
-
-def test_add_trend_alias_unit(mock_db):
-    mock_db["store"].return_value = "trend_123"
-    userspace = "00000000-0000-0000-0000-000000000000"
-
-    with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = add_trend(
-            name="Test Trend",
-            description="Trend Desc",
-            event_ids=["event_1"],
-            userspace=userspace,
-        )
-
-    assert isinstance(result, dict)
-    assert result["status"] == "success"
-    assert result["data"]["issue_id"] == "trend_123"
-    assert result["data"]["title"] == "Test Trend"
-    assert result["data"]["kind"] == "trend"
-    mock_db["store"].assert_called_once()
-    args, _ = mock_db["store"].call_args
-    assert args[0] == "issues"  # Verify it uses issues DB
-    assert args[1]["title"] == "Test Trend"
-    assert args[1]["kind"] == "trend"
-    assert args[1]["members"] == [{"type": "issue", "id": "event_1"}]
-
-
 def test_list_issues_unit(mock_db):
     userspace = "00000000-0000-0000-0000-000000000000"
     mock_response = MagicMock()
@@ -145,22 +89,6 @@ def test_list_issues_unit(mock_db):
     assert asked["userspace"] == userspace
 
 
-def test_list_events_alias_unit(mock_db):
-    userspace = "00000000-0000-0000-0000-000000000000"
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {"docs": []}
-    mock_db["request"].return_value = mock_response
-
-    with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        list_events(userspace=userspace)
-
-    mock_db["request"].assert_called_once()
-    _, kwargs = mock_db["request"].call_args
-    # Verify it filters by the kind event
-    assert kwargs["json_data"]["selector"]["$and"][0]["kind"] == "event"
-
-
 def test_create_issue_defaults_to_deployment_userspace(mock_db):
     mock_db["store"].return_value = "issue_456"
     default_userspace = "11111111-1111-4111-8111-111111111111"
@@ -188,90 +116,27 @@ def test_create_issue_without_userspace_or_default_fails(mock_db):
     mock_db["store"].assert_not_called()
 
 
-# --- the tools of the previous release (#408) -----------------------------------
+# --- closing and listing -------------------------------------------------------
 
 USERSPACE = "00000000-0000-0000-0000-000000000000"
 
 
-def test_forge_issue_takes_the_old_names_and_writes_the_new(mock_db):
-    mock_db["store"].return_value = "issue_9"
-
-    with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = forge_issue(
-            logos="Storm",
-            description="D",
-            premises=[{"type": "message", "id": "https://a.example/1"}],
-            userspace=USERSPACE,
-            longevity="temporal",
-        )
-
-    assert result["status"] == "success"
-    stored = mock_db["store"].call_args[0][1]
-    assert stored["title"] == "Storm"
-    assert stored["kind"] == "trend"
-    assert stored["members"] == [{"type": "article", "id": "https://a.example/1"}]
-    assert stored["status"] == "active"
-    assert "created_at" in stored and stored["closed_at"] is None
-    assert not {"logos", "premises", "longevity", "born_at", "passed_at"} & set(stored)
-
-
-def test_forge_issue_refuses_an_unknown_longevity(mock_db):
-    with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = forge_issue(
-            logos="x", description="y", premises=[], userspace=USERSPACE, longevity="x"
-        )
-
-    assert result["status"] == "error"
-    mock_db["store"].assert_not_called()
-
-
-def test_measure_issue_adds_premises_as_article_members(mock_db):
+def test_close_issue_closes_it(mock_db):
+    mock_db["update"].return_value = (True, "ok")
     mock_db["get"].return_value = {
         "_id": "i1",
         "userspace": USERSPACE,
-        "kind": "event",
-        "members": [{"type": "article", "id": "https://a.example/1"}],
+        "status": "active",
+        "created_at": "2026-11-01T00:00:00+00:00",
     }
-    mock_db["update"].return_value = (True, "ok")
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = measure_issue(
-            "i1",
-            userspace=USERSPACE,
-            longevity="epic",
-            add_premises=[
-                {"type": "message", "id": "https://a.example/1"},
-                {"type": "message", "id": "https://a.example/2"},
-            ],
-        )
+        result = close_issue("i1", userspace=USERSPACE)
 
     assert result["status"] == "success"
     updates = mock_db["update"].call_args[0][2]
-    assert updates["kind"] == "epic"
-    assert updates["members"] == [
-        {"type": "article", "id": "https://a.example/1"},
-        {"type": "article", "id": "https://a.example/2"},
-    ]
-
-
-def test_seal_issue_and_close_issue_close_it(mock_db):
-    mock_db["update"].return_value = (True, "ok")
-    for tool in (seal_issue, close_issue):
-        mock_db["update"].reset_mock()
-        mock_db["get"].return_value = {
-            "_id": "i1",
-            "userspace": USERSPACE,
-            "status": "active",
-            "created_at": "2026-11-01T00:00:00+00:00",
-        }
-
-        with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-            result = tool("i1", userspace=USERSPACE)
-
-        assert result["status"] == "success"
-        updates = mock_db["update"].call_args[0][2]
-        assert updates["status"] == "closed"
-        assert updates["closed_at"]
+    assert updates["status"] == "closed"
+    assert updates["closed_at"]
 
 
 def test_a_closed_issue_is_not_closed_again(mock_db):
@@ -290,14 +155,57 @@ def test_a_closed_issue_is_not_closed_again(mock_db):
     mock_db["update"].assert_not_called()
 
 
-def test_list_issues_reads_the_old_longevity_as_the_kind(mock_db):
+def test_list_issues_filters_by_kind_and_status(mock_db):
     mock_response = MagicMock(status_code=200)
     mock_response.json.return_value = {"docs": []}
     mock_db["request"].return_value = mock_response
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        list_issues(userspace=USERSPACE, longevity="temporal", status="eternal")
+        list_issues(userspace=USERSPACE, kind="trend", status="closed")
 
     selector = mock_db["request"].call_args[1]["json_data"]["selector"]["$and"][0]
     assert selector["kind"] == "trend"
     assert selector["status"] == "closed"
+
+
+def test_the_removed_tools_are_gone():
+    """The Event/Trend aliases and the names of the previous release (#425)."""
+    import asyncio
+
+    from mcp_service import main  # noqa: F401  (imports the tool modules)
+    from mcp_service.core import mcp
+
+    names = {tool.name for tool in asyncio.run(mcp.list_tools())}
+    removed = {
+        f"{verb}_{what}"
+        for what in ("event", "trend")
+        for verb in ("add", "read", "get", "update", "delete")
+    } | {"list_events", "list_trends", "search_events", "search_trends"}
+    removed |= {"forge_issue", "measure_issue", "seal_issue"}
+    assert not removed & names
+    assert {"create_issue", "update_issue", "list_issues", "search_issues"} <= names
+
+
+def test_the_experimental_tools_say_so_first():
+    """Outside the 1.0 promise, and the description says it (#425)."""
+    import asyncio
+
+    from mcp_service import main  # noqa: F401  (imports the tool modules)
+    from mcp_service.core import EXPERIMENTAL_NOTE, mcp
+
+    marked = {
+        tool.name
+        for tool in asyncio.run(mcp.list_tools())
+        if (tool.description or "").startswith(EXPERIMENTAL_NOTE)
+    }
+    assert marked == {
+        "list_users",
+        "add_user",
+        "delete_user",
+        "update_user_role",
+        "add_agent_config",
+        "get_agent_config",
+        "list_agent_configs",
+        "update_agent_config",
+        "delete_agent_config",
+    }

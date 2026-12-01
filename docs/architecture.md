@@ -39,7 +39,7 @@ The core abstraction is the **Hourglass**: articles are grains of sand (raw sign
   - `update_issue` — change an Issue's kind or description, or add members (Lachesis)
   - `close_issue` — close an Issue that has passed (Atropos)
   - `list_issues` — query active or closed issues by kind
-  - `forge_issue`, `measure_issue`, `seal_issue` — the previous names of the three, kept for one release (#408)
+  - Which tools are stable in 1.0 and which experimental: [`external-api.md`](external-api.md#stability-in-10)
 
 ### 2.5 Frontend (Vue.js 3)
 - **Role:** The reader. Three views: Stream, Login and Settings. The Dashboard, Lifespan, Chat, Agents, Sessions and Mythology views were removed in v0.12.0 (#375); their backend remains, and functions return as parts of the Stream page.

@@ -68,12 +68,13 @@ The production instance is close to what its owner uses every day, so the next g
 
 | Issue | What | Status |
 |---|---|---|
-| #408 | **Remove the old Issue names**: the MCP tools `forge_issue`, `measure_issue` and `seal_issue`, `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py`. 1.0 is the last break of compatibility before the contracts are frozen | Planned |
+| #408 | **Remove the old Issue names**: `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py` (the MCP tools `forge_issue`, `measure_issue` and `seal_issue` went with #425). 1.0 is the last break of compatibility before the contracts are frozen | Planned |
 | #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured; an automatic Event can be kept as one's own from the side column (the last acceptance criterion). Then #378 is closed | Planned |
 | #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | Open |
 | #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | Open |
 | #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | Open |
-| — | **Documentation for 1.0**: README, installation and Helm values, and which interfaces are stable (the REST API and the MCP tools) | Planned |
+| #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Open |
+| — | **Documentation for 1.0**: README, installation and Helm values | Planned |
 
 ---
 

@@ -184,7 +184,6 @@ Moirai exposes its own MCP server (running on port 8090) which provides tools fo
 - `list_issues(userspace)` — List all issues (without the Events the event grouping made, unless `include_automatic=true`)
 - `close_issue(userspace, issue_id)` — Close issue
 - `update_issue(userspace, issue_id, ...)` — Update issue
-- `forge_issue`, `seal_issue`, `measure_issue` — the previous names of the three, with the previous parameters (`logos`, `premises`, `longevity`), kept for one release (#408)
 
 #### **Agent Configuration**
 - `list_agents(userspace)` — View agents
