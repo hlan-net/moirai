@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from ..core import mcp, auth_required, resolve_userspace, validate_userspace
+from ..core import mcp, resolve_userspace, validate_userspace
 from ..db import store_doc, db_request, get_doc, update_doc, delete_doc
 from api.db_constants import without_automatic_events
 from api.issue_fields import (
@@ -333,7 +333,6 @@ def _delete_issue_internal(issue_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def create_issue(
     title: str,
     description: str,
@@ -365,7 +364,6 @@ def create_issue(
 
 
 @mcp.tool()
-@auth_required
 def update_issue(
     issue_id: str,
     userspace: str = "",
@@ -393,7 +391,6 @@ def update_issue(
 
 
 @mcp.tool()
-@auth_required
 def close_issue(
     issue_id: str,
     userspace: str = "",
@@ -416,7 +413,6 @@ def close_issue(
 
 
 @mcp.tool()
-@auth_required
 def list_issues(
     userspace: str = "",
     kind: Optional[str] = None,
@@ -447,7 +443,6 @@ def list_issues(
 
 
 @mcp.tool()
-@auth_required
 def read_issue(issue_id: str, userspace: str = "") -> dict:
     """
     Read the full details of a specific Issue: all its members, metadata,
@@ -466,7 +461,6 @@ def read_issue(issue_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def delete_issue(issue_id: str, userspace: str = "") -> dict:
     """Irreversibly remove an issue record."""
     return _delete_issue_internal(issue_id, userspace)
@@ -476,7 +470,6 @@ def delete_issue(issue_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def forge_issue(
     logos: str,
     description: str,
@@ -498,7 +491,6 @@ def forge_issue(
 
 
 @mcp.tool()
-@auth_required
 def measure_issue(
     issue_id: str,
     userspace: str = "",
@@ -521,7 +513,6 @@ def measure_issue(
 
 
 @mcp.tool()
-@auth_required
 def seal_issue(issue_id: str, userspace: str = "") -> dict:
     """Deprecated: use close_issue."""
     return _close_issue_internal(issue_id, userspace)
@@ -531,7 +522,6 @@ def seal_issue(issue_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def add_event(
     name: str,
     description: str,
@@ -546,7 +536,6 @@ def add_event(
 
 
 @mcp.tool()
-@auth_required
 def list_events(userspace: str = "", include_automatic: bool = False) -> dict:
     """
     List the Events (issues of kind "event").
@@ -560,7 +549,6 @@ def list_events(userspace: str = "", include_automatic: bool = False) -> dict:
 
 
 @mcp.tool()
-@auth_required
 def read_event(event_id: str, userspace: str = "") -> dict:
     """
     (Alias for read_issue) Get details of a specific event.
@@ -569,7 +557,6 @@ def read_event(event_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def get_event(event_id: str, userspace: str = "") -> dict:
     """
     (Alias for read_issue) Returns the event document as a dictionary.
@@ -578,7 +565,6 @@ def get_event(event_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def update_event(
     event_id: str,
     userspace: str = "",
@@ -599,7 +585,6 @@ def update_event(
 
 
 @mcp.tool()
-@auth_required
 def delete_event(event_id: str, userspace: str = "") -> dict:
     """
     (Alias for delete_issue) Delete an event.
@@ -608,7 +593,6 @@ def delete_event(event_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def add_trend(
     name: str,
     description: str,
@@ -623,7 +607,6 @@ def add_trend(
 
 
 @mcp.tool()
-@auth_required
 def list_trends(userspace: str = "") -> dict:
     """
     List the Trends (issues of kind "trend").
@@ -632,7 +615,6 @@ def list_trends(userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def read_trend(trend_id: str, userspace: str = "") -> dict:
     """
     (Alias for read_issue) Get details of a specific trend.
@@ -641,7 +623,6 @@ def read_trend(trend_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def get_trend(trend_id: str, userspace: str = "") -> dict:
     """
     (Alias for read_issue) Returns the trend document as a dictionary.
@@ -650,7 +631,6 @@ def get_trend(trend_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def update_trend(
     trend_id: str,
     userspace: str = "",
@@ -671,7 +651,6 @@ def update_trend(
 
 
 @mcp.tool()
-@auth_required
 def delete_trend(trend_id: str, userspace: str = "") -> dict:
     """
     (Alias for delete_issue) Delete a trend.

@@ -77,8 +77,11 @@ def test_an_empty_selector_becomes_the_filter_alone() -> None:
 
 @pytest.fixture
 def api_query():
+    # Every userspace readable, as for an admin: the narrowing to the
+    # caller's userspaces (#399) is in test_issue_userspace_rest.py.
     with (
         patch("api.routes.check_public_read_access", return_value=True),
+        patch("api.routes.usable_userspaces", return_value=None),
         patch("api.routes.query_couchdb", return_value=[{"_id": "i1"}]) as query,
     ):
         yield query

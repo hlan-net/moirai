@@ -1,6 +1,6 @@
 from datetime import datetime
 from api.passwords import hash_password
-from ..core import mcp, auth_required
+from ..core import mcp, admin_required
 from ..db import db_request, update_doc, delete_doc, store_doc
 from ..responses import (
     success,
@@ -16,7 +16,7 @@ from ..responses import (
 
 
 @mcp.tool()
-@auth_required
+@admin_required
 def list_users() -> dict:
     """
     List all registered users in the system. (Admin only)
@@ -63,7 +63,7 @@ def list_users() -> dict:
 
 
 @mcp.tool()
-@auth_required
+@admin_required
 def add_user(email: str, password: str, role: str = "user") -> dict:
     """
     Create a new user. (Admin only)
@@ -122,7 +122,7 @@ def add_user(email: str, password: str, role: str = "user") -> dict:
 
 
 @mcp.tool()
-@auth_required
+@admin_required
 def delete_user(user_id: str) -> dict:
     """
     Delete a user by their unique ID. (Admin only)
@@ -144,7 +144,7 @@ def delete_user(user_id: str) -> dict:
 
 
 @mcp.tool()
-@auth_required
+@admin_required
 def update_user_role(user_id: str, role: str) -> dict:
     """
     Change a user's role. (Admin only)

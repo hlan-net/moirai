@@ -26,6 +26,7 @@ from .db import (
 from .bluesky_ops import bluesky_uri_to_url, generate_bluesky_post_text, post_to_bluesky
 from .userspace_ops import (
     can_access_userspace,
+    usable_userspaces,
     get_default_userspace,
     get_userspace,
     resolve_llm_config,
@@ -796,6 +797,7 @@ def list_issues():
     # the Issues somebody made unless the caller asks for the others too.
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
+    selector = _only_readable_issues(selector)
 
     # A query, not a read of the whole database: the filter runs in CouchDB,
     # and the design documents of the indexes stay out of the answer. The
@@ -823,7 +825,9 @@ def create_issue():
         validated.title, validated.description, members, validated.kind
     )
     issue_doc["public"] = validated.public
-    issue_doc["userspace"] = g.user_id
+    # The deployment's userspace, where the lists and the Stream look (#399);
+    # the user's own id only when no default can be resolved.
+    issue_doc["userspace"] = get_default_userspace() or g.user_id
 
     doc_id = store_to_couchdb("issues", issue_doc)
     if not doc_id:
@@ -857,13 +861,40 @@ def _may_read_issue(issue: dict) -> bool:
     read at all. An issue of another (legacy) userspace needs a logged-in
     caller who owns that userspace or is an admin (``can_access_userspace``).
     """
-    userspace = issue.get("userspace")
+    userspace = _extract_userspace(issue)
     if not userspace or userspace == get_default_userspace():
         return True
     success, _ = verify_jwt_in_request()
     return success and can_access_userspace(
         userspace, getattr(g, "user_id", None), getattr(g, "user_role", None)
     )
+
+
+def _only_readable_issues(selector: dict) -> dict:
+    """The selector, narrowed to the Issues the caller may read (#399).
+
+    The rule of ``_may_read_issue``: an Issue of the deployment's userspace,
+    or of no userspace, for whoever may read at all; another userspace for
+    its owner and admins. The lists showed every userspace while a single
+    Issue was already hidden.
+    """
+    success, _ = verify_jwt_in_request()
+    allowed = usable_userspaces(
+        getattr(g, "user_id", None) if success else None,
+        getattr(g, "user_role", None) if success else None,
+    )
+    if allowed is None:
+        return selector
+    # An Issue without a userspace belongs to none (as `_extract_userspace`).
+    readable = {
+        "$or": [
+            {"userspace": {"$in": allowed}},
+            {"userspace": {"$exists": False}},
+        ]
+    }
+    if not selector:
+        return readable
+    return {"$and": [selector, readable]}
 
 
 # Upper bound on the nested issues one GET /api/issues/<id>?expand=issues resolves.
@@ -1026,9 +1057,12 @@ def share_issue(issue_id: str):
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
-    userspace_id = issue.get("userspace")
+    userspace_id = _extract_userspace(issue)
     if not userspace_id:
         return jsonify({"error": "Issue has no userspace"}), 400
+    # The post goes out with the userspace's Bluesky account (#399).
+    if not can_access_userspace(userspace_id, g.user_id, g.user_role):
+        abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
     try:
         ShareIssueRequest(**request.json)
@@ -1550,6 +1584,7 @@ def search_issues_endpoint():
 
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
+    selector = _only_readable_issues(selector)
 
     issues = query_couchdb("issues", selector=selector, limit=limit)
 
