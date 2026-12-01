@@ -42,6 +42,13 @@ def test_the_article_member_is_its_link():
     assert f"{{'type': 'article', 'id': '{link}'}}" in "\n".join(lines)
 
 
+def test_an_apostrophe_in_the_link_is_quoted():
+    link = "https://a.example/o'reilly"
+    lines = _build_article_context_lines({"link": link})
+
+    assert f"""{{'type': 'article', 'id': "{link}"}}""" in "\n".join(lines)
+
+
 def test_context_preamble_includes_issue_creation_guidance():
     """Test that context preamble for articles includes issue creation guidance."""
     context = {

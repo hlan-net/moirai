@@ -25,6 +25,7 @@ from .db import (
 )
 from .auth import jwt_required
 from .db_constants import EVENT_GROUP_ORIGIN
+from .issue_fields import article_member
 from .userspace_ops import (
     can_access_userspace,
     get_default_userspace,
@@ -429,7 +430,8 @@ def _build_article_context_lines(entity_data):
     if article_link:
         lines.append(
             "To create an Issue from this article, use the create_issue tool with "
-            f"kind='event' and members=[{{'type': 'article', 'id': '{article_link}'}}]"
+            # repr quotes the link, an apostrophe in it included.
+            f"kind='event' and members=[{article_member(article_link)!r}]"
         )
 
     return lines
