@@ -861,7 +861,7 @@ def _may_read_issue(issue: dict) -> bool:
     read at all. An issue of another (legacy) userspace needs a logged-in
     caller who owns that userspace or is an admin (``can_access_userspace``).
     """
-    userspace = issue.get("userspace")
+    userspace = _extract_userspace(issue)
     if not userspace or userspace == get_default_userspace():
         return True
     success, _ = verify_jwt_in_request()
@@ -874,7 +874,7 @@ def _only_readable_issues(selector: dict) -> dict:
     """The selector, narrowed to the Issues the caller may read (#399).
 
     The rule of ``_may_read_issue``: an Issue of the deployment's userspace,
-    or of no userspace, for whoever may read at all; another userspace for
+    or of no userspace (neither `userspace` nor the legacy `namespace`), for whoever may read at all; another userspace for
     its owner and admins. The lists showed every userspace while a single
     Issue was already hidden.
     """
@@ -885,10 +885,13 @@ def _only_readable_issues(selector: dict) -> dict:
     )
     if allowed is None:
         return selector
+    # The userspace of an Issue is `userspace`, else the legacy `namespace`
+    # (as `_extract_userspace`); one with neither belongs to no userspace.
     readable = {
         "$or": [
             {"userspace": {"$in": allowed}},
-            {"userspace": {"$exists": False}},
+            {"userspace": {"$exists": False}, "namespace": {"$in": allowed}},
+            {"userspace": {"$exists": False}, "namespace": {"$exists": False}},
         ]
     }
     if not selector:
@@ -1056,7 +1059,7 @@ def share_issue(issue_id: str):
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
-    userspace_id = issue.get("userspace")
+    userspace_id = _extract_userspace(issue)
     if not userspace_id:
         return jsonify({"error": "Issue has no userspace"}), 400
     # The post goes out with the userspace's Bluesky account (#399).

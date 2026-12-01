@@ -102,7 +102,7 @@ GitHub Actions (`ci.yml`): `test` (conda env + ruff + pytest + Docker build), `u
 
 ### Security & Auth
 - API routes MUST use `@requires_auth` decorator (`api/auth.py`). Public read mode available via `ALLOW_PUBLIC_READ=true`.
-- **Who may use a userspace** (#399): everyone the deployment's default userspace, another one only its owner and admins (`can_access_userspace()` in `api/userspace_ops.py`; `usable_userspaces()` lists them for a query). REST routes that take or read a userspace check it; lists narrow their selector to those userspaces.
+- **Who may use a userspace** (#399): everyone the deployment's default userspace, another one only its owner (a user's own id counts as theirs) and admins (`can_access_userspace()` in `api/userspace_ops.py`; `usable_userspaces()` lists them for a query). REST routes that take or read a userspace check it; lists narrow their selector to those userspaces.
 - MCP tools: take `userspace: str = ""`, resolve it with `resolve_userspace()` (empty → the deployment's default userspace) and check it with `validate_userspace()`, which also refuses a userspace the caller may not use (the caller comes from `AuthMiddleware` through `mcp_service/caller.py`; in-process calls by agents have none and are not restricted). A tool that acts on the whole deployment takes `@admin_required`.
 - All text inputs sanitized with `bleach.clean()`. Request validation via Pydantic models in `api/validation.py`.
 - CSRF enabled by default (Flask-WTF); disabled in test mode or via `DISABLE_CSRF=true`.

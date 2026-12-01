@@ -116,8 +116,8 @@ def _asked_by_list(app, verify) -> dict:
     "who, readable",
     [
         (_as(None), [DEFAULT]),  # public read
-        (_as("user-1"), [DEFAULT, OWNED]),
-        (_as("user-2"), [DEFAULT]),
+        (_as("user-1"), [DEFAULT, "user-1", OWNED]),
+        (_as("user-2"), [DEFAULT, "user-2"]),
         (_as("admin-1", "admin"), None),
     ],
 )
@@ -125,8 +125,16 @@ def test_the_list_shows_the_userspaces_the_caller_may_use(app, who, readable):
     asked = _asked_by_list(app, who)
     assert _readable(asked) == readable
     if readable is not None:
-        # An Issue stored without a userspace stays readable, as by id.
-        assert {"userspace": {"$exists": False}} in asked["$or"]
+        # The legacy field counts only where `userspace` is missing, and an
+        # Issue with neither stays readable, as by id.
+        assert {
+            "userspace": {"$exists": False},
+            "namespace": {"$in": readable},
+        } in asked["$or"]
+        assert {
+            "userspace": {"$exists": False},
+            "namespace": {"$exists": False},
+        } in asked["$or"]
 
 
 def test_the_search_shows_the_userspaces_the_caller_may_use(app) -> None:
@@ -136,7 +144,7 @@ def test_the_search_shows_the_userspaces_the_caller_may_use(app) -> None:
     ):
         res = app.test_client().get("/api/issues/search?q=storm")
     assert res.status_code == 200
-    assert _readable(query.call_args.kwargs["selector"]) == [DEFAULT]
+    assert _readable(query.call_args.kwargs["selector"]) == [DEFAULT, "user-2"]
 
 
 # --- POST /api/issues/<id>/share ----------------------------------------------
@@ -152,3 +160,26 @@ def test_sharing_an_issue_of_a_foreign_userspace_is_refused(app) -> None:
         res = app.test_client().post("/api/issues/i1/share", json={})
     assert res.status_code == 404
     userspace_doc.assert_not_called()  # its Bluesky account is not read
+
+
+# --- GET /api/issues/<id> -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "issue, visible",
+    [
+        ({"_id": "i1", "namespace": "33333333-3333-4333-8333-333333333333"}, False),
+        ({"_id": "i1", "namespace": DEFAULT}, True),
+        ({"_id": "i1", "userspace": "user-2"}, True),  # stored without a default
+        ({"_id": "i1"}, True),
+    ],
+)
+def test_a_single_issue_follows_the_same_rule(app, issue, visible) -> None:
+    with (
+        patch("api.routes.check_public_read_access", return_value=True),
+        patch("api.routes.verify_jwt_in_request", side_effect=_as("user-2")),
+        patch("api.routes.fetch_from_couchdb", return_value=dict(issue)),
+        patch("api.routes.get_default_userspace", return_value=DEFAULT),
+    ):
+        res = app.test_client().get("/api/issues/i1")
+    assert res.status_code == (200 if visible else 404)

@@ -8,7 +8,7 @@ Provides tools to:
 
 from ..core import mcp, resolve_userspace, validate_userspace
 from ..db import db_request
-from .userspace import build_userspace_selector
+from .userspace import build_userspace_selector, extract_userspace
 from tasks.annotator import annotate_article, store_annotation
 from ..responses import (
     success,
@@ -54,6 +54,10 @@ def reannotate_article(article_id: str, userspace: str = "") -> dict:
             ).to_dict()
 
         doc = resp.json()
+        # The userspace was checked, the article must be one of its own (#399).
+        article_userspace = extract_userspace(doc)
+        if article_userspace and article_userspace != userspace:
+            return not_found_error("article", article_id).to_dict()
 
         title = doc.get("title", "")
         summary = doc.get("summary", "") or doc.get("description", "")

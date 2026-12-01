@@ -93,6 +93,7 @@ def no_backend_calls():
         (USER, FOREIGN, False),
         (ADMIN, FOREIGN, True),
         ({}, FOREIGN, False),  # a verified token without a subject
+        ({"sub": FOREIGN, "role": "user"}, FOREIGN, True),  # a user's own id
     ],
 )
 def test_caller_may_use(who, userspace, allowed):
@@ -270,3 +271,27 @@ def test_the_caller_of_the_sse_session_reaches_a_sync_tool():
 
     text = result.content[0].text
     assert '"sub":"user-1"' in text.replace(" ", "")
+
+
+# --- An article of another userspace --------------------------------------------
+
+
+def test_reannotation_refuses_an_article_of_another_userspace():
+    from unittest.mock import MagicMock
+
+    from mcp_service.tools import annotations
+
+    article = MagicMock(status_code=200)
+    article.json.return_value = {"_id": "a1", "title": "T", "userspace": FOREIGN}
+    with (
+        caller(USER),
+        patch.object(annotations, "db_request", return_value=article),
+        patch.object(annotations, "annotate_article") as annotate,
+        patch.object(annotations, "store_annotation") as store,
+    ):
+        result = annotations.reannotate_article("a1", userspace=DEFAULT)
+
+    assert result["status"] == "error"
+    assert result["error_code"] == "ARTICLE_NOT_FOUND"
+    annotate.assert_not_called()
+    store.assert_not_called()

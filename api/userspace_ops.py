@@ -98,9 +98,13 @@ def can_access_userspace(
 
     Moirai is single-tenant: any authenticated user may use the deployment's
     default userspace. Other (legacy) userspaces stay limited to their owner
-    and admins.
+    and admins. A user's own id is their userspace too: the migration gives a
+    user's userspace the user's id (``migrate_user_llm_settings_to_userspace``),
+    and where no default resolves, Issues and chats are stored under it.
     """
     if role == "admin" or userspace_id == get_default_userspace():
+        return True
+    if user_id and userspace_id == user_id:
         return True
     doc = get_userspace(userspace_id)
     return bool(doc) and doc.get("owner_user_id") == user_id
@@ -110,7 +114,8 @@ def usable_userspaces(user_id: str | None, role: str | None) -> list[str] | None
     """The userspaces a user may use, by the rule of ``can_access_userspace``.
 
     None means every userspace (an admin). Otherwise the deployment's default
-    userspace and those the user owns; an anonymous reader gets the default.
+    userspace, the user's own id and the userspaces the user owns; an
+    anonymous reader gets the default.
     """
     if role == "admin":
         return None
@@ -119,6 +124,8 @@ def usable_userspaces(user_id: str | None, role: str | None) -> list[str] | None
     if default:
         allowed.append(default)
     if user_id:
+        if user_id not in allowed:
+            allowed.append(user_id)
         owned = query_couchdb(
             USERSPACES_DB, selector={"owner_user_id": user_id}, fields=["_id"]
         )
