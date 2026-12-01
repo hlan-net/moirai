@@ -68,7 +68,3 @@ class TestFaviconFetcher(unittest.TestCase):
 
             # Should return empty string, not a default unverified URL
             self.assertEqual(result, "")
-
-
-if __name__ == "__main__":
-    unittest.main()

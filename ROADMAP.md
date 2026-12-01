@@ -73,6 +73,7 @@ The production instance is close to what its owner uses every day, so the next g
 | #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | Open |
 | #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | Open |
 | #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | Open |
+| #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | #423 and #424 done; #425 and #426 in review |
 | #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Open |
 | — | **Documentation for 1.0**: README, installation and Helm values | Planned |
 

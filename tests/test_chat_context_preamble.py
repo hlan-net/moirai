@@ -1,15 +1,8 @@
+"""The context preamble of a conversation about an article or an Issue.
+
+An article context tells the model to use create_issue with kind 'event' and
+the article's link as its one member; an Issue context does not.
 """
-Test for the Issue Raise Wizard fix (Bug: Missing premises parameter, now members).
-
-Verifies that:
-1. Context preamble for articles says how to create an Issue with create_issue
-2. Article ID is passed to the context as the Issue's member
-"""
-
-import sys
-import os
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.chat_routes import _build_article_context_lines, _build_context_preamble
 
@@ -73,7 +66,7 @@ def test_context_preamble_includes_issue_creation_guidance():
 
 
 def test_context_preamble_for_non_article_unchanged():
-    """Test that non-article context is not affected."""
+    """An Issue context carries no guidance for creating an Issue of an article."""
     context = {
         "type": "issue",
         "entity_id": "issue-123",
