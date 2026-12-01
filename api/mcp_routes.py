@@ -71,7 +71,13 @@ def _normalize_trend_payload(payload):
 
 
 def _userspace_selector(userspace):
-    return {"$or": [{"userspace": userspace}, {"namespace": userspace}]}
+    return {
+        "$or": [
+            {"userspace": userspace},
+            # The legacy field counts only where the current one is missing.
+            {"userspace": {"$exists": False}, "namespace": userspace},
+        ]
+    }
 
 
 def _extract_userspace(doc):

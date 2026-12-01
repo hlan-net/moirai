@@ -121,7 +121,10 @@ def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> d
     if not valid:
         return validation_error(err).to_dict()
     userspace_selector: dict[str, Any] = {
-        "$or": [{"userspace": userspace}, {"namespace": userspace}]
+        "$or": [
+            {"userspace": userspace},
+            {"userspace": {"$exists": False}, "namespace": userspace},
+        ]
     }
     selector: dict[str, Any] = userspace_selector
     if owner_user_id:

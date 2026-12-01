@@ -23,7 +23,13 @@ agent_blueprint = Blueprint("agents", __name__)
 
 
 def _userspace_selector(userspace: str) -> dict:
-    return {"$or": [{"userspace": userspace}, {"namespace": userspace}]}
+    return {
+        "$or": [
+            {"userspace": userspace},
+            # The legacy field counts only where the current one is missing.
+            {"userspace": {"$exists": False}, "namespace": userspace},
+        ]
+    }
 
 
 def _extract_userspace(doc: dict) -> str | None:

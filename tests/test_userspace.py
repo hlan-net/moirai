@@ -265,3 +265,19 @@ class TestCanAccessUserspace:
             "api.userspace_ops.fetch_from_couchdb", return_value=None
         ):
             assert not can_access_userspace(DEFAULT_UUID, "someone", "user")
+
+
+def test_the_legacy_field_counts_only_without_the_current_one():
+    """A document with userspace B and namespace A is B's, not A's (#399)."""
+    from api.agent_routes import _userspace_selector as agents
+    from api.mcp_routes import _userspace_selector as legacy_routes
+    from mcp_service.tools.userspace import build_userspace_selector
+
+    expected = {
+        "$or": [
+            {"userspace": "A"},
+            {"userspace": {"$exists": False}, "namespace": "A"},
+        ]
+    }
+    for build in (agents, legacy_routes, build_userspace_selector):
+        assert build("A") == expected

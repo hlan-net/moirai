@@ -480,7 +480,10 @@ class CouchIssues:
             selector={
                 "type": "issue",
                 "origin": ORIGIN,
-                "$or": [{"userspace": userspace}, {"namespace": userspace}],
+                "$or": [
+                    {"userspace": userspace},
+                    {"userspace": {"$exists": False}, "namespace": userspace},
+                ],
                 "event.last_published": {"$gte": _iso(since)},
             },
             limit=FIND_LIMIT,
