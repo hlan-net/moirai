@@ -176,7 +176,23 @@ def _make_patches(db_instance: AgentMockDB) -> list:
         patch("api.db.query_couchdb", side_effect=db_instance.query_couchdb),
         patch("api.db.store_to_couchdb", side_effect=db_instance.store_to_couchdb),
         patch("tasks.init.init_db"),
+        # The userspace rule (#399): VALID_USERSPACE is the deployment's,
+        # OWNED_USERSPACE belongs to the regular user, others to nobody here.
+        patch(
+            "api.userspace_ops.get_default_userspace",
+            side_effect=lambda: VALID_USERSPACE,
+        ),
+        patch("api.userspace_ops.get_userspace", side_effect=_userspace_doc),
+        # The route's own fallback for a missing userspace: none unless a test
+        # says so (and no wait for an absent CouchDB).
+        patch("api.agent_routes.get_default_userspace", return_value=None),
     ]
+
+
+def _userspace_doc(userspace_id: str) -> dict | None:
+    if userspace_id == OWNED_USERSPACE and "user" in _user_ids:
+        return {"_id": userspace_id, "owner_user_id": _user_ids["user"]}
+    return None
 
 
 @pytest.fixture(scope="module")
@@ -197,6 +213,7 @@ def client(db):
 VALID_USERSPACE = str(uuid.uuid4())
 VALID_OWNER_ID = str(uuid.uuid4())
 OTHER_USERSPACE = str(uuid.uuid4())
+OWNED_USERSPACE = str(uuid.uuid4())
 
 _USER_EMAIL = f"agent_route_user_{secrets.token_hex(4)}@example.com"
 _USER_PASSWORD = "TestPassword123!"
@@ -410,9 +427,19 @@ def test_delete_agent_success(client, db):
 # ---------------------------------------------------------------------------
 
 
-def test_get_agent_wrong_userspace_returns_404(client):
-    """GET /api/agents/<id> with a different userspace must return 404."""
+def test_get_agent_foreign_userspace_returns_403(client):
+    """GET /api/agents/<id> in a userspace the user may not use is refused (#399)."""
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
+    agent_id = _created_agent_id["id"]
+    resp = client.get(
+        f"/api/agents/{agent_id}?userspace={OTHER_USERSPACE}", headers=headers
+    )
+    assert resp.status_code == 403
+
+
+def test_get_agent_wrong_userspace_returns_404_for_admin(client):
+    """An admin may use any userspace; the agent is not found in another one."""
+    headers = {"Authorization": f"Bearer {_tokens['admin']}"}
     agent_id = _created_agent_id["id"]
     resp = client.get(
         f"/api/agents/{agent_id}?userspace={OTHER_USERSPACE}", headers=headers
@@ -429,14 +456,40 @@ def test_get_nonexistent_agent_returns_404(client):
     assert resp.status_code == 404
 
 
-def test_delete_agent_wrong_userspace_returns_404(client):
-    """DELETE /api/agents/<id> with a different userspace must return 404."""
+def test_delete_agent_foreign_userspace_returns_403(client):
+    """DELETE /api/agents/<id> in a userspace the user may not use is refused."""
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
     agent_id = _created_agent_id["id"]
     resp = client.delete(
         f"/api/agents/{agent_id}?userspace={OTHER_USERSPACE}", headers=headers
     )
-    assert resp.status_code == 404
+    assert resp.status_code == 403
+
+
+def test_create_agent_in_foreign_userspace_returns_403(client, db):
+    """POST /api/agents refuses a userspace the user neither owns nor shares (#399)."""
+    headers = {"Authorization": f"Bearer {_tokens['user']}"}
+    before = len(db.agent_configs)
+    payload = _agent_payload(userspace=OTHER_USERSPACE, owner_user_id=_user_ids["user"])
+    resp = client.post("/api/agents", json=payload, headers=headers)
+    assert resp.status_code == 403
+    assert len(db.agent_configs) == before
+
+
+def test_create_agent_in_own_userspace(client):
+    """The owner of a userspace may create an agent in it."""
+    headers = {"Authorization": f"Bearer {_tokens['user']}"}
+    payload = _agent_payload(userspace=OWNED_USERSPACE, owner_user_id=_user_ids["user"])
+    resp = client.post("/api/agents", json=payload, headers=headers)
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    assert resp.get_json()["userspace"] == OWNED_USERSPACE
+
+
+def test_admin_can_create_agent_in_any_userspace(client):
+    headers = {"Authorization": f"Bearer {_tokens['admin']}"}
+    payload = _agent_payload(userspace=OTHER_USERSPACE)
+    resp = client.post("/api/agents", json=payload, headers=headers)
+    assert resp.status_code == 201, resp.get_data(as_text=True)
 
 
 def test_admin_cannot_set_other_owner_as_non_admin(client):

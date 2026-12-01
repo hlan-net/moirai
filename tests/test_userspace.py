@@ -180,6 +180,16 @@ class TestCanAccessUserspace:
             assert not can_access_userspace(DEFAULT_UUID, "someone", "user")
 
 
+def test_a_userspace_is_matched_by_its_own_field_only():
+    """The legacy field ``namespace`` is no longer read (#424)."""
+    from api.agent_routes import _userspace_selector as agents
+    from api.mcp_routes import _userspace_selector as legacy_routes
+    from mcp_service.tools.userspace import build_userspace_selector
+
+    for build in (agents, legacy_routes, build_userspace_selector):
+        assert build("A") == {"userspace": "A"}
+
+
 class TestDropStoredLlmConfig:
     def test_removes_the_block_and_leaves_other_documents(self):
         docs = [

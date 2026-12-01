@@ -6,9 +6,9 @@ Provides tools to:
 - get annotation statistics for a userspace
 """
 
-from ..core import mcp, auth_required, resolve_userspace, validate_userspace
+from ..core import mcp, resolve_userspace, validate_userspace
 from ..db import db_request
-from .userspace import build_userspace_selector
+from .userspace import build_userspace_selector, extract_userspace
 from tasks.annotator import annotate_article, store_annotation
 from ..responses import (
     success,
@@ -23,7 +23,6 @@ ARTICLES_DB = "articles"
 
 
 @mcp.tool()
-@auth_required
 def reannotate_article(article_id: str, userspace: str = "") -> dict:
     """
     Re-run AI annotation on a specific article, overwriting any existing annotation.
@@ -55,6 +54,12 @@ def reannotate_article(article_id: str, userspace: str = "") -> dict:
             ).to_dict()
 
         doc = resp.json()
+        # The userspace was checked, the article must be one of its own (#399).
+        # An article without one belongs to the deployment's default userspace,
+        # as the event grouping reads it.
+        article_userspace = extract_userspace(doc) or resolve_userspace("")
+        if article_userspace != userspace:
+            return not_found_error("article", article_id).to_dict()
 
         title = doc.get("title", "")
         summary = doc.get("summary", "") or doc.get("description", "")
@@ -88,7 +93,6 @@ def reannotate_article(article_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def list_unannotated_articles(userspace: str = "", limit: int = 50) -> dict:
     """
     List articles in a userspace that have not yet been annotated by AI.
@@ -158,7 +162,6 @@ def list_unannotated_articles(userspace: str = "", limit: int = 50) -> dict:
 
 
 @mcp.tool()
-@auth_required
 def get_annotation_stats(userspace: str = "") -> dict:
     """
     Get annotation statistics for a userspace: total articles, annotated count,

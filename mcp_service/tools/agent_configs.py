@@ -10,9 +10,9 @@ from api.db import (
     delete_from_couchdb,
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
-from mcp_service.core import mcp
+from mcp_service.core import mcp, resolve_userspace, validate_userspace
 
-from .userspace import extract_userspace
+from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
     validation_error,
@@ -44,6 +44,10 @@ def add_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
+    valid, err = validate_userspace(userspace)
+    if not valid:
+        return validation_error(err).to_dict()
     try:
         resolved_owner_user_id = owner_user_id or user_id
         agent_config_data: dict[str, Any] = {
@@ -89,6 +93,10 @@ def get_agent_config(agent_id: str, userspace: str) -> dict:
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
+    valid, err = validate_userspace(userspace)
+    if not valid:
+        return validation_error(err).to_dict()
     config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
     if isinstance(config, dict) and extract_userspace(config) == userspace:
         return success(
@@ -110,7 +118,11 @@ def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> d
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace_selector: dict[str, Any] = {"userspace": userspace}
+    userspace = resolve_userspace(userspace)
+    valid, err = validate_userspace(userspace)
+    if not valid:
+        return validation_error(err).to_dict()
+    userspace_selector = build_userspace_selector(userspace)
     selector: dict[str, Any] = userspace_selector
     if owner_user_id:
         selector = {"$and": [userspace_selector, {"owner_user_id": owner_user_id}]}
@@ -145,6 +157,10 @@ def update_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
+    valid, err = validate_userspace(userspace)
+    if not valid:
+        return validation_error(err).to_dict()
     existing_config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
     if (
         not isinstance(existing_config, dict)
@@ -153,7 +169,14 @@ def update_agent_config(
         return not_found_error("agent_config", agent_id).to_dict()
 
     update_data: dict[str, Any] = {}
-    excluded_keys = {"agent_id", "existing_config", "update_data", "userspace"}
+    excluded_keys = {
+        "agent_id",
+        "existing_config",
+        "update_data",
+        "userspace",
+        "valid",
+        "err",
+    }
     for key, value in locals().items():
         if value is not None and key not in excluded_keys:
             update_data[key] = value
@@ -184,6 +207,10 @@ def delete_agent_config(agent_id: str, userspace: str) -> dict:
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
+    valid, err = validate_userspace(userspace)
+    if not valid:
+        return validation_error(err).to_dict()
     config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
     if not isinstance(config, dict) or extract_userspace(config) != userspace:
         return not_found_error("agent_config", agent_id).to_dict()

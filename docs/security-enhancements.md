@@ -61,9 +61,9 @@ This document outlines planned security improvements for the Moirai press review
 **Priority: MEDIUM**
 
 **Current State:**
-- Userspaces exist but no access control
-- Any authenticated user can access any userspace
-- Userspace filtering is client-side only
+- A userspace has an owner. Everyone may use the deployment's default userspace, another one only its owner and admins (`can_access_userspace`, #399)
+- The REST API checks it for agents, sessions, approvals and Issues, and the MCP tools check it for the caller of the request
+- No roles beyond user and admin, and no assignment of users to several userspaces
 
 **Proposed Enhancement:**
 - Implement userspace ownership model
@@ -309,13 +309,13 @@ This document outlines planned security improvements for the Moirai press review
 **Priority: HIGH**
 
 **Current State:**
-- Userspace required for tools but not enforced at transport level
-- HTTP SSE endpoint exposed on port 8090
-- No authentication on MCP server
+- Every request except `/health` needs a JWT or the admin's Basic credentials (`AuthMiddleware`)
+- A tool refuses a userspace the caller may not use, and the user tools need an admin (#399)
+- The SSE endpoint on port 8090 is a ClusterIP service, not reachable from outside the cluster
+- No rights per tool: any user may call every tool on a userspace they may use
 
 **Proposed Enhancement:**
-- Add authentication to MCP server (shared secret or JWT)
-- Enforce userspace validation on all tool calls
+- Rights per tool (reading, writing, deleting) before the server is opened to clients outside the cluster
 - Implement userspace quota limits (max feeds, events, trends per userspace)
 - Add audit logging for all MCP tool invocations
 - Rate limit MCP tool calls per userspace
