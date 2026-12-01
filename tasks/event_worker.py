@@ -71,7 +71,7 @@ def _published(doc: Mapping) -> Optional[datetime]:
 
 
 def _userspace(doc: Mapping) -> str:
-    value = doc.get("userspace") or doc.get("namespace") or get_default_userspace()
+    value = doc.get("userspace") or get_default_userspace()
     return value if isinstance(value, str) else ""
 
 

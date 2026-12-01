@@ -40,7 +40,7 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 | [llm-configuration.md](./llm-configuration.md) | LLM providers, the AISA proxy, the model catalog |
 | [stream-sections.md](./stream-sections.md) | How articles are filed into sections |
 | [external-api.md](./external-api.md) | Using the API from outside |
-| [mcp-servers-guide.md](./mcp-servers-guide.md), [mcp-tool-migration.md](./mcp-tool-migration.md) | MCP servers and the tool response contract |
+| [mcp-servers-guide.md](./mcp-servers-guide.md), [mcp-tool-responses.md](./mcp-tool-responses.md) | MCP servers and the tool response contract |
 | [releasing.md](./releasing.md) | The release procedure |
 | [metrics-and-alerting.md](./metrics-and-alerting.md) | Planned: Prometheus metrics, alerts, Grafana |
 | [observability-intervention-ui.md](./observability-intervention-ui.md) | Planned: sessions, approvals, cancellation in the UI |

@@ -23,11 +23,11 @@ agent_blueprint = Blueprint("agents", __name__)
 
 
 def _userspace_selector(userspace: str) -> dict:
-    return {"$or": [{"userspace": userspace}, {"namespace": userspace}]}
+    return {"userspace": userspace}
 
 
 def _extract_userspace(doc: dict) -> str | None:
-    return doc.get("userspace") or doc.get("namespace")
+    return doc.get("userspace")
 
 
 def _sanitize_agent_payload(payload: dict) -> dict:

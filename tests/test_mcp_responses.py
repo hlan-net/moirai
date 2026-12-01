@@ -1,7 +1,7 @@
 """
 Tests for MCP standardized response envelope.
 
-Validates the response contract described in docs/mcp-tool-migration.md.
+Validates the response contract described in docs/mcp-tool-responses.md.
 """
 
 import json
@@ -17,7 +17,6 @@ from mcp_service.responses import (
     conflict_error,
     internal_error,
     partial_success,
-    wrap_legacy_response,
 )
 
 
@@ -154,38 +153,6 @@ class TestPartialSuccess:
         assert resp.status == MCPStatus.PARTIAL
         assert resp.data == {"succeeded": 3, "failed": 1}
         assert resp.next_action == NextAction.CONTINUE
-
-
-class TestLegacyWrapper:
-    """Test wrapping legacy string responses."""
-
-    def test_wrap_success_string(self):
-        """Success strings are wrapped correctly."""
-        resp = wrap_legacy_response("Feed added with ID: abc123")
-
-        assert resp.status == MCPStatus.SUCCESS
-        assert "Feed added" in resp.message
-
-    def test_wrap_error_not_found(self):
-        """Not found errors are detected."""
-        resp = wrap_legacy_response("Error: Feed not found or access denied")
-
-        assert resp.status == MCPStatus.ERROR
-        assert resp.retryable is False
-
-    def test_wrap_error_validation(self):
-        """Validation errors are detected."""
-        resp = wrap_legacy_response("Error: Invalid userspace UUID")
-
-        assert resp.status == MCPStatus.ERROR
-        assert resp.error_code == MCPErrorCode.VALIDATION_ERROR
-
-    def test_wrap_error_duplicate(self):
-        """Duplicate resource errors are detected."""
-        resp = wrap_legacy_response("Feed already exists in userspace abc")
-
-        assert resp.status == MCPStatus.ERROR
-        assert resp.error_code == MCPErrorCode.DUPLICATE_RESOURCE
 
 
 class TestCorrelationID:

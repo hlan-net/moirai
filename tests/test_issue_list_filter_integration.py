@@ -114,10 +114,10 @@ def test_the_selector_of_the_whole_list_keeps_the_others(userspace) -> None:
 
 
 def test_the_selector_of_the_event_list(userspace) -> None:
-    """As the MCP tools build it: type, userspace under either name, kind."""
+    """As the MCP tools build it: type, userspace, kind."""
     selector = {
         "type": "issue",
-        MONGO_OR: [{"userspace": userspace}, {"namespace": userspace}],
+        "userspace": userspace,
         "kind": "event",
     }
 
@@ -129,7 +129,7 @@ def test_the_selector_of_the_search(userspace) -> None:
     """As the search builds it: an `$and` of the userspace and the text."""
     selector = {
         "$and": [
-            {MONGO_OR: [{"userspace": userspace}, {"namespace": userspace}]},
+            {"userspace": userspace},
             {
                 MONGO_OR: [
                     {"title": {MONGO_REGEX: "(?i)storm"}},

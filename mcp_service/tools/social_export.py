@@ -69,7 +69,7 @@ def publish_to_bluesky(issue_id: str, userspace: str = "") -> dict:
         query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
     )
 
-    llm_config = resolve_llm_config(userspace, PURPOSE_SOCIAL_EXPORT)
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     post_text = generate_bluesky_post_text(issue, articles, llm_config)
 
     try:

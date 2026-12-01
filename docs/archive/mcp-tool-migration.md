@@ -16,7 +16,7 @@ This guide explains how to migrate MCP tools from legacy string-based responses 
 def add_feed(url: str, userspace: str) -> str:
     if not valid_userspace(userspace):
         return "Error: Invalid userspace"  # Agent must parse string
-    
+
     try:
         doc_id = store_doc("feeds", {...})
         return f"Feed added with ID: {doc_id}"  # Mixed success format
@@ -37,7 +37,7 @@ def add_feed(url: str, userspace: str) -> str:
 def add_feed(url: str, userspace: str) -> dict:
     if not valid_userspace(userspace):
         return validation_error("Invalid userspace").to_dict()
-    
+
     try:
         doc_id = store_doc("feeds", {...})
         return success(
@@ -72,7 +72,7 @@ All MCP tools return a dictionary with this structure:
   "message": "...",            // Human-readable message
   "correlation_id": "uuid",    // Unique trace ID
   "timestamp": "ISO8601",      // Response timestamp
-  
+
   // On error only:
   "error_code": "VALIDATION_ERROR",
   "retryable": true,
@@ -123,7 +123,7 @@ My MCP tool description.
 
 Args:
     param1: Description
-    
+
 Returns:
     Standardized MCPResponse as dict with:
     - status: success/error/partial
@@ -387,7 +387,7 @@ from ..responses import wrap_legacy_response
 def legacy_tool(...) -> dict:
     # Old implementation
     result_str = old_logic(...)
-    
+
     # Wrap in standardized envelope
     return wrap_legacy_response(result_str).to_dict()
 ```

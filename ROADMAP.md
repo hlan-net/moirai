@@ -57,7 +57,7 @@ The production instance is close to what its owner uses every day, so the next g
 | #391 | **The side column scrolls as one area** | On `main` |
 | #378 | **Event groups**: articles about one event from several publishers become an Issue, with a flag and its sources on the Stream page. Released **switched off** (`EVENT_EMBEDDING_ENABLED`) | On `main`, off by default |
 | #408 | **Plain names for the Issue fields** (`title`, `members`, `kind`, `created_at`, `closed_at`, `closed`). The old names are still accepted for this one release | On `main` |
-| #399 | **MCP tools check the userspace**: a tool refuses a userspace the caller may not use, by the rule the REST API already has (`can_access_userspace`: everyone may use the deployment's userspace, others only their owner and admins). The same check for `POST /api/agents`, and `POST /api/issues` stores the deployment's userspace instead of the user's own | Open |
+| #399 | **MCP tools check the userspace**: a tool refuses a userspace the caller may not use, by the rule the REST API already has (`can_access_userspace`: everyone may use the deployment's userspace, others only their owner and admins). The same check for `/api/agents` (all methods), and `POST /api/issues` stores the deployment's userspace instead of the user's own | Open |
 | — | **CHANGELOG** brought up to date (the event groups section predates the flag and the new names) with upgrade notes | Open |
 
 ---
