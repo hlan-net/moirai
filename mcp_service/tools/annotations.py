@@ -55,8 +55,10 @@ def reannotate_article(article_id: str, userspace: str = "") -> dict:
 
         doc = resp.json()
         # The userspace was checked, the article must be one of its own (#399).
-        article_userspace = extract_userspace(doc)
-        if article_userspace and article_userspace != userspace:
+        # An article without one belongs to the deployment's default userspace,
+        # as the event grouping reads it.
+        article_userspace = extract_userspace(doc) or resolve_userspace("")
+        if article_userspace != userspace:
             return not_found_error("article", article_id).to_dict()
 
         title = doc.get("title", "")

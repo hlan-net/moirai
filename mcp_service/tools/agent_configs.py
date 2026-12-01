@@ -10,10 +10,15 @@ from api.db import (
     delete_from_couchdb,
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
-from mcp_service.core import admin_required, mcp, validate_userspace
+from mcp_service.core import (
+    admin_required,
+    mcp,
+    resolve_userspace,
+    validate_userspace,
+)
 from tasks.agent_config_migration import migrate_legacy_agent_configs
 
-from .userspace import extract_userspace
+from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
     validation_error,
@@ -45,6 +50,7 @@ def add_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
     if not valid:
         return validation_error(err).to_dict()
@@ -93,6 +99,7 @@ def get_agent_config(agent_id: str, userspace: str) -> dict:
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
     if not valid:
         return validation_error(err).to_dict()
@@ -117,15 +124,11 @@ def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> d
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
     if not valid:
         return validation_error(err).to_dict()
-    userspace_selector: dict[str, Any] = {
-        "$or": [
-            {"userspace": userspace},
-            {"userspace": {"$exists": False}, "namespace": userspace},
-        ]
-    }
+    userspace_selector = build_userspace_selector(userspace)
     selector: dict[str, Any] = userspace_selector
     if owner_user_id:
         selector = {"$and": [userspace_selector, {"owner_user_id": owner_user_id}]}
@@ -160,6 +163,7 @@ def update_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
     if not valid:
         return validation_error(err).to_dict()
@@ -209,6 +213,7 @@ def delete_agent_config(agent_id: str, userspace: str) -> dict:
     Returns:
         Standardized MCPResponse as dict.
     """
+    userspace = resolve_userspace(userspace)
     valid, err = validate_userspace(userspace)
     if not valid:
         return validation_error(err).to_dict()

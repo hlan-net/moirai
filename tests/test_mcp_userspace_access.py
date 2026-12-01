@@ -295,3 +295,60 @@ def test_reannotation_refuses_an_article_of_another_userspace():
     assert result["error_code"] == "ARTICLE_NOT_FOUND"
     annotate.assert_not_called()
     store.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "article_userspace, requested, allowed",
+    [
+        (None, DEFAULT, True),  # an unscoped article belongs to the default one
+        (None, OWNED, False),
+        (DEFAULT, DEFAULT, True),
+    ],
+)
+def test_an_unscoped_article_belongs_to_the_default_userspace(
+    article_userspace, requested, allowed
+):
+    from unittest.mock import MagicMock
+
+    from mcp_service.tools import annotations
+
+    doc = {"_id": "a1", "title": "T"}
+    if article_userspace:
+        doc["userspace"] = article_userspace
+    article = MagicMock(status_code=200)
+    article.json.return_value = doc
+    with (
+        caller(USER),
+        patch("mcp_service.core.get_default_userspace", return_value=DEFAULT),
+        patch.object(annotations, "db_request", return_value=article),
+        patch.object(annotations, "annotate_article", return_value={"x": 1}),
+        patch.object(annotations, "store_annotation", return_value=True) as store,
+    ):
+        result = annotations.reannotate_article("a1", userspace=requested)
+
+    assert (result["status"] == "success") is allowed, result
+    assert store.called is allowed
+
+
+# --- The written form of a UUID -------------------------------------------------
+
+
+def test_a_uuid_is_resolved_to_its_canonical_form():
+    from mcp_service.core import resolve_userspace
+
+    assert resolve_userspace(OWNED.upper()) == OWNED
+    assert resolve_userspace(OWNED.replace("-", "")) == OWNED
+    assert resolve_userspace("not-a-uuid") == "not-a-uuid"
+
+
+def test_an_upper_case_uuid_reaches_the_owners_agent_config():
+    from mcp_service.tools import agent_configs
+
+    config = {"_id": "ag1", "userspace": OWNED, "name": "A"}
+    with (
+        caller(USER),
+        patch.object(agent_configs, "fetch_from_couchdb", return_value=config),
+    ):
+        result = agent_configs.get_agent_config("ag1", userspace=OWNED.upper())
+
+    assert result["status"] == "success", result

@@ -38,10 +38,19 @@ def admin_required(func):
 
 
 def resolve_userspace(userspace: str | None) -> str:
-    """Return the given userspace, or the deployment's default when it is empty."""
-    if userspace:
+    """Return the given userspace, or the deployment's default when it is empty.
+
+    A UUID is returned in its canonical form (lower case, with hyphens), so the
+    access check, the selectors and the stored documents all see the same
+    value however the caller wrote it (#399). Anything else is returned as
+    given for ``validate_userspace`` to refuse.
+    """
+    if not userspace:
+        return get_default_userspace() or ""
+    try:
+        return str(uuid.UUID(userspace))
+    except ValueError:
         return userspace
-    return get_default_userspace() or ""
 
 
 def validate_userspace(userspace_guid: str) -> tuple[bool, str]:
