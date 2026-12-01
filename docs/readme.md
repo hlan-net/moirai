@@ -40,7 +40,7 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 | [llm-configuration.md](./llm-configuration.md) | LLM providers, the AISA proxy, the model catalog |
 | [stream-sections.md](./stream-sections.md) | How articles are filed into sections |
 | [external-api.md](./external-api.md) | Using the API from outside |
-| [mcp-servers-guide.md](./mcp-servers-guide.md), [mcp-tool-responses.md](./mcp-tool-responses.md) | MCP servers and the tool response contract |
+| [mcp-tool-responses.md](./mcp-tool-responses.md) | The MCP tool response contract |
 | [releasing.md](./releasing.md) | The release procedure |
 | [metrics-and-alerting.md](./metrics-and-alerting.md) | Planned: Prometheus metrics, alerts, Grafana |
 | [observability-intervention-ui.md](./observability-intervention-ui.md) | Planned: sessions, approvals, cancellation in the UI |
@@ -56,4 +56,4 @@ What is planned, and in what order, is in [`ROADMAP.md`](../ROADMAP.md); what ch
 
 ## Archive
 
-[`archive/`](./archive/) holds documents about things that no longer exist, kept for their reasoning: the Dashboard, the issue wizards, the draggable chat, and older architecture plans. Nothing in it describes the current code.
+[`archive/`](./archive/) holds documents about things that no longer exist, kept for their reasoning: the Dashboard, the issue wizards, the draggable chat, older architecture plans, finished migrations, and a developer's own MCP client setup. Nothing in it describes the current code.
