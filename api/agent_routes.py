@@ -11,7 +11,7 @@ from api.db import (
     query_couchdb,
     update_couchdb_doc,
 )
-from api.userspace_ops import get_default_userspace
+from api.userspace_ops import can_access_userspace, get_default_userspace
 from api.validation import (
     AgentConfigCreateRequest,
     AgentConfigUpdateRequest,
@@ -61,6 +61,10 @@ def _validate_userspace(userspace: str | None, field_name: str) -> str:
         validate_userspace_param(validated_userspace)
     except ValueError as exc:
         abort(400, description=str(exc))
+    # The rule of the rest of the API (#399): the deployment's userspace for
+    # everyone, another one only for its owner and admins.
+    if not can_access_userspace(validated_userspace, g.user_id, g.user_role):
+        abort(403, description="Cannot use this userspace")
     return validated_userspace
 
 
@@ -95,7 +99,7 @@ def list_agents():
 def create_agent():
     payload = _sanitize_create_payload(request.get_json() or {})
     payload["owner_user_id"] = _enforce_owner(payload.get("owner_user_id"))
-    payload["userspace"] = payload.get("userspace") or get_default_userspace()
+    payload["userspace"] = _validate_userspace(payload.get("userspace"), "userspace")
     validated: dict = {}
 
     try:

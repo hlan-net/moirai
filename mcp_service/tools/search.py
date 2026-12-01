@@ -1,7 +1,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
-from ..core import mcp, auth_required, resolve_userspace, validate_userspace
+from ..core import mcp, resolve_userspace, validate_userspace
 from ..db import db_request
 from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
 from api.issue_fields import (
@@ -162,7 +162,6 @@ def _search_issues_internal(
 
 
 @mcp.tool()
-@auth_required
 def search_articles(
     query: str,
     userspace: Optional[str] = None,
@@ -279,7 +278,6 @@ def search_articles(
 
 
 @mcp.tool()
-@auth_required
 def get_recent_articles(
     userspace: Optional[str] = None, hours: int = 24, limit: int = 50
 ) -> dict:
@@ -348,7 +346,6 @@ def get_recent_articles(
 
 
 @mcp.tool()
-@auth_required
 def search_issues(
     query: str,
     userspace: str = "",
@@ -373,7 +370,6 @@ def search_issues(
 
 
 @mcp.tool()
-@auth_required
 def search_events(
     query: str, userspace: str = "", limit: int = 50, include_automatic: bool = False
 ) -> dict:
@@ -396,7 +392,6 @@ def search_events(
 
 
 @mcp.tool()
-@auth_required
 def search_trends(query: str, userspace: str = "", limit: int = 20) -> dict:
     """
     (Alias for search_issues) Search trends by keyword.

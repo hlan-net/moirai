@@ -2,6 +2,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.requests import Request
 from starlette.routing import Route
 from starlette.applications import Starlette
+from .caller import reset_caller, set_caller
 from .core import mcp
 from .local_client import InProcessMCPClient
 from api.telemetry import configure_telemetry
@@ -50,14 +51,19 @@ class AuthMiddleware:
             for k, v in scope.get("headers", [])
         }
         auth_header = headers.get("authorization")
-        success, error_msg, _ = verify_auth_header(auth_header)
+        success, error_msg, payload = verify_auth_header(auth_header)
 
         if not success:
             response = JSONResponse({"error": error_msg}, status_code=401)
             await response(scope, receive, send)
             return
 
-        await self.app(scope, receive, send)
+        # The tools check the userspace against this caller (#399).
+        token = set_caller(payload or {})
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_caller(token)
 
 
 # Print version info

@@ -3,7 +3,7 @@ import logging
 import requests
 from datetime import datetime, timezone
 from scripts import backfill_sections
-from ..core import mcp, auth_required, resolve_userspace, validate_userspace
+from ..core import mcp, resolve_userspace, validate_userspace
 from ..db import db_request, store_doc, get_doc, delete_doc, update_doc
 from .userspace import build_userspace_selector, extract_userspace, with_userspace
 from ..responses import (
@@ -21,7 +21,6 @@ logger = logging.getLogger(__name__)
 
 
 @mcp.tool()
-@auth_required
 def add_feed(
     url: str, title: str, userspace: str = "", category: str = "general"
 ) -> dict:
@@ -106,7 +105,6 @@ def add_feed(
 
 
 @mcp.tool()
-@auth_required
 def list_feeds(userspace: str = "") -> dict:
     """
     List all RSS feeds registered in a specific userspace.
@@ -186,7 +184,6 @@ def list_feeds(userspace: str = "") -> dict:
 
 
 @mcp.tool()
-@auth_required
 def delete_feed(feed_id: str, userspace: str = "") -> dict:
     """
     Remove a feed from a userspace.
@@ -269,7 +266,6 @@ def _registered_feed_category(url: str, userspace: str) -> str | None:
 
 
 @mcp.tool()
-@auth_required
 def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
     """
     Fetch and process articles from a specific RSS feed URL.
@@ -357,7 +353,6 @@ def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
 
 
 @mcp.tool()
-@auth_required
 def update_feed_category(feed_id: str, new_category: str, userspace: str = "") -> dict:
     """
     Update the category of an existing feed.

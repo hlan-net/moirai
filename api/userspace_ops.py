@@ -12,7 +12,7 @@ import os
 import uuid
 from typing import Optional
 
-from api.db import fetch_from_couchdb, store_to_couchdb
+from api.db import fetch_from_couchdb, query_couchdb, store_to_couchdb
 from api.llm.catalog import catalog_models
 
 logger = logging.getLogger(__name__)
@@ -104,6 +104,26 @@ def can_access_userspace(
         return True
     doc = get_userspace(userspace_id)
     return bool(doc) and doc.get("owner_user_id") == user_id
+
+
+def usable_userspaces(user_id: str | None, role: str | None) -> list[str] | None:
+    """The userspaces a user may use, by the rule of ``can_access_userspace``.
+
+    None means every userspace (an admin). Otherwise the deployment's default
+    userspace and those the user owns; an anonymous reader gets the default.
+    """
+    if role == "admin":
+        return None
+    allowed = []
+    default = get_default_userspace()
+    if default:
+        allowed.append(default)
+    if user_id:
+        owned = query_couchdb(
+            USERSPACES_DB, selector={"owner_user_id": user_id}, fields=["_id"]
+        )
+        allowed += [d["_id"] for d in owned if d.get("_id") not in allowed]
+    return allowed
 
 
 def migrate_user_llm_settings_to_userspace(user_doc: dict) -> bool:
