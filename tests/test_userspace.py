@@ -2,7 +2,7 @@
 Unit tests for userspace document management and LLM config resolution.
 """
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -188,15 +188,44 @@ class TestDropStoredLlmConfig:
             {"_id": "b", "_rev": "1-b", "name": "B"},
         ]
         with patch("api.userspace_ops.fetch_from_couchdb", return_value=docs), patch(
-            "api.userspace_ops.update_couchdb_doc", return_value=True
-        ) as update:
+            "api.userspace_ops.remove_couchdb_doc_fields_safe", return_value=True
+        ) as remove:
             from api.userspace_ops import drop_stored_llm_config
 
             assert drop_stored_llm_config() == 1
 
-        update.assert_called_once_with(
-            "userspaces", "a", {"_id": "a", "_rev": "1-a", "name": "A"}
-        )
+        remove.assert_called_once_with("userspaces", "a", ("llm_config",))
+
+
+class TestRemoveDocFieldsSafe:
+    def _response(self, status: int) -> MagicMock:
+        response = MagicMock()
+        response.status_code = status
+        return response
+
+    def test_a_conflict_retries_from_the_latest_revision(self):
+        stale = {"_id": "a", "_rev": "1-a", "llm_config": {"k": "s"}}
+        fresh = {"_id": "a", "_rev": "2-a", "name": "new", "llm_config": {"k": "s"}}
+        with patch("api.db.fetch_from_couchdb", side_effect=[stale, fresh]), patch(
+            "api.db._request",
+            side_effect=[self._response(409), self._response(201)],
+        ) as request, patch("api.db.time.sleep"):
+            from api.db import remove_couchdb_doc_fields_safe
+
+            assert remove_couchdb_doc_fields_safe("userspaces", "a", ("llm_config",))
+
+        written = request.call_args_list[-1].kwargs["json"]
+        assert written == {"_id": "a", "_rev": "2-a", "name": "new"}
+
+    def test_nothing_is_written_when_the_field_is_already_gone(self):
+        with patch(
+            "api.db.fetch_from_couchdb", return_value={"_id": "a", "_rev": "3-a"}
+        ), patch("api.db._request") as request:
+            from api.db import remove_couchdb_doc_fields_safe
+
+            assert remove_couchdb_doc_fields_safe("userspaces", "a", ("llm_config",))
+
+        request.assert_not_called()
 
 
 class TestUserspaceResponse:

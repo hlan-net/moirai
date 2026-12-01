@@ -12,7 +12,11 @@ import os
 import uuid
 from typing import Optional
 
-from api.db import fetch_from_couchdb, store_to_couchdb, update_couchdb_doc
+from api.db import (
+    fetch_from_couchdb,
+    remove_couchdb_doc_fields_safe,
+    store_to_couchdb,
+)
 from api.llm.catalog import configured_models, default_entry
 
 logger = logging.getLogger(__name__)
@@ -113,9 +117,8 @@ def drop_stored_llm_config() -> int:
     for doc in fetch_from_couchdb(USERSPACES_DB) or []:
         if doc.get("_id", "").startswith("_design/") or "llm_config" not in doc:
             continue
-        doc = dict(doc)
-        del doc["llm_config"]
-        if update_couchdb_doc(USERSPACES_DB, doc["_id"], doc):
+        # Removed from the latest revision, so a concurrent change is kept.
+        if remove_couchdb_doc_fields_safe(USERSPACES_DB, doc["_id"], ("llm_config",)):
             changed += 1
         else:
             logger.error("Could not remove llm_config from userspace %s", doc["_id"])
