@@ -135,7 +135,6 @@ Before committing and pushing changes, run relevant local tests for the area you
 * [LLM Configuration](docs/llm-configuration.md) - How to configure Ollama, OpenAI, Gemini, and the in-cluster AISA proxy.
 * [External REST API](docs/external-api.md) - Documentation for `/mcp` endpoints on the REST API.
 * [Release Process](docs/releasing.md) - Release and RC checklist.
-* [Example Usage](EXAMPLES.md)
 
 ## License
 

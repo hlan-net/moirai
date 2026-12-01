@@ -23,8 +23,6 @@ logger = logging.getLogger(__name__)
 DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
     {
         "delete_issue",
-        "delete_event",
-        "delete_trend",
         "delete_feed",
         "delete_stale_entities",
         "publish_to_bluesky",

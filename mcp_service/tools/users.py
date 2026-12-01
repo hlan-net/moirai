@@ -1,6 +1,6 @@
 from datetime import datetime
 from api.passwords import hash_password
-from ..core import mcp, admin_required
+from ..core import admin_required, experimental_tool
 from ..db import db_request, update_doc, delete_doc, store_doc
 from ..responses import (
     success,
@@ -15,7 +15,7 @@ from ..responses import (
 # --- User Management Tools ---
 
 
-@mcp.tool()
+@experimental_tool()
 @admin_required
 def list_users() -> dict:
     """
@@ -62,7 +62,7 @@ def list_users() -> dict:
         return internal_error(message=f"Error listing users: {str(e)}").to_dict()
 
 
-@mcp.tool()
+@experimental_tool()
 @admin_required
 def add_user(email: str, password: str, role: str = "user") -> dict:
     """
@@ -121,7 +121,7 @@ def add_user(email: str, password: str, role: str = "user") -> dict:
         return internal_error(message=f"Error creating user: {str(e)}").to_dict()
 
 
-@mcp.tool()
+@experimental_tool()
 @admin_required
 def delete_user(user_id: str) -> dict:
     """
@@ -143,7 +143,7 @@ def delete_user(user_id: str) -> dict:
         return internal_error(message=f"Error deleting user: {msg}").to_dict()
 
 
-@mcp.tool()
+@experimental_tool()
 @admin_required
 def update_user_role(user_id: str, role: str) -> dict:
     """

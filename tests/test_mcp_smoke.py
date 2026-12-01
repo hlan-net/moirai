@@ -73,26 +73,28 @@ async def test_get_recent_articles():
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_search_events():
+async def test_search_issues_of_kind_event():
     headers = _build_headers()
     async with sse_client(MCP_URL, headers=headers) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
             res = await session.call_tool(
-                "search_events", {"query": "test", "userspace": USERSPACE}
+                "search_issues",
+                {"query": "test", "kind": "event", "userspace": USERSPACE},
             )
             assert res.content[0].text is not None
 
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_search_trends():
+async def test_search_issues_of_kind_trend():
     headers = _build_headers()
     async with sse_client(MCP_URL, headers=headers) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
             res = await session.call_tool(
-                "search_trends", {"query": "test", "userspace": USERSPACE}
+                "search_issues",
+                {"query": "test", "kind": "trend", "userspace": USERSPACE},
             )
             assert res.content[0].text is not None
 
@@ -237,7 +239,6 @@ async def test_agent_config_lifecycle():
 @pytest.mark.integration
 @pytest.mark.asyncio
 async def test_staleness_tools():
-    import re
 
     headers = _build_headers()
     async with sse_client(MCP_URL, headers=headers) as (read, write):
@@ -246,19 +247,19 @@ async def test_staleness_tools():
 
             # Create a temporary event to mark as stale
             res = await session.call_tool(
-                "add_event",
+                "create_issue",
                 {
-                    "name": "Staleness Test Event",
+                    "title": "Staleness Test Event",
                     "description": "Temporary event for staleness testing",
-                    "article_links": [],
+                    "members": [],
+                    "kind": "event",
                     "userspace": USERSPACE,
                 },
             )
-            result_text = res.content[0].text
-            match = re.search(r"Issue forged with ID: ([a-f0-9]+)", result_text)
+            created = json.loads(res.content[0].text)
+            event_id = (created.get("data") or {}).get("issue_id")
 
-            if match:
-                event_id = match.group(1)
+            if event_id:
 
                 # Mark as stale
                 res = await session.call_tool(
@@ -276,5 +277,5 @@ async def test_staleness_tools():
 
                 # Cleanup
                 await session.call_tool(
-                    "delete_event", {"event_id": event_id, "userspace": USERSPACE}
+                    "delete_issue", {"issue_id": event_id, "userspace": USERSPACE}
                 )

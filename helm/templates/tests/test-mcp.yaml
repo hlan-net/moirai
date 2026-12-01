@@ -49,7 +49,7 @@ spec:
                       tool_names = [t.name for t in tools.tools]
                       print(f"Discovered {len(tool_names)} tools: {tool_names}")
 
-                      required = ["add_feed", "list_feeds", "add_event", "list_events", "add_trend", "list_trends"]
+                      required = ["add_feed", "list_feeds", "create_issue", "list_issues", "search_issues"]
                       missing = [t for t in required if t not in tool_names]
                       if missing:
                           print(f"FAIL: Missing required tools: {missing}")
@@ -59,9 +59,9 @@ spec:
                       res = await session.call_tool("list_feeds", {"userspace": "helm-test"})
                       print(f"list_feeds: {res.content[0].text[:200]}")
 
-                      # Smoke test: list_events
-                      res = await session.call_tool("list_events", {"userspace": "helm-test"})
-                      print(f"list_events: {res.content[0].text[:200]}")
+                      # Smoke test: list_issues
+                      res = await session.call_tool("list_issues", {"userspace": "helm-test"})
+                      print(f"list_issues: {res.content[0].text[:200]}")
 
                       print("ALL TESTS PASSED")
 

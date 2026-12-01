@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 from types import SimpleNamespace
 
 
-class TestChatRoutesRefactor(unittest.TestCase):
+class TestChatRoutesHelpers(unittest.TestCase):
     def setUp(self):
         # Patch sys.modules to mock dependencies dynamically
         self.modules_patcher = patch.dict(
@@ -149,7 +149,3 @@ class TestChatRoutesRefactor(unittest.TestCase):
         text = self.chat_routes._format_agent_error_message("openai", None, messages)
         self.assertTrue(text.startswith("Agent Error:"))
         self.assertIn("ValueError: bad schema", text)
-
-
-if __name__ == "__main__":
-    unittest.main()

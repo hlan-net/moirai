@@ -15,6 +15,8 @@ import json
 import logging
 from typing import Any, Optional
 
+from api.issue_fields import KIND_EVENT, article_member
+
 logger = logging.getLogger(__name__)
 
 
@@ -213,7 +215,8 @@ def create_event_from_articles(
     """Analyse new articles and create a new Event if warranted.
 
     Uses the LLM to decide whether the batch of new articles represents a
-    significant event worth tracking, then calls the add_event MCP tool.
+    significant event worth tracking, then creates it with the create_issue MCP
+    tool (kind "event").
     """
     userspace = agent_config.get("userspace")
     agent_name = agent_config.get("name", "create_event_from_articles")
@@ -270,19 +273,21 @@ def create_event_from_articles(
         )
         return
 
-    article_ids = [a["_id"] for a in new_articles if a.get("_id")]
+    # A member names its article by link, as the stream and the cleanup read it.
+    members = [article_member(a["link"]) for a in new_articles if a.get("link")]
 
     try:
         result = mcp_client.call_tool(
-            "add_event",
+            "create_issue",
             userspace=userspace,
-            name=name,
+            title=name,
             description=description,
-            article_links=article_ids,
+            members=members,
+            kind=KIND_EVENT,
         )
 
         success, data = _handle_mcp_response(
-            result, f"Agent '{agent_name}' ({userspace}): add_event"
+            result, f"Agent '{agent_name}' ({userspace}): create_issue"
         )
 
         if success:
@@ -301,7 +306,7 @@ def create_event_from_articles(
 
     except Exception as exc:
         logger.error(
-            "Agent '%s' (%s): add_event failed: %s", agent_name, userspace, exc
+            "Agent '%s' (%s): create_issue failed: %s", agent_name, userspace, exc
         )
 
 
@@ -316,7 +321,7 @@ def add_articles_to_event(
 
     Uses the LLM to determine which of the new articles are relevant to the
     event specified by agent_config["linked_entity_id"], then updates it via
-    the update_event MCP tool.
+    the update_issue MCP tool.
     """
     userspace = agent_config.get("userspace")
     agent_name = agent_config.get("name", "add_articles_to_event")
@@ -349,11 +354,11 @@ def add_articles_to_event(
 
     # Fetch current event state
     event_result = mcp_client.call_tool(
-        "get_event", event_id=event_id, userspace=userspace
+        "read_issue", issue_id=event_id, userspace=userspace
     )
 
     success, event_doc = _handle_mcp_response(
-        event_result, f"Agent '{agent_name}' ({userspace}): get_event"
+        event_result, f"Agent '{agent_name}' ({userspace}): read_issue"
     )
 
     if not success or not event_doc:
@@ -370,9 +375,15 @@ def add_articles_to_event(
         for m in event_doc.get("members", [])
     }
 
-    # Only offer articles not already linked
+    # Only offer articles not already members. A member names its article by
+    # link; Events this agent made before #425 name them by document id.
     candidates = [
-        a for a in new_articles if a.get("_id") and a["_id"] not in existing_ids
+        a
+        for a in new_articles
+        if a.get("_id")
+        and a.get("link")
+        and a["link"] not in existing_ids
+        and a["_id"] not in existing_ids
     ]
     if not candidates:
         logger.info(
@@ -406,8 +417,17 @@ def add_articles_to_event(
     if not decision:
         return
 
-    relevant_ids = [str(i) for i in decision.get("relevant_ids", []) if i]
-    if not relevant_ids:
+    # The LLM answers with the ids it was shown; only those become members,
+    # by their links.
+    links_by_id = {a["_id"]: a["link"] for a in candidates[:20]}
+    relevant_links = list(
+        dict.fromkeys(
+            links_by_id[str(i)]
+            for i in decision.get("relevant_ids", [])
+            if str(i) in links_by_id
+        )
+    )
+    if not relevant_links:
         logger.info(
             "Agent '%s' (%s): LLM found no relevant articles for event %s.",
             agent_name,
@@ -420,26 +440,26 @@ def add_articles_to_event(
         "Agent '%s' (%s): adding %d article(s) to event %s.",
         agent_name,
         userspace,
-        len(relevant_ids),
+        len(relevant_links),
         event_id,
     )
-    _call_update_event(agent_name, userspace, event_id, relevant_ids, mcp_client)
+    _call_update_event(agent_name, userspace, event_id, relevant_links, mcp_client)
 
 
 def _call_update_event(
     agent_name: str, userspace: str, event_id: str, article_links: list, mcp_client
 ) -> None:
-    """Call the update_event MCP tool and log the outcome."""
+    """Add articles to an Event with the update_issue MCP tool and log the outcome."""
     try:
         result = mcp_client.call_tool(
-            "update_event",
+            "update_issue",
             userspace=userspace,
-            event_id=event_id,
-            article_links=article_links,
+            issue_id=event_id,
+            add_members=[article_member(link) for link in article_links],
         )
 
         success, data = _handle_mcp_response(
-            result, f"Agent '{agent_name}' ({userspace}): update_event"
+            result, f"Agent '{agent_name}' ({userspace}): update_issue"
         )
 
         if success:
@@ -460,7 +480,7 @@ def _call_update_event(
 
     except Exception as exc:
         logger.error(
-            "Agent '%s' (%s): update_event failed: %s", agent_name, userspace, exc
+            "Agent '%s' (%s): update_issue failed: %s", agent_name, userspace, exc
         )
 
 
@@ -506,11 +526,11 @@ def check_event_staleness(
         return
 
     event_result = mcp_client.call_tool(
-        "get_event", event_id=event_id, userspace=userspace
+        "read_issue", issue_id=event_id, userspace=userspace
     )
 
     success, event_doc = _handle_mcp_response(
-        event_result, f"Agent '{agent_name}' ({userspace}): get_event"
+        event_result, f"Agent '{agent_name}' ({userspace}): read_issue"
     )
 
     if not success or not event_doc:

@@ -2,7 +2,6 @@ import unittest
 import secrets
 import logging
 import os
-import base64
 from unittest.mock import patch
 
 # Set environment variables BEFORE importing app.
@@ -249,20 +248,3 @@ class TestAuthFlow(unittest.TestCase):
         # 4. Access Public Route without token -> 200
         resp = self.client.get("/api/articles")
         self.assertEqual(resp.status_code, 200)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_00_admin_basic_auth_login(self):
-        """Test Basic Auth login for admin user."""
-        creds = f"{self.__class__.admin_basic_credentials['username']}:{self.__class__.admin_basic_credentials['password']}"
-        auth_header = {
-            "Authorization": f"Basic {base64.b64encode(creds.encode()).decode()}"
-        }
-
-        response = self.client.get("/api/auth/me", headers=auth_header)
-        self.assertEqual(response.status_code, 200)
-        data = response.get_json()
-        self.assertEqual(data["role"], "admin")
-        self.assertEqual(data["email"], "admin@localhost.local")
