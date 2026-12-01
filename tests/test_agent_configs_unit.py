@@ -71,5 +71,4 @@ def test_list_agent_configs_unit(mock_db):
     assert len(result["data"]["agent_configs"]) == 1
     assert mock_db["query"].call_count == 1
     _, kwargs = mock_db["query"].call_args
-    selector = kwargs["selector"]["$or"]
-    assert {"userspace": userspace} in selector
+    assert kwargs["selector"] == {"userspace": userspace}

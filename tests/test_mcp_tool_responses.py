@@ -317,18 +317,12 @@ class TestAgentLogicResponseHandler:
         assert ok is True
         assert data["deleted_count"] == 3
 
-    def test_handles_legacy_string(self):
+    def test_a_string_is_not_a_response(self):
         from tasks.agent_logic import _handle_mcp_response
 
         ok, data = _handle_mcp_response("Issue created OK", "test")
-        assert ok is True
-        assert data == "Issue created OK"
-
-    def test_handles_legacy_error_string(self):
-        from tasks.agent_logic import _handle_mcp_response
-
-        ok, data = _handle_mcp_response("Error: something failed", "test")
         assert ok is False
+        assert data is None
 
 
 # ===== Chat Routes Error Detection =====

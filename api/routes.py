@@ -209,7 +209,7 @@ def get_component_versions() -> dict[str, str]:
 
 
 def _extract_userspace(doc: dict[str, Any]) -> str | None:
-    return doc.get("userspace") or doc.get("namespace")
+    return doc.get("userspace")
 
 
 def get_public_read_setting():
@@ -874,7 +874,7 @@ def _only_readable_issues(selector: dict) -> dict:
     """The selector, narrowed to the Issues the caller may read (#399).
 
     The rule of ``_may_read_issue``: an Issue of the deployment's userspace,
-    or of no userspace (neither `userspace` nor the legacy `namespace`), for whoever may read at all; another userspace for
+    or of no userspace, for whoever may read at all; another userspace for
     its owner and admins. The lists showed every userspace while a single
     Issue was already hidden.
     """
@@ -885,13 +885,11 @@ def _only_readable_issues(selector: dict) -> dict:
     )
     if allowed is None:
         return selector
-    # The userspace of an Issue is `userspace`, else the legacy `namespace`
-    # (as `_extract_userspace`); one with neither belongs to no userspace.
+    # An Issue without a userspace belongs to none (as `_extract_userspace`).
     readable = {
         "$or": [
             {"userspace": {"$in": allowed}},
-            {"userspace": {"$exists": False}, "namespace": {"$in": allowed}},
-            {"userspace": {"$exists": False}, "namespace": {"$exists": False}},
+            {"userspace": {"$exists": False}},
         ]
     }
     if not selector:
@@ -1090,7 +1088,7 @@ def share_issue(issue_id: str):
         query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
     )
 
-    llm_config = resolve_llm_config(userspace_id, PURPOSE_SOCIAL_EXPORT)
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     post_text = generate_bluesky_post_text(issue, articles, llm_config)
 
     try:

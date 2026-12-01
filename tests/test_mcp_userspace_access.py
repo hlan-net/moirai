@@ -189,7 +189,6 @@ def test_tool_lets_an_admin_use_any_userspace(name, args):
         ("add_user", {"email": "a@b.c", "password": "x" * 12, "role": "admin"}),
         ("delete_user", {"user_id": "u"}),
         ("update_user_role", {"user_id": "u", "role": "admin"}),
-        ("migrate_agent_configs_userspace", {}),
     ],
 )
 def test_deployment_wide_tools_need_an_admin(name, args):

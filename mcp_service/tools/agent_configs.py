@@ -10,13 +10,7 @@ from api.db import (
     delete_from_couchdb,
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
-from mcp_service.core import (
-    admin_required,
-    mcp,
-    resolve_userspace,
-    validate_userspace,
-)
-from tasks.agent_config_migration import migrate_legacy_agent_configs
+from mcp_service.core import mcp, resolve_userspace, validate_userspace
 
 from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
@@ -228,25 +222,3 @@ def delete_agent_config(agent_id: str, userspace: str) -> dict:
         ).to_dict()
     else:
         return internal_error(message="Failed to delete agent configuration.").to_dict()
-
-
-@mcp.tool(
-    name="migrate_agent_configs_userspace",
-    description="Migrates legacy agent configs to userspace + owner_user_id fields.",
-)
-@admin_required
-def migrate_agent_configs_userspace() -> dict:
-    """
-    Migrates legacy agent configs.
-
-    Returns:
-        Standardized MCPResponse as dict.
-    """
-    result = migrate_legacy_agent_configs()
-    return success(
-        data={
-            "migrated": result.get("migrated", 0),
-            "skipped": result.get("skipped", 0),
-        },
-        message=f"Migration complete: {result.get('migrated', 0)} migrated, {result.get('skipped', 0)} skipped",
-    ).to_dict()

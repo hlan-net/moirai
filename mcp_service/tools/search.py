@@ -242,7 +242,6 @@ def search_articles(
                 "summary",
                 "language",
                 "userspace",
-                "namespace",
             ],
         }
 
@@ -313,7 +312,6 @@ def get_recent_articles(
                 "summary",
                 "language",
                 "userspace",
-                "namespace",
             ],
         }
 

@@ -205,20 +205,6 @@ class TestFactory:
         )
 
 
-class TestValidation:
-    def test_llm_config_accepts_aisa(self):
-        from api.validation import LLMConfigRequest
-
-        cfg = LLMConfigRequest(provider="aisa", model="qwen3:8b")
-        assert cfg.provider == "aisa"
-
-    def test_existing_providers_still_accepted(self):
-        from api.validation import LLMConfigRequest
-
-        for provider in ("ollama", "openai", "gemini"):
-            assert LLMConfigRequest(provider=provider, model="m").provider == provider
-
-
 class TestCallSites:
     def test_agent_logic_call_llm_returns_none_when_aisa_unconfigured(self):
         from tasks.agent_logic import _call_llm

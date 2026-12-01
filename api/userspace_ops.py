@@ -2,9 +2,9 @@
 Userspace operations — fetch userspace documents and resolve LLM config.
 
 LLM configuration is deployment-wide: the model catalog (``api/llm/catalog.py``)
-decides which model serves each purpose. The userspace document's
-``llm_config`` remains as the legacy fallback for purposes the catalog does
-not list.
+decides which model serves each purpose, and the environment variables
+(DEFAULT_LLM_PROVIDER, MODEL_NAME, ...) serve a purpose the catalog does not
+list. A userspace document carries no LLM configuration.
 """
 
 import logging
@@ -12,8 +12,13 @@ import os
 import uuid
 from typing import Optional
 
-from api.db import fetch_from_couchdb, query_couchdb, store_to_couchdb
-from api.llm.catalog import catalog_models
+from api.db import (
+    fetch_from_couchdb,
+    query_couchdb,
+    remove_couchdb_doc_fields_safe,
+    store_to_couchdb,
+)
+from api.llm.catalog import configured_models, default_entry
 
 logger = logging.getLogger(__name__)
 
@@ -27,27 +32,22 @@ def get_userspace(userspace_id: str) -> Optional[dict]:
     return fetch_from_couchdb(USERSPACES_DB, userspace_id)
 
 
-def resolve_llm_config(userspace_id: str, purpose: Optional[str] = None) -> dict:
-    """Return the LLM config for *purpose*.
+def resolve_llm_config(purpose: Optional[str] = None) -> dict:
+    """Return the LLM config for *purpose*, as an ``llm_config`` dict.
 
-    When the model catalog lists *purpose*, its first entry is returned as an
-    ``llm_config`` dict, with the remaining entries under ``fallbacks``.
-    Otherwise (no catalog, no purpose, or a purpose it does not list) the
-    legacy ``llm_config`` block of the userspace document is returned.
-
-    Returns an empty dict if neither yields a config. Callers should check for
-    required fields (provider, model) before use.
+    The first model usable for *purpose* (the catalog's list, or without one
+    the environment default), with the rest under ``fallbacks``. Without a
+    purpose, the environment default. Empty when no model has the capability
+    the purpose needs.
     """
-    if purpose:
-        entries = catalog_models(purpose)
-        if entries:
-            config = entries[0].to_llm_config()
-            config["fallbacks"] = [e.to_llm_config() for e in entries[1:]]
-            return config
-    doc = get_userspace(userspace_id)
-    if doc:
-        return doc.get("llm_config") or {}
-    return {}
+    if not purpose:
+        return default_entry().to_llm_config()
+    entries = configured_models(purpose)
+    if not entries:
+        return {}
+    config = entries[0].to_llm_config()
+    config["fallbacks"] = [e.to_llm_config() for e in entries[1:]]
+    return config
 
 
 def get_default_userspace() -> str | None:
@@ -99,7 +99,7 @@ def can_access_userspace(
     Moirai is single-tenant: any authenticated user may use the deployment's
     default userspace. Other (legacy) userspaces stay limited to their owner
     and admins. A user's own id is their userspace too: the migration gives a
-    user's userspace the user's id (``migrate_user_llm_settings_to_userspace``),
+    user's userspace the user's id (``ensure_user_userspace``),
     and where no default resolves, Issues and chats are stored under it.
     """
     if role == "admin" or userspace_id == get_default_userspace():
@@ -133,41 +133,44 @@ def usable_userspaces(user_id: str | None, role: str | None) -> list[str] | None
     return allowed
 
 
-def migrate_user_llm_settings_to_userspace(user_doc: dict) -> bool:
-    """Create a userspace document for an existing user if one does not exist yet.
+def drop_stored_llm_config() -> int:
+    """Remove the ``llm_config`` block from every userspace document.
 
-    Migrates LLM credentials from ``user.settings`` into the new
-    ``userspace.llm_config`` structure.  The userspace ``_id`` is the same
-    UUID as the user ``_id`` so that all existing feeds/articles/issues
-    (which already store this UUID as their ``userspace`` field) continue
-    to resolve correctly without any data changes.
+    Up to 0.13 a userspace carried its own LLM configuration, API keys
+    included. Nothing reads it any more (#424), so it is not kept. Safe to run
+    at every start: a document without the block is left alone. Returns the
+    number of documents changed.
+    """
+    changed = 0
+    for doc in fetch_from_couchdb(USERSPACES_DB) or []:
+        if doc.get("_id", "").startswith("_design/") or "llm_config" not in doc:
+            continue
+        # Removed from the latest revision, so a concurrent change is kept.
+        if remove_couchdb_doc_fields_safe(USERSPACES_DB, doc["_id"], ("llm_config",)):
+            changed += 1
+        else:
+            logger.error("Could not remove llm_config from userspace %s", doc["_id"])
+    return changed
 
-    Returns True if a new document was created, False if it already existed.
+
+def ensure_user_userspace(user_doc: dict) -> bool:
+    """Create a userspace document for a user if one does not exist yet.
+
+    The userspace ``_id`` is the user's ``_id``, so data stored under that
+    UUID resolves to it. Returns True if a new document was created.
     """
     user_id = user_doc.get("_id")
     if not user_id:
         return False
 
-    existing = get_userspace(user_id)
-    if existing:
+    if get_userspace(user_id):
         return False
-
-    settings = user_doc.get("settings") or {}
-
-    llm_config = {
-        "provider": settings.get("moirai_llm_provider", "ollama"),
-        "model": settings.get("moirai_model", "llama3.1"),
-        "openai_api_key": settings.get("moirai_openai_api_key"),
-        "gemini_api_key": settings.get("moirai_gemini_api_key"),
-        "ollama_endpoint": settings.get("moirai_ollama_endpoint_url"),
-    }
 
     userspace_doc = {
         "_id": user_id,
         "type": "userspace",
         "owner_user_id": user_id,
         "name": "Default",
-        "llm_config": llm_config,
         "preferences": {},
     }
 

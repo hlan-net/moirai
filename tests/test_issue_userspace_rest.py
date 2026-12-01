@@ -125,16 +125,8 @@ def test_the_list_shows_the_userspaces_the_caller_may_use(app, who, readable):
     asked = _asked_by_list(app, who)
     assert _readable(asked) == readable
     if readable is not None:
-        # The legacy field counts only where `userspace` is missing, and an
-        # Issue with neither stays readable, as by id.
-        assert {
-            "userspace": {"$exists": False},
-            "namespace": {"$in": readable},
-        } in asked["$or"]
-        assert {
-            "userspace": {"$exists": False},
-            "namespace": {"$exists": False},
-        } in asked["$or"]
+        # An Issue without a userspace stays readable, as by id.
+        assert {"userspace": {"$exists": False}} in asked["$or"]
 
 
 def test_the_search_shows_the_userspaces_the_caller_may_use(app) -> None:
@@ -168,8 +160,8 @@ def test_sharing_an_issue_of_a_foreign_userspace_is_refused(app) -> None:
 @pytest.mark.parametrize(
     "issue, visible",
     [
-        ({"_id": "i1", "namespace": "33333333-3333-4333-8333-333333333333"}, False),
-        ({"_id": "i1", "namespace": DEFAULT}, True),
+        ({"_id": "i1", "userspace": "33333333-3333-4333-8333-333333333333"}, False),
+        ({"_id": "i1", "userspace": DEFAULT}, True),
         ({"_id": "i1", "userspace": "user-2"}, True),  # stored without a default
         ({"_id": "i1"}, True),
     ],

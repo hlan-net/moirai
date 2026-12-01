@@ -66,7 +66,7 @@ let nextKey = 1
 const sourceLabel = computed(() => {
   if (source.value === 'database') return 'Edited in the admin UI'
   if (source.value === 'file') return 'From Helm values (llm.catalog)'
-  return 'Not configured: legacy settings apply'
+  return 'Not configured: the environment default applies'
 })
 
 const rowByKey = (key: number) => rows.value.find((r) => r.key === key)
@@ -407,7 +407,7 @@ onMounted(load)
             </button>
           </li>
         </ol>
-        <p v-else class="meta">Not set: the legacy configuration applies.</p>
+        <p v-else class="meta">Not set: the environment default applies.</p>
         <div class="purpose-add">
           <select v-model="pendingAdd[purpose.id]" :aria-label="`Add a model to ${purpose.id}`">
             <option value="">Add a model…</option>
