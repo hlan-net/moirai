@@ -184,6 +184,27 @@ redis.enabled.
 {{- end }}
 {{- end }}
 
+{{/*
+The deployment's Bluesky account (#438), from an existing Secret. Optional
+keys, so pods start without it; sharing then answers that it is not set.
+*/}}
+{{- define "moirai.blueskyEnv" -}}
+{{- if .Values.bluesky.existingSecret }}
+- name: BLUESKY_HANDLE
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.bluesky.existingSecret | quote }}
+      key: BLUESKY_HANDLE
+      optional: true
+- name: BLUESKY_APP_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.bluesky.existingSecret | quote }}
+      key: BLUESKY_APP_PASSWORD
+      optional: true
+{{- end }}
+{{- end }}
+
 {{- define "moirai.userspaceEnv" -}}
 {{- if .Values.defaultUserspace }}
 - name: DEFAULT_USERSPACE

@@ -145,6 +145,7 @@ spec:
             value: {{ .Values.api.articleExpirationDays | quote }}
           {{- include "moirai.llmEnv" . | nindent 10 }}
           {{- include "moirai.userspaceEnv" . | nindent 10 }}
+          {{- include "moirai.blueskyEnv" . | nindent 10 }}
           {{- include "moirai.redisEnv" . | nindent 10 }}
           volumeMounts:
             - name: feeds-volume
