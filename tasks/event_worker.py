@@ -294,6 +294,19 @@ def group_articles(docs: Iterable[Mapping], now: Optional[datetime] = None) -> b
     return done
 
 
+def _stored_seq(body: object) -> Optional[str]:
+    """The place a saved document holds, or None when it holds none.
+
+    A sequence is a string from CouchDB 2 on, a number before that.
+    """
+    if not isinstance(body, Mapping):
+        return None
+    seq = body.get("value")
+    if isinstance(seq, bool) or not isinstance(seq, (str, int)) or seq == "":
+        return None
+    return str(seq)
+
+
 class EventGroupWorker(threading.Thread):
     """Daemon thread that groups the articles the changes feed shows."""
 
@@ -331,12 +344,21 @@ class EventGroupWorker(threading.Thread):
             try:
                 res = requests.get(self._seq_url, timeout=10)
                 if res.status_code == 200:
-                    return res.json().get("value", "now")
-                if res.status_code == 404:
+                    seq = _stored_seq(res.json())
+                    if seq is not None:
+                        return seq
+                    logger.error(
+                        "EventGroupWorker: %s holds no place in the feed; "
+                        "delete it to start from now",
+                        SEQ_DOC,
+                    )
+                elif res.status_code == 404:
                     return "now"
-                logger.error(
-                    "EventGroupWorker: last_seq not read: HTTP %s", res.status_code
-                )
+                else:
+                    logger.error(
+                        "EventGroupWorker: last_seq not read: HTTP %s",
+                        res.status_code,
+                    )
             except (requests.exceptions.RequestException, ValueError):
                 logger.exception("EventGroupWorker: could not load last_seq")
             time.sleep(SEQ_RETRY_SECONDS)

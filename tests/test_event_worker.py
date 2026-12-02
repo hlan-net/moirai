@@ -654,6 +654,39 @@ def test_a_place_that_cannot_be_read_is_asked_for_again() -> None:
     assert sleep.call_count == 2
 
 
+@pytest.mark.parametrize(
+    "body",
+    [None, [], "7-x", {}, {"value": None}, {"value": ""}, {"value": True}],
+    ids=["null", "array", "string", "no-value", "value-null", "empty", "bool"],
+)
+def test_a_saved_place_that_holds_no_place_is_asked_for_again(body) -> None:
+    """A document that is there but holds no place is not the first time
+    either, and must not end the worker or reach the feed as `since`."""
+    worker = event_worker.EventGroupWorker()
+    broken = MagicMock(status_code=200)
+    broken.json.return_value = body
+    stored = MagicMock(status_code=200)
+    stored.json.return_value = {"_rev": "1-a", "value": "42-y"}
+
+    with (
+        patch("tasks.event_worker.requests.get", side_effect=[broken, stored]),
+        patch("tasks.event_worker.time.sleep") as sleep,
+    ):
+        place = worker._load_seq()
+
+    assert place == "42-y"
+    sleep.assert_called_once_with(event_worker.SEQ_RETRY_SECONDS)
+
+
+def test_a_numeric_place_of_an_older_couchdb_is_kept() -> None:
+    worker = event_worker.EventGroupWorker()
+    stored = MagicMock(status_code=200)
+    stored.json.return_value = {"_rev": "1-a", "value": 42}
+
+    with patch("tasks.event_worker.requests.get", return_value=stored):
+        assert worker._load_seq() == "42"
+
+
 def test_a_worker_that_is_stopped_stops_asking_for_the_place() -> None:
     worker = event_worker.EventGroupWorker()
 
