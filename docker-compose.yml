@@ -130,6 +130,9 @@ services:
       - AISA_BASE_URL=${AISA_BASE_URL:-}
       - AISA_API_KEY=${AISA_API_KEY:-}
       - AISA_MODEL=${AISA_MODEL:-}
+      # The Bluesky account for sharing an Issue (#438). Empty = off.
+      - BLUESKY_HANDLE=${BLUESKY_HANDLE:-}
+      - BLUESKY_APP_PASSWORD=${BLUESKY_APP_PASSWORD:-}
     depends_on:
       - couchdb
       - redis # Added dependency on redis
