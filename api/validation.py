@@ -184,17 +184,9 @@ class AgentConfigBase(BaseModel):
 
 
 class AgentConfigCreateRequest(AgentConfigBase):
-    userspace: str = Field(
-        ..., description="Userspace GUID for this agent configuration"
-    )
     owner_user_id: str = Field(
         ..., description="The user who owns credentials for this agent (GUID)"
     )
-
-    @field_validator("userspace")
-    @classmethod
-    def validate_userspace(cls, v: str) -> str:
-        return _validate_uuid(v, "Userspace")
 
     @field_validator("owner_user_id")
     @classmethod
@@ -213,7 +205,6 @@ class AgentConfigUpdateRequest(BaseModel):
 
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     status: Optional[AgentStatus] = None
-    userspace: Optional[str] = None
     owner_user_id: Optional[str] = None
     trigger_type: Optional[AgentTriggerType] = None
     schedule_interval: Optional[str] = Field(
@@ -256,11 +247,6 @@ class AgentConfigUpdateRequest(BaseModel):
     @classmethod
     def validate_linked_entity_id(cls, v: Optional[str]) -> Optional[str]:
         return _validate_optional_uuid(v, "Linked entity ID")
-
-    @field_validator("userspace")
-    @classmethod
-    def validate_userspace(cls, v: Optional[str]) -> Optional[str]:
-        return _validate_optional_uuid(v, "Userspace")
 
     @field_validator("owner_user_id")
     @classmethod
@@ -329,13 +315,6 @@ class EventCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=300)
     description: str = Field(..., min_length=1, max_length=2000)
     article_links: list[str] = Field(default_factory=list, max_length=100)
-    userspace: Optional[str] = None
-
-    @field_validator("userspace")
-    @classmethod
-    def validate_userspace(cls, v: Optional[str]) -> Optional[str]:
-        """Validate userspace is a valid UUID/GUID"""
-        return _validate_optional_uuid(v, "Userspace")
 
     @field_validator("title", "description")
     @classmethod
@@ -377,12 +356,6 @@ class TrendCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=300)
     description: str = Field(..., min_length=1, max_length=2000)
     event_ids: list[str] = Field(default_factory=list, max_length=50)
-    userspace: Optional[str] = None
-
-    @field_validator("userspace")
-    @classmethod
-    def validate_userspace(cls, v: Optional[str]) -> Optional[str]:
-        return _validate_optional_uuid(v, "Userspace")
 
     @field_validator("title", "description")
     @classmethod

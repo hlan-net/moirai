@@ -26,10 +26,7 @@ from .db import (
 from .auth import jwt_required
 from .db_constants import EVENT_GROUP_ORIGIN
 from .issue_fields import article_member
-from .userspace_ops import (
-    get_default_userspace,
-    resolve_llm_config,
-)
+from .userspace_ops import resolve_llm_config
 from .llm.aisa import aisa_default_model, aisa_status, is_aisa_configured
 from .llm.catalog import PURPOSE_CHAT
 
@@ -63,8 +60,6 @@ SYSTEM_PROMPT = (
     "When asked for recent articles or news, use `get_recent_articles` to see what's already in the database. "
     "To fetch fresh articles from a specific feed, use `read_feed` with the feed URL. "
     "To see available feeds, use `list_feeds`. "
-    "IMPORTANT: The `userspace` parameter is automatically injected into every tool call by the system. "
-    "NEVER ask the user for a userspace GUID — just call the tool and omit the userspace argument. "
     "Some reliable Linux news feeds are: LWN (https://lwn.net/headlines/rss), Phoronix (https://www.phoronix.com/phoronix-rss.php), "
     "and Kernel.org (https://www.kernel.org/feeds/kall.xml)."
 )
@@ -262,15 +257,11 @@ def _should_prefetch_recent_articles(user_message: str) -> bool:
     return any(term in prompt for term in trigger_terms)
 
 
-async def _prefetch_recent_articles_context(
-    session, messages, userspace_id, user_message
-):
+async def _prefetch_recent_articles_context(session, messages, user_message):
     statuses = []
 
     async def _call_tool(tool_name, args, context_title):
         try:
-            if userspace_id:
-                args["userspace"] = userspace_id
             result = await session.call_tool(tool_name, args)
             result_text = result.content[0].text if result.content else "[]"
             messages.append(
@@ -624,8 +615,7 @@ def _build_context_preamble(context, event=None):
             "and give the article as its one member: {'type': 'article', 'id': <the Context entity_id above>}. "
             "Generate an appropriate name and description yourself from the article title and summary — "
             "do NOT ask the user for a name, title, or description. "
-            "Do NOT ask the user for the article URL, title, or ID — it is already in this context. "
-            "Do NOT ask the user for a userspace — it is injected automatically."
+            "Do NOT ask the user for the article URL, title, or ID — it is already in this context."
         )
 
     if context_type == "issue":
@@ -671,7 +661,6 @@ def _derive_context_session_title(context, fallback_title="New Chat"):
 def run_agent_sync(
     user_message,
     history,
-    userspace_id,
     context=None,
     model=None,
     llm_endpoint=None,
@@ -684,7 +673,6 @@ def run_agent_sync(
         run_agent(
             user_message,
             history,
-            userspace_id,
             context,
             model,
             llm_endpoint,
@@ -699,7 +687,6 @@ def run_agent_sync(
 async def run_agent(
     user_message,
     history,
-    userspace_id,
     context=None,
     model=None,
     llm_endpoint=None,
@@ -722,17 +709,6 @@ async def run_agent(
         messages.insert(1, {"role": "system", "content": context_preamble})
 
     messages.append({"role": "user", "content": user_message})
-
-    # When operating in an issue context, prefer that issue's own userspace UUID for
-    # tool call injection. An agent may have created the issue under a userspace that
-    # differs from g.user_id (e.g. when the user has multiple userspaces or an agent
-    # config was registered before the userspace switcher existed).
-    effective_userspace_id = userspace_id
-    if isinstance(context, dict) and context.get("type") == "issue":
-        entity_data = context.get("entity_data") or {}
-        issue_userspace = (entity_data.get("userspace") or "").strip()
-        if issue_userspace:
-            effective_userspace_id = issue_userspace
 
     # Determine API Key based on provider if not passed in headers
     final_api_key = _get_api_key(llm_endpoint, api_key)
@@ -765,7 +741,7 @@ async def run_agent(
 
                 if _should_prefetch_recent_articles(user_message):
                     prefetch_statuses = await _prefetch_recent_articles_context(
-                        session, messages, effective_userspace_id, user_message
+                        session, messages, user_message
                     )
                     for name, status, error in prefetch_statuses:
                         _record_tool_trace(trace, name, status, error)
@@ -776,7 +752,6 @@ async def run_agent(
                     target_model,
                     openai_tools,
                     session,
-                    effective_userspace_id,
                     trace,
                 )
                 return {
@@ -803,8 +778,8 @@ async def run_agent(
 def list_llm_providers():
     """Availability of each LLM provider for the UI (never exposes secrets).
 
-    Direct providers are always selectable (the key may live on the
-    userspace); AISA is only available when the environment carries the
+    Direct providers are always selectable (the key may come in request
+    headers); AISA is only available when the environment carries the
     AISA-managed Secret.
     """
     status = aisa_status()
@@ -823,32 +798,27 @@ def list_llm_providers():
     )
 
 
-def _chat_userspace() -> str:
-    """Userspace chat runs in: the deployment default, else the caller's own id."""
-    return get_default_userspace() or g.user_id
-
-
 @chat_blueprint.route("/models", methods=["GET"])
 @jwt_required
 def list_models():
-    userspace_llm = resolve_llm_config(PURPOSE_CHAT)
+    chat_llm = resolve_llm_config(PURPOSE_CHAT)
     llm_endpoint = (
         request.args.get("llm_endpoint")
-        or userspace_llm.get("provider")
+        or chat_llm.get("provider")
         or DEFAULT_LLM_PROVIDER
     )
 
     api_key = None
     if llm_endpoint == "openai":
-        api_key = userspace_llm.get("openai_api_key") or request.headers.get(
+        api_key = chat_llm.get("openai_api_key") or request.headers.get(
             "x-openai-api-key"
         )
     elif llm_endpoint == "gemini":
-        api_key = userspace_llm.get("gemini_api_key") or request.headers.get(
+        api_key = chat_llm.get("gemini_api_key") or request.headers.get(
             "x-gemini-api-key"
         )
 
-    ollama_base_url = userspace_llm.get("ollama_endpoint") or request.headers.get(
+    ollama_base_url = chat_llm.get("ollama_endpoint") or request.headers.get(
         "x-ollama-base-url"
     )
 
@@ -879,14 +849,12 @@ def chat():
 
     # Resolve LLM config: the catalog's chat purpose, else the environment default.
     # The request body may override provider and model for this chat session only.
-    userspace_llm = resolve_llm_config(PURPOSE_CHAT)
+    chat_llm = resolve_llm_config(PURPOSE_CHAT)
 
     llm_endpoint = (
-        data.get("llm_endpoint")
-        or userspace_llm.get("provider")
-        or DEFAULT_LLM_PROVIDER
+        data.get("llm_endpoint") or chat_llm.get("provider") or DEFAULT_LLM_PROVIDER
     )
-    model = data.get("model") or userspace_llm.get("model")
+    model = data.get("model") or chat_llm.get("model")
 
     if llm_endpoint == "aisa":
         if not is_aisa_configured():
@@ -895,11 +863,11 @@ def chat():
 
     api_key = None
     if llm_endpoint == "openai":
-        api_key = userspace_llm.get("openai_api_key") or request.headers.get(
+        api_key = chat_llm.get("openai_api_key") or request.headers.get(
             "x-openai-api-key"
         )
     elif llm_endpoint == "gemini":
-        api_key = userspace_llm.get("gemini_api_key") or request.headers.get(
+        api_key = chat_llm.get("gemini_api_key") or request.headers.get(
             "x-gemini-api-key"
         )
 
@@ -911,14 +879,14 @@ def chat():
                 {
                     "response": (
                         f"Error: Missing API key for provider '{llm_endpoint}'. "
-                        "Add it in Settings → Userspace or send it in request headers."
+                        "Set it in the environment or send it in request headers."
                     )
                 }
             ),
             400,
         )
 
-    ollama_base_url = userspace_llm.get("ollama_endpoint") or request.headers.get(
+    ollama_base_url = chat_llm.get("ollama_endpoint") or request.headers.get(
         "x-ollama-base-url"
     )
 
@@ -936,7 +904,6 @@ def chat():
         response = run_agent_sync(
             user_message,
             history,
-            _chat_userspace(),
             context,
             model,
             llm_endpoint,
@@ -1163,7 +1130,7 @@ def delete_chat_session(session_id):
 
 
 async def _run_agent_turn(
-    messages, llm_provider, target_model, openai_tools, session, userspace_id, trace
+    messages, llm_provider, target_model, openai_tools, session, trace
 ):
     # Filter messages to ensure clean JSON for API
     clean_messages = []
@@ -1203,15 +1170,13 @@ async def _run_agent_turn(
             msg_dict["tool_calls"] = mock_tool_calls_data
 
     if tool_calls:
-        await _execute_tool_calls(session, tool_calls, messages, userspace_id, trace)
+        await _execute_tool_calls(session, tool_calls, messages, trace)
         return None  # Continue loop
     else:
         if _should_force_recent_articles(messages, sanitized_content):
             forced_call, forced_call_data = _create_get_recent_articles_call()
             msg_dict["tool_calls"] = [forced_call_data]
-            await _execute_tool_calls(
-                session, [forced_call], messages, userspace_id, trace
-            )
+            await _execute_tool_calls(session, [forced_call], messages, trace)
             return None
         # Final response
         return sanitized_content
@@ -1270,16 +1235,10 @@ def _create_mock_tool_calls(extracted_tools):
     return tool_calls, mock_tool_calls_data
 
 
-async def _execute_tool_calls(session, tool_calls, messages, userspace_id, trace):
+async def _execute_tool_calls(session, tool_calls, messages, trace):
     for tool_call in tool_calls:
         func_name = tool_call.function.name
         func_args = json.loads(tool_call.function.arguments)
-
-        # Always inject the effective userspace, overriding any LLM-provided value.
-        # The LLM may copy userspace from search-result articles rather than using
-        # the context issue's userspace, which causes ISSUE_NOT_FOUND errors.
-        if userspace_id:
-            func_args["userspace"] = userspace_id
 
         args_for_trace = json.dumps(func_args, ensure_ascii=True, sort_keys=True)
 
@@ -1358,7 +1317,7 @@ def _convert_to_openai_tools(mcp_tools):
 
 
 async def _run_agent_loop(
-    messages, llm_provider, target_model, openai_tools, session, userspace_id, trace
+    messages, llm_provider, target_model, openai_tools, session, trace
 ):
     for _ in range(MAX_AGENT_TURNS):
         result = await _run_agent_turn(
@@ -1367,7 +1326,6 @@ async def _run_agent_loop(
             target_model,
             openai_tools,
             session,
-            userspace_id,
             trace,
         )
         if result:

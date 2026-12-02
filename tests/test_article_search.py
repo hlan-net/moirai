@@ -326,7 +326,6 @@ def test_a_stored_article_always_has_its_text_fields(article, expected):
     with (
         patch("tasks.article_processor.requests.head") as head,
         patch("tasks.article_processor.requests.post") as post,
-        patch("tasks.article_processor.get_default_userspace", return_value=None),
         patch("tasks.article_processor.get_redis_client", return_value=None),
     ):
         head.return_value.status_code = 404

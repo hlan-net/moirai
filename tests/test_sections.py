@@ -295,8 +295,6 @@ class TestStoreAnnotationResections:
 class TestRegisteredFeedCategory:
     """MCP read_feed must find UI-added feeds (uuid4 ids) by URL (#266)."""
 
-    US = "23452b089750c31533d258c710000bf9"
-
     def _lookup(self, by_id: dict | None, found: list[dict]) -> str | None:
         from mcp_service.tools import feeds as mcp_feeds
 
@@ -306,7 +304,7 @@ class TestRegisteredFeedCategory:
             patch.object(mcp_feeds, "get_doc", return_value=by_id),
             patch.object(mcp_feeds, "db_request", return_value=res) as db,
         ):
-            category = mcp_feeds._registered_feed_category("https://x/rss", self.US)
+            category = mcp_feeds._registered_feed_category("https://x/rss")
         self.db = db
         return category
 
@@ -317,17 +315,6 @@ class TestRegisteredFeedCategory:
     def test_ui_added_feed_found_by_url(self):
         found = [{"_id": "uuid", "url": "https://x/rss", "category": "culture"}]
         assert self._lookup(None, found) == "culture"
-
-    def test_own_userspace_wins_over_unscoped(self):
-        found = [
-            {"_id": "u1", "category": "business"},
-            {"_id": "u2", "userspace": self.US, "category": "sports"},
-        ]
-        assert self._lookup(None, found) == "sports"
-
-    def test_other_userspace_is_ignored(self):
-        found = [{"_id": "u1", "userspace": "f" * 32, "category": "sports"}]
-        assert self._lookup(None, found) is None
 
     def test_read_feed_survives_a_failed_category_lookup(self):
         # The category is only a sectioning hint: a CouchDB hiccup during the
@@ -349,7 +336,7 @@ class TestRegisteredFeedCategory:
             patch.object(mcp_feeds.requests, "get", return_value=fetched),
             patch("tasks.article_processor.ArticleProcessor", return_value=processor),
         ):
-            result = mcp_feeds.read_feed("https://x/rss", userspace=self.US)
+            result = mcp_feeds.read_feed("https://x/rss")
 
         assert result["status"] == "success", result
         processor.process_feed.assert_called_once_with("https://x/rss", "<rss/>", None)
@@ -490,7 +477,7 @@ def test_mcp_category_update_refiles_existing_articles(new_category, refiled):
         patch.object(mcp_feeds, "update_doc", return_value=(True, "ok")),
         patch.object(mcp_feeds.backfill_sections, "start_feed_refile") as refile,
     ):
-        result = mcp_feeds.update_feed_category("f1", new_category, userspace=userspace)
+        result = mcp_feeds.update_feed_category("f1", new_category)
 
     assert result["status"] == "success", result
     if refiled:

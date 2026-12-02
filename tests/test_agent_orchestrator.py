@@ -187,58 +187,37 @@ def test_save_last_seq_persists_value(mock_get, mock_put, orchestrator):
 
 
 @patch("tasks.agent_orchestrator.query_couchdb")
-@patch("tasks.agent_orchestrator.requests.get")
-def test_changes_feed_dispatches_correct_userspace(mock_get, mock_query, orchestrator):
-    """Test that changes feed dispatches agents with articles from their own userspace."""
-    userspace_a = "00000000-0000-0000-0000-000000000001"
-    userspace_b = "00000000-0000-0000-0000-000000000002"
-
-    # Mock agents
-    agent_a = {
-        "_id": "agent-a",
-        "userspace": userspace_a,
-        "status": AgentStatus.ACTIVE.value,
-        "trigger_type": AgentTriggerType.ON_NEW_ARTICLE.value,
-        "llm_model_config": None,
-    }
-    agent_b = {
-        "_id": "agent-b",
-        "userspace": userspace_b,
-        "status": AgentStatus.ACTIVE.value,
-        "trigger_type": AgentTriggerType.ON_NEW_ARTICLE.value,
-        "llm_model_config": None,
-    }
-    mock_query.return_value = [agent_a, agent_b]
-
-    # Mock articles: 2 for userspace A, 1 for userspace B
+def test_every_on_new_article_agent_gets_every_new_article(mock_query, orchestrator):
+    """One shared space (#438): whatever userspace an article or an agent
+    was stored with, each agent gets all the new articles."""
+    agents = [
+        {
+            "_id": f"agent-{n}",
+            "status": AgentStatus.ACTIVE.value,
+            "trigger_type": AgentTriggerType.ON_NEW_ARTICLE.value,
+            "llm_model_config": None,
+            **fields,
+        }
+        for n, fields in enumerate(
+            [{"userspace": "00000000-0000-0000-0000-000000000001"}, {}]
+        )
+    ]
+    mock_query.return_value = agents
     new_docs = [
-        {"_id": "art1", "userspace": userspace_a},
-        {"_id": "art2", "userspace": userspace_a},
-        {"_id": "art3", "userspace": userspace_b},
+        {"_id": "art1", "userspace": "00000000-0000-0000-0000-000000000001"},
+        {"_id": "art2", "userspace": "00000000-0000-0000-0000-000000000002"},
+        {"_id": "art3"},
     ]
 
     with patch.object(orchestrator, "execute_agent_logic") as mock_execute:
         orchestrator._dispatch_on_new_article_agents(new_docs)
 
-        # Should have called execute_agent_logic twice (once per agent)
-        assert mock_execute.call_count == 2
-
-        # Check that agent_a received only articles from userspace_a
-        calls = mock_execute.call_args_list
-        first_call = calls[0]
-        assert first_call[0][0] == agent_a
-        assert len(first_call[1]["new_articles"]) == 2
-        assert all(
-            doc["userspace"] == userspace_a for doc in first_call[1]["new_articles"]
-        )
-
-        # Check that agent_b received only articles from userspace_b
-        second_call = calls[1]
-        assert second_call[0][0] == agent_b
-        assert len(second_call[1]["new_articles"]) == 1
-        assert all(
-            doc["userspace"] == userspace_b for doc in second_call[1]["new_articles"]
-        )
+    assert [c.args[0]["_id"] for c in mock_execute.call_args_list] == [
+        "agent-0",
+        "agent-1",
+    ]
+    for made in mock_execute.call_args_list:
+        assert made.kwargs["new_articles"] == new_docs
 
 
 @patch("tasks.agent_orchestrator.query_couchdb")
@@ -327,36 +306,6 @@ def test_check_and_run_agents_only_schedules(
         )
 
         mock_run.assert_called_once_with(agent_config)
-
-
-@patch("tasks.agent_orchestrator.get_default_userspace")
-@patch("tasks.agent_orchestrator.query_couchdb")
-def test_unscoped_articles_dispatch_to_default_userspace(
-    mock_query, mock_default, orchestrator
-):
-    """Articles without a userspace are routed to the deployment's default userspace."""
-    default_userspace = "00000000-0000-0000-0000-000000000001"
-    mock_default.return_value = default_userspace
-    agent = {
-        "_id": "agent-default",
-        "userspace": default_userspace,
-        "status": AgentStatus.ACTIVE.value,
-        "trigger_type": AgentTriggerType.ON_NEW_ARTICLE.value,
-        "llm_model_config": None,
-    }
-    mock_query.return_value = [agent]
-    new_docs = [
-        {"_id": "art1"},
-        {"_id": "art2"},
-        {"_id": "art3", "userspace": default_userspace},
-    ]
-
-    with patch.object(orchestrator, "execute_agent_logic") as mock_execute:
-        orchestrator._dispatch_on_new_article_agents(new_docs)
-
-    assert mock_execute.call_count == 1
-    assert len(mock_execute.call_args[1]["new_articles"]) == 3
-    mock_default.assert_called_once()
 
 
 @patch("tasks.agent_orchestrator.requests.get")

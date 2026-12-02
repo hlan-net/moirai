@@ -88,53 +88,36 @@ class TestIssueInternalResponses:
     """Test issue internal functions return standardized envelopes."""
 
     @patch("mcp_service.tools.issues.store_doc", return_value="abc123")
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_create_issue_success(self, mock_validate, mock_store):
+    def test_create_issue_success(self, mock_store):
         from mcp_service.tools.issues import _create_issue_internal
 
         result = _create_issue_internal(
             title="Test Event",
             description="Test desc",
             members=[{"type": "article", "id": "link1"}],
-            userspace="00000000-0000-0000-0000-000000000001",
         )
         data = _assert_success(result)
         assert data["issue_id"] == "abc123"
         assert data["title"] == "Test Event"
         assert data["kind"] == "event"
 
-    def test_create_issue_invalid_userspace(self):
+    def test_create_issue_invalid_kind(self):
         from mcp_service.tools.issues import _create_issue_internal
 
         result = _create_issue_internal(
             title="Test",
             description="Test",
             members=[],
-            userspace="not-a-uuid",
-        )
-        _assert_error(result, "VALIDATION_ERROR")
-
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_create_issue_invalid_kind(self, mock_validate):
-        from mcp_service.tools.issues import _create_issue_internal
-
-        result = _create_issue_internal(
-            title="Test",
-            description="Test",
-            members=[],
-            userspace="00000000-0000-0000-0000-000000000001",
             kind="invalid",
         )
         _assert_error(result, "VALIDATION_ERROR")
 
     @patch("mcp_service.tools.issues.get_doc", return_value=None)
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_read_issue_not_found(self, mock_validate, mock_get):
+    def test_read_issue_not_found(self, mock_get):
         from mcp_service.tools.issues import _read_issue_internal
 
         result = _read_issue_internal(
             issue_id="nonexistent",
-            userspace="00000000-0000-0000-0000-000000000001",
         )
         _assert_error(result, "ISSUE_NOT_FOUND")
 
@@ -147,13 +130,11 @@ class TestIssueInternalResponses:
             "type": "issue",
         },
     )
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_read_issue_success(self, mock_validate, mock_get):
+    def test_read_issue_success(self, mock_get):
         from mcp_service.tools.issues import _read_issue_internal
 
         result = _read_issue_internal(
             issue_id="abc123",
-            userspace="00000000-0000-0000-0000-000000000001",
         )
         data = _assert_success(result)
         assert data["_id"] == "abc123"
@@ -166,13 +147,11 @@ class TestIssueInternalResponses:
             "userspace": "00000000-0000-0000-0000-000000000001",
         },
     )
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_delete_issue_success(self, mock_validate, mock_get, mock_delete):
+    def test_delete_issue_success(self, mock_get, mock_delete):
         from mcp_service.tools.issues import _delete_issue_internal
 
         result = _delete_issue_internal(
             issue_id="abc123",
-            userspace="00000000-0000-0000-0000-000000000001",
         )
         data = _assert_success(result)
         assert data["issue_id"] == "abc123"
@@ -187,13 +166,11 @@ class TestIssueInternalResponses:
             "kind": "event",
         },
     )
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_update_issue_success(self, mock_validate, mock_get, mock_update):
+    def test_update_issue_success(self, mock_get, mock_update):
         from mcp_service.tools.issues import _update_issue_internal
 
         result = _update_issue_internal(
             issue_id="abc123",
-            userspace="00000000-0000-0000-0000-000000000001",
             description="Updated",
         )
         data = _assert_success(result)
@@ -211,16 +188,6 @@ class TestSearchInternalResponses:
 
         result = _search_issues_internal(
             query="   ",
-            userspace="00000000-0000-0000-0000-000000000001",
-        )
-        _assert_error(result, "VALIDATION_ERROR")
-
-    def test_search_issues_invalid_userspace(self):
-        from mcp_service.tools.search import _search_issues_internal
-
-        result = _search_issues_internal(
-            query="test",
-            userspace="bad-uuid",
         )
         _assert_error(result, "VALIDATION_ERROR")
 
@@ -232,8 +199,7 @@ class TestListIssuesInternalResponses:
     """Test list issues internal function."""
 
     @patch("mcp_service.tools.issues.db_request")
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_list_issues_success(self, mock_validate, mock_db):
+    def test_list_issues_success(self, mock_db):
         from mcp_service.tools.issues import _list_issues_internal
 
         mock_response = MagicMock()
@@ -241,16 +207,13 @@ class TestListIssuesInternalResponses:
         mock_response.json.return_value = {"docs": []}
         mock_db.return_value = mock_response
 
-        result = _list_issues_internal(
-            userspace="00000000-0000-0000-0000-000000000001",
-        )
+        result = _list_issues_internal()
         data = _assert_success(result)
         assert data["issues"] == []
         assert data["count"] == 0
 
     @patch("mcp_service.tools.issues.db_request")
-    @patch("mcp_service.tools.issues.validate_userspace", return_value=(True, None))
-    def test_list_issues_db_error(self, mock_validate, mock_db):
+    def test_list_issues_db_error(self, mock_db):
         from mcp_service.tools.issues import _list_issues_internal
 
         mock_response = MagicMock()
@@ -258,9 +221,7 @@ class TestListIssuesInternalResponses:
         mock_response.text = "Internal Server Error"
         mock_db.return_value = mock_response
 
-        result = _list_issues_internal(
-            userspace="00000000-0000-0000-0000-000000000001",
-        )
+        result = _list_issues_internal()
         _assert_error(result)
         assert result["retryable"] is True
 

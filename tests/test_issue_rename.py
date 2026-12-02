@@ -232,7 +232,6 @@ def test_an_update_keeps_the_members_of_an_issue_not_yet_renamed() -> None:
     with get, update as written:
         result = _update_issue_internal(
             "i1",
-            USERSPACE,
             add_members=[{"type": "article", "id": "https://a.example/3"}],
         )
 
@@ -252,7 +251,7 @@ def test_an_issue_sealed_before_the_rename_is_not_closed_again() -> None:
     stored = {**OLD, "userspace": USERSPACE}  # eternal, passed_at set
     get, update = _tools_with(stored)
     with get, update as written:
-        result = _close_issue_internal("i1", USERSPACE)
+        result = _close_issue_internal("i1")
 
     assert result["status"] == "success"
     assert result["data"]["closed_at"] == OLD["passed_at"]

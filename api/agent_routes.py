@@ -11,23 +11,13 @@ from api.db import (
     query_couchdb,
     update_couchdb_doc,
 )
-from api.userspace_ops import can_access_userspace, get_default_userspace
 from api.validation import (
     AgentConfigCreateRequest,
     AgentConfigUpdateRequest,
     AgentTriggerType,
-    validate_userspace_param,
 )
 
 agent_blueprint = Blueprint("agents", __name__)
-
-
-def _userspace_selector(userspace: str) -> dict:
-    return {"userspace": userspace}
-
-
-def _extract_userspace(doc: dict) -> str | None:
-    return doc.get("userspace")
 
 
 def _sanitize_agent_payload(payload: dict) -> dict:
@@ -52,25 +42,9 @@ def _enforce_owner(owner_user_id: str | None) -> str:
     return owner_user_id or g.user_id
 
 
-def _validate_userspace(userspace: str | None, field_name: str) -> str:
-    userspace = userspace or get_default_userspace()
-    if not userspace:
-        abort(400, description=f"'{field_name}' is required")
-    validated_userspace = cast(str, userspace)
-    try:
-        validate_userspace_param(validated_userspace)
-    except ValueError as exc:
-        abort(400, description=str(exc))
-    # The rule of the rest of the API (#399): the deployment's userspace for
-    # everyone, another one only for its owner and admins.
-    if not can_access_userspace(validated_userspace, g.user_id, g.user_role):
-        abort(403, description="Cannot use this userspace")
-    return validated_userspace
-
-
-def _get_owned_agent_doc(agent_id: str, userspace: str) -> dict[str, Any]:
+def _get_owned_agent_doc(agent_id: str) -> dict[str, Any]:
     doc = fetch_from_couchdb("agent_configs", agent_id)
-    if not isinstance(doc, dict) or _extract_userspace(doc) != userspace:
+    if not isinstance(doc, dict):
         abort(404, description="Agent configuration not found")
     doc_data = cast(dict[str, Any], doc)
 
@@ -83,12 +57,10 @@ def _get_owned_agent_doc(agent_id: str, userspace: str) -> dict[str, Any]:
 @agent_blueprint.route("/agents", methods=["GET"])
 @jwt_required
 def list_agents():
-    userspace = _validate_userspace(request.args.get("userspace"), "userspace")
-
     owner_only = request.args.get("owner_only", "true").lower() != "false"
-    selector: dict = _userspace_selector(userspace)
+    selector: dict = {"_id": {"$gt": None}}
     if owner_only or g.user_role != "admin":
-        selector = {"$and": [selector, {"owner_user_id": g.user_id}]}
+        selector = {"owner_user_id": g.user_id}
 
     docs = query_couchdb("agent_configs", selector=selector)
     return jsonify(docs)
@@ -99,7 +71,7 @@ def list_agents():
 def create_agent():
     payload = _sanitize_create_payload(request.get_json() or {})
     payload["owner_user_id"] = _enforce_owner(payload.get("owner_user_id"))
-    payload["userspace"] = _validate_userspace(payload.get("userspace"), "userspace")
+    payload.pop("userspace", None)
     validated: dict = {}
 
     try:
@@ -119,8 +91,7 @@ def create_agent():
 @agent_blueprint.route("/agents/<agent_id>", methods=["GET"])
 @jwt_required
 def get_agent(agent_id: str):
-    userspace = _validate_userspace(request.args.get("userspace"), "userspace")
-    doc = _get_owned_agent_doc(agent_id, userspace)
+    doc = _get_owned_agent_doc(agent_id)
     return jsonify(doc)
 
 
@@ -129,10 +100,8 @@ def get_agent(agent_id: str):
 def update_agent(agent_id: str):
     payload = _sanitize_update_payload(request.get_json() or {})
 
-    userspace = _validate_userspace(
-        payload.get("userspace") or request.args.get("userspace"), "userspace"
-    )
-    doc_data = _get_owned_agent_doc(agent_id, userspace)
+    payload.pop("userspace", None)
+    doc_data = _get_owned_agent_doc(agent_id)
 
     if "owner_user_id" in payload:
         payload["owner_user_id"] = _enforce_owner(payload.get("owner_user_id"))
@@ -173,8 +142,7 @@ def update_agent(agent_id: str):
 @agent_blueprint.route("/agents/<agent_id>", methods=["DELETE"])
 @jwt_required
 def delete_agent(agent_id: str):
-    userspace = _validate_userspace(request.args.get("userspace"), "userspace")
-    doc_data = _get_owned_agent_doc(agent_id, userspace)
+    doc_data = _get_owned_agent_doc(agent_id)
 
     rev = doc_data.get("_rev")
     if not rev or not delete_from_couchdb("agent_configs", agent_id, rev):

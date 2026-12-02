@@ -19,7 +19,6 @@ def mock_db():
 
 
 def test_search_issues_unit(mock_db):
-    userspace = "00000000-0000-0000-0000-000000000000"
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.json.return_value = {
@@ -37,7 +36,7 @@ def test_search_issues_unit(mock_db):
     mock_db["request"].return_value = mock_response
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = search_issues(query="test", userspace=userspace)
+        result = search_issues(query="test")
 
     assert isinstance(result, dict)
     assert result["status"] == "success"
@@ -48,18 +47,17 @@ def test_search_issues_unit(mock_db):
     _, kwargs = mock_db["request"].call_args
     # The selector is narrowed to leave out the automatic Events (#378).
     asked = kwargs["json_data"]["selector"]["$and"][0]
-    assert asked["$and"][0] == {"userspace": userspace}
+    assert "userspace" not in repr(asked)
 
 
 def test_search_issues_by_kind_unit(mock_db):
-    userspace = "00000000-0000-0000-0000-000000000000"
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.json.return_value = {"docs": []}
     mock_db["request"].return_value = mock_response
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        search_issues(query="test", userspace=userspace, kind="event")
+        search_issues(query="test", kind="event")
 
     mock_db["request"].assert_called_once()
     _, kwargs = mock_db["request"].call_args
@@ -71,17 +69,13 @@ def test_search_issues_by_kind_unit(mock_db):
 
 def test_mark_entity_stale_unit(mock_db):
     entity_id = "issue_123"
-    userspace = "00000000-0000-0000-0000-000000000000"
     mock_db["fetch"].return_value = {
         "_id": entity_id,
         "is_stale": False,
-        "userspace": userspace,
     }
     mock_db["update"].return_value = True
 
-    result = mark_entity_stale(
-        entity_type="event", entity_id=entity_id, is_stale=True, userspace=userspace
-    )
+    result = mark_entity_stale(entity_type="event", entity_id=entity_id, is_stale=True)
 
     assert result["status"] == "success"
     assert result["data"]["is_stale"] is True

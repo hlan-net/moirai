@@ -21,10 +21,8 @@ def mock_db():
 def test_add_agent_config_unit(mock_db):
     mock_db["update"].return_value = True
     user_id = str(uuid.uuid4())
-    userspace = str(uuid.uuid4())
 
     result = add_agent_config(
-        userspace=userspace,
         owner_user_id=user_id,
         name="Test Agent",
         trigger_type="on_new_article",
@@ -35,7 +33,7 @@ def test_add_agent_config_unit(mock_db):
     assert result["status"] == "success"
     data = result["data"]
     assert data["agent_config"]["name"] == "Test Agent"
-    assert data["agent_config"]["userspace"] == userspace
+    assert "userspace" not in data["agent_config"]
     assert data["agent_config"]["owner_user_id"] == user_id
     mock_db["update"].assert_called_once()
 
@@ -43,11 +41,9 @@ def test_add_agent_config_unit(mock_db):
 def test_add_agent_config_issues_unit(mock_db):
     mock_db["update"].return_value = True
     user_id = str(uuid.uuid4())
-    userspace = str(uuid.uuid4())
 
     # Test targeting the new issues database
     result = add_agent_config(
-        userspace=userspace,
         owner_user_id=user_id,
         name="Issue Agent",
         trigger_type="scheduled",
@@ -62,13 +58,12 @@ def test_add_agent_config_issues_unit(mock_db):
 
 
 def test_list_agent_configs_unit(mock_db):
-    userspace = str(uuid.uuid4())
-    mock_db["query"].return_value = [{"_id": "agent_1", "userspace": userspace}]
+    mock_db["query"].return_value = [{"_id": "agent_1"}]
 
-    result = list_agent_configs(userspace=userspace)
+    result = list_agent_configs()
 
     assert result["status"] == "success"
     assert len(result["data"]["agent_configs"]) == 1
     assert mock_db["query"].call_count == 1
     _, kwargs = mock_db["query"].call_args
-    assert kwargs["selector"] == {"userspace": userspace}
+    assert kwargs["selector"] == {"_id": {"$gt": None}}

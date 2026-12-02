@@ -35,7 +35,7 @@ _MAX_SUMMARY_LEN = 500
 # Redis key prefixes for the approval workflow
 _APPROVAL_PENDING_PREFIX = "approval:pending:"
 _APPROVAL_DECISION_PREFIX = "approval:decision:"
-_APPROVAL_QUEUE_PREFIX = "approval:queue:"
+_APPROVAL_QUEUE_KEY = "approval:queue"
 _SESSION_CANCEL_PREFIX = "session:cancel:"
 _APPROVAL_TTL = 600  # seconds
 
@@ -71,8 +71,6 @@ class TracingMCPClient:
         approval via Redis before executing.
     approval_timeout
         Seconds to wait for an approval decision before timing out.
-    userspace
-        The userspace UUID for this agent run (used in approval requests).
     agent_name
         Human-readable agent name for approval request context.
     """
@@ -87,7 +85,6 @@ class TracingMCPClient:
         max_retries: int = 3,
         require_approval: bool = False,
         approval_timeout: int = 300,
-        userspace: str = "",
         agent_name: str = "",
     ) -> None:
         self._inner = mcp_client
@@ -97,7 +94,6 @@ class TracingMCPClient:
         self._max_retries = max_retries
         self._require_approval = require_approval
         self._approval_timeout = approval_timeout
-        self._userspace = userspace
         self._agent_name = agent_name
 
     # Expose logger/session_id so agent_logic can opt-in to LLM tracing
@@ -151,13 +147,12 @@ class TracingMCPClient:
                 "risk_level": "destructive",
                 "requested_at": now,
                 "agent_name": self._agent_name,
-                "userspace": self._userspace,
             },
         )
         self._redis.expire(pending_key, _APPROVAL_TTL)
 
-        # Add to per-userspace queue for listing
-        queue_key = f"{_APPROVAL_QUEUE_PREFIX}{self._userspace}"
+        # Add to the queue for listing
+        queue_key = _APPROVAL_QUEUE_KEY
         self._redis.lpush(queue_key, request_id)
         self._redis.expire(queue_key, _APPROVAL_TTL)
 

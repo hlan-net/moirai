@@ -10,9 +10,8 @@ from api.db import (
     delete_from_couchdb,
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
-from mcp_service.core import experimental_tool, resolve_userspace, validate_userspace
+from mcp_service.core import experimental_tool
 
-from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
     validation_error,
@@ -28,7 +27,6 @@ AGENT_CONFIGS_DB = "agent_configs"
     name="add_agent_config", description="Adds a new agent configuration."
 )
 def add_agent_config(
-    userspace: str,
     name: str,
     trigger_type: str,
     target_db: str,
@@ -46,14 +44,9 @@ def add_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(err).to_dict()
     try:
         resolved_owner_user_id = owner_user_id or user_id
         agent_config_data: dict[str, Any] = {
-            "userspace": userspace,
             "owner_user_id": resolved_owner_user_id,
             "name": name,
             "trigger_type": trigger_type,
@@ -88,19 +81,15 @@ def add_agent_config(
 @experimental_tool(
     name="get_agent_config", description="Retrieves an agent configuration by ID."
 )
-def get_agent_config(agent_id: str, userspace: str) -> dict:
+def get_agent_config(agent_id: str) -> dict:
     """
     Retrieves a specific agent configuration.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(err).to_dict()
     config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
-    if isinstance(config, dict) and extract_userspace(config) == userspace:
+    if isinstance(config, dict):
         return success(
             data={"agent_config": config},
             message=f"Retrieved agent configuration {agent_id}",
@@ -111,23 +100,18 @@ def get_agent_config(agent_id: str, userspace: str) -> dict:
 
 @experimental_tool(
     name="list_agent_configs",
-    description="Lists agent configurations filtered by userspace.",
+    description="Lists agent configurations, optionally of one owner.",
 )
-def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> dict:
+def list_agent_configs(owner_user_id: Optional[str] = None) -> dict:
     """
-    Lists all agent configurations in a userspace.
+    Lists all agent configurations, or those of one owner.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(err).to_dict()
-    userspace_selector = build_userspace_selector(userspace)
-    selector: dict[str, Any] = userspace_selector
+    selector: dict[str, Any] = {"_id": {"$gt": None}}
     if owner_user_id:
-        selector = {"$and": [userspace_selector, {"owner_user_id": owner_user_id}]}
+        selector = {"owner_user_id": owner_user_id}
 
     configs = query_couchdb(AGENT_CONFIGS_DB, selector=selector)
     return success(
@@ -141,7 +125,6 @@ def list_agent_configs(userspace: str, owner_user_id: Optional[str] = None) -> d
 )
 def update_agent_config(
     agent_id: str,
-    userspace: str,
     name: Optional[str] = None,
     status: Optional[str] = None,
     owner_user_id: Optional[str] = None,
@@ -159,15 +142,8 @@ def update_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(err).to_dict()
     existing_config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
-    if (
-        not isinstance(existing_config, dict)
-        or extract_userspace(existing_config) != userspace
-    ):
+    if not isinstance(existing_config, dict):
         return not_found_error("agent_config", agent_id).to_dict()
 
     update_data: dict[str, Any] = {}
@@ -175,7 +151,6 @@ def update_agent_config(
         "agent_id",
         "existing_config",
         "update_data",
-        "userspace",
         "valid",
         "err",
     }
@@ -204,19 +179,15 @@ def update_agent_config(
 @experimental_tool(
     name="delete_agent_config", description="Deletes an agent configuration."
 )
-def delete_agent_config(agent_id: str, userspace: str) -> dict:
+def delete_agent_config(agent_id: str) -> dict:
     """
     Deletes a specific agent configuration.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(err).to_dict()
     config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
-    if not isinstance(config, dict) or extract_userspace(config) != userspace:
+    if not isinstance(config, dict):
         return not_found_error("agent_config", agent_id).to_dict()
 
     if delete_from_couchdb(AGENT_CONFIGS_DB, agent_id, config["_rev"]):

@@ -11,7 +11,7 @@ from api.db import query_couchdb, update_couchdb_doc_safe
 from api.db_config import get_couchdb_uri
 from api.validation import ALLOWED_LOGIC_MODULES, AgentStatus, AgentTriggerType
 from api.llm.catalog import PURPOSE_EVENT_SYNTHESIS, catalog_entry
-from api.userspace_ops import get_default_userspace, resolve_llm_config
+from api.userspace_ops import resolve_llm_config
 from tasks.sections import is_section_rewrite
 from tasks.session_logger import (
     SessionLogger,
@@ -280,23 +280,8 @@ class AgentOrchestrator(threading.Thread):
             time.sleep(5)
 
     def _dispatch_on_new_article_agents(self, new_docs: list[dict]) -> None:
-        """Dispatch on_new_article agents with articles from their own userspace."""
-        # Pre-group documents by userspace for efficient dispatch (O(docs + agents) instead of O(docs * agents))
-        # Articles stored without a userspace (legacy ingestion, or a failed default
-        # lookup at write time) belong to the deployment's default userspace.
-        docs_by_userspace: dict[str, list[dict]] = {}
-        default_userspace: str | None = None
-        for doc in new_docs:
-            userspace = doc.get("userspace")
-            if not userspace:
-                default_userspace = default_userspace or get_default_userspace()
-                userspace = default_userspace
-            if userspace:
-                if userspace not in docs_by_userspace:
-                    docs_by_userspace[userspace] = []
-                docs_by_userspace[userspace].append(doc)
-
-        if not docs_by_userspace:
+        """Dispatch on_new_article agents with the new articles."""
+        if not new_docs:
             return
 
         # Query active on_new_article agents
@@ -310,18 +295,7 @@ class AgentOrchestrator(threading.Thread):
 
         dispatch_count = 0
         for agent_config in active_agents:
-            userspace = agent_config.get("userspace")
-            if not userspace:
-                logger.warning(
-                    f"Agent {agent_config.get('_id')} missing userspace; skipping dispatch."
-                )
-                continue
-
-            # Get articles for this agent's userspace
-            agent_articles = docs_by_userspace.get(userspace)
-            if not agent_articles:
-                continue
-
+            agent_articles = new_docs
             try:
                 logger.info(
                     f"Dispatching on_new_article agent {agent_config.get('_id')} "
@@ -409,17 +383,6 @@ class AgentOrchestrator(threading.Thread):
 
         for agent_config in active_agents:
             agent_id = agent_config.get("_id", "N/A")
-            if not agent_config.get("userspace"):
-                logger.error(
-                    "Agent %s has no userspace; marking as error.",
-                    agent_id,
-                )
-                update_couchdb_doc_safe(
-                    self.agent_configs_db,
-                    agent_id,
-                    {"status": AgentStatus.ERROR.value},
-                )
-                continue
 
             # Ensure last_run_at is initialized for scheduled agents
             if "last_run_at" not in agent_config:
@@ -502,7 +465,6 @@ class AgentOrchestrator(threading.Thread):
             return
 
         agent_id = agent_config.get("_id", "")
-        userspace = agent_config.get("userspace", "")
         trigger_type = agent_config.get("trigger_type", "")
         session_type = (
             SESSION_TYPE_ON_NEW_ARTICLE
@@ -515,7 +477,6 @@ class AgentOrchestrator(threading.Thread):
 
         with self.session_logger.session(
             session_type=session_type,
-            userspace=userspace,
             agent_config_id=agent_id,
             agent_name=agent_config.get("name") or logic_module_path,
             trigger=trigger_type,
@@ -536,7 +497,6 @@ class AgentOrchestrator(threading.Thread):
                     max_retries=agent_config.get("max_retries", 3),
                     require_approval=agent_config.get("require_approval", False),
                     approval_timeout=agent_config.get("approval_timeout_seconds", 300),
-                    userspace=userspace,
                     agent_name=agent_config.get("name") or logic_module_path,
                 )
 
