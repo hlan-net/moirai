@@ -503,10 +503,14 @@ def test_the_worker_ends_at_once_when_event_groups_are_off(monkeypatch) -> None:
     monkeypatch.delenv("EVENT_EMBEDDING_ENABLED", raising=False)
     worker = event_worker.EventGroupWorker()
 
-    with patch("tasks.event_worker.requests") as http:
+    with (
+        patch("tasks.event_worker.requests") as http,
+        patch("tasks.event_worker.event_store.drop_old_windows") as drop,
+    ):
         worker.run()
 
     http.get.assert_not_called()
+    drop.assert_called_once()  # the old windows go even with event groups off
 
 
 def test_a_round_groups_the_changes_and_moves_on() -> None:

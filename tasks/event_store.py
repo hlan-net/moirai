@@ -12,7 +12,8 @@ nothing to compare with: every function then returns empty-handed instead
 of raising.
 
 Keys (one shared space since #438; before, each had a userspace after
-``events:``, and those expire by themselves):
+``events:``. Those expire by themselves except the window, which had no TTL:
+``drop_old_windows()`` removes them):
     events:article:<article id>   one article, JSON, with a TTL
     events:window                 sorted set of article ids by time
     events:weights                the word weights, JSON
@@ -72,6 +73,29 @@ return removed
 
 class StoreUnavailable(RuntimeError):
     """Redis is missing or failing, where a caller asked to be told."""
+
+
+OLD_WINDOW_PATTERN = "events:window:*"
+
+
+def drop_old_windows() -> int:
+    """Delete the per-userspace windows of the releases before #438.
+
+    ``events:window:<userspace>`` had no TTL, so nothing else would remove
+    it. The window of now, ``events:window``, does not match the pattern.
+    Returns how many were deleted; never raises.
+    """
+    client = get_redis_client()
+    if client is None:
+        return 0
+    try:
+        keys = list(client.scan_iter(match=OLD_WINDOW_PATTERN))
+        if keys:
+            client.delete(*keys)
+        return len(keys)
+    except Exception as exc:
+        logger.warning("Could not delete the old event windows: %s", exc)
+        return 0
 
 
 def _article_key(article_id: str) -> str:

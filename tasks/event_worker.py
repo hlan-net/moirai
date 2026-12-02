@@ -332,6 +332,10 @@ class EventGroupWorker(threading.Thread):
         return f"{get_couchdb_uri()}config/{SEQ_DOC}"
 
     def run(self) -> None:
+        # Also with event groups off: they may have been on before (#438).
+        dropped = event_store.drop_old_windows()
+        if dropped:
+            logger.info("Deleted %d event window(s) of the old userspaces.", dropped)
         if not embedding_enabled():
             logger.info("Event groups are off (EVENT_EMBEDDING_ENABLED is not true).")
             return

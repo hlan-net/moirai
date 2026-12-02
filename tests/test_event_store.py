@@ -602,3 +602,25 @@ def test_a_damaged_waiting_record_is_empty_even_when_strict(redis) -> None:
     redis.values["events:waiting"] = "{not json"
 
     assert event_store.load_waiting(strict=True) == set()
+
+
+def test_the_windows_of_the_old_userspaces_are_deleted() -> None:
+    """They had no TTL (#438); the window of now is left alone."""
+    client = MagicMock()
+    client.scan_iter.return_value = iter(["events:window:a", "events:window:b"])
+
+    with patch("tasks.event_store.get_redis_client", return_value=client):
+        assert event_store.drop_old_windows() == 2
+
+    client.scan_iter.assert_called_once_with(match="events:window:*")
+    client.delete.assert_called_once_with("events:window:a", "events:window:b")
+
+
+def test_no_old_windows_and_no_redis_are_nothing_to_do() -> None:
+    client = MagicMock()
+    client.scan_iter.return_value = iter([])
+    with patch("tasks.event_store.get_redis_client", return_value=client):
+        assert event_store.drop_old_windows() == 0
+    client.delete.assert_not_called()
+    with patch("tasks.event_store.get_redis_client", return_value=None):
+        assert event_store.drop_old_windows() == 0
