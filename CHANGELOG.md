@@ -4,7 +4,7 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## [Unreleased / In Development]
+## [v0.13.0] — 2026-12-02
 
 ### Upgrading to v0.13.0
 This release carries the work since v0.12.1 and the first part of the cleanup before 1.0 (#423–#426). Several interfaces change without a transition period; the entries below have the details.
