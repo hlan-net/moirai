@@ -20,11 +20,27 @@ from api.extensions import limiter  # noqa: E402
 from main import app  # noqa: E402
 
 
+def test_the_limiter_is_left_as_it_was_found() -> None:
+    """The fixture turns the limiter on; afterwards it is off again when it
+    was off, as with DISABLE_RATE_LIMIT=true."""
+    before = limiter.enabled
+    limiter.enabled = False
+    try:
+        fixture = limited_client.__wrapped__()
+        next(fixture)
+        assert limiter.enabled is True
+        next(fixture, None)
+        assert limiter.enabled is False
+    finally:
+        limiter.enabled = before
+
+
 @pytest.fixture
 def limited_client():
     redis = MagicMock()
     redis.get.return_value = None
     enabled = app.config.get("RATELIMIT_ENABLED", True)
+    limiter_enabled = limiter.enabled
     app.config["RATELIMIT_ENABLED"] = True
     limiter.enabled = True
     limiter.reset()
@@ -37,6 +53,7 @@ def limited_client():
     ):
         yield app.test_client()
     limiter.reset()
+    limiter.enabled = limiter_enabled
     app.config["RATELIMIT_ENABLED"] = enabled
 
 
