@@ -20,6 +20,7 @@ Three principles flow from that vision:
 
 | Version | Highlights |
 |---|---|
+| **v0.13.0** | The MCP tools check who may use a userspace (#399). First part of the 1.0 cleanup (#423–#426): every REST route and MCP tool is marked stable or experimental, the Event and Trend alias tools and the userspace `llm_config` are removed. Plain names for the Issue fields (#408). Event groups, switched off by default (#378). Article search from an index (#387). The cleanup stops when it cannot read the Issues. |
 | **v0.12.x** | The UI is the Stream page, Login and Settings (#375): the Dashboard, Lifespan, Chat, Agents, Sessions and Mythology views are removed from the frontend, their backend stays. Feed management moves to a Feeds tab in Settings. In v0.12.1 the first functions return to the Stream page: a side column for a conversation about an article, an event or a trend (#376), and search (#377). |
 | **v0.11.x** | Stream sections: Top stories, Sports, Culture, Business, several at once from one menu. Stream page served from the `stream.rss` cache. Python 3.12. MCP Python SDK 2.x; agents can call tools. Pooled CouchDB connections; bounded whole-database reads. Formatting enforced in CI; Python pins visible to Dependabot. |
 | **v0.10.x** | Single implicit userspace (MCP, REST API, UI). Model catalog for annotation, chat, agents and social export, editable in the admin UI. Bounded feed-fetch pool. Security and dependency updates. |
@@ -38,33 +39,13 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the latest release and the full history.
 
 The production instance is close to what its owner uses every day, so the next goal is **v1.0.0**. Here 1.0 means that the REST API, the MCP tools and the stored data model are stable, and that the instance can be used daily without surprises. The work order:
 
-1. **v0.13.0**: release what is on `main` now: the userspace check of the MCP tools (#399) and the first part of the 1.0 cleanup (#423–#426).
-2. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches.
-3. **After 1.0**: trends, more MCP tools, sharing, then visible agents and the foundation work below.
-4. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
+1. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches. v0.13.0 shipped the userspace check of the MCP tools (#399) and the first part of the 1.0 cleanup (#423–#426).
+2. **After 1.0**: trends, more MCP tools, sharing, then visible agents and the foundation work below.
+3. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
 
 ---
 
-## 🚀 Next up: v0.13.0
-
-**Focus:** Release the work since v0.12.1, close the userspace gap of the MCP tools before the instance is used more widely, and ship the parts of the 1.0 cleanup that are done. The upgrade steps are collected at the top of the CHANGELOG entry.
-
-| Issue | What | Status |
-|---|---|---|
-| #387 | **Article search from an index**: a search for a rare word, or one that matches nothing, no longer reads the whole articles database (in production 19 to 33 s before, 4 to 6 s measured with the index) | On `main`; time after rollout to be recorded |
-| #394 | **The cleanup deletes articles by `ARTICLE_EXPIRATION_DAYS`** | On `main` |
-| #410 | **The stream answers without Redis**, and every workload that ingests has it | On `main` |
-| #391 | **The side column scrolls as one area** | On `main` |
-| #378 | **Event groups**: articles about one event from several publishers become an Issue, with a flag and its sources on the Stream page. Released **switched off** (`EVENT_EMBEDDING_ENABLED`) | On `main`, off by default |
-| #408 | **Plain names for the Issue fields** (`title`, `members`, `kind`, `created_at`, `closed_at`, `closed`). The old names are still accepted for this one release | On `main` |
-| #399 | **MCP tools check the userspace**: a tool refuses a userspace the caller may not use, by the rule the REST API already has (`can_access_userspace`: everyone may use the deployment's userspace, others only their owner and admins). The same check for `/api/agents` (all methods), and `POST /api/issues` stores the deployment's userspace instead of the user's own | On `main` |
-| #423–#426 | **First part of the 1.0 cleanup** (#427): dead files and unused requirements, transition code (`namespace`, string responses, `llm_config` of a userspace), every interface marked stable or experimental, the Event and Trend alias tools and the old MCP Issue tool names removed | On `main` |
-| — | **CHANGELOG** brought up to date, with the upgrade steps collected | On `main` |
-| — | **Before the deploy**: back up `userspaces`, check `llm.purposes` and `defaultUserspace` in the production values | Open |
-
----
-
-## 🏁 Then: v1.0.0
+## 🚀 Next up: v1.0.0
 
 **Focus:** Stable contracts and a reader that can be relied on every day.
 
@@ -75,8 +56,9 @@ The production instance is close to what its owner uses every day, so the next g
 | #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | Open |
 | #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | Open |
 | #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | Open |
-| #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | On `main` |
-| #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | On `main` |
+| #429 | **Data stored without a userspace**: feeds added through `POST /api/feeds`, conversations, and articles stored while no default userspace resolved | Open |
+| #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | Shipped in v0.13.0 |
+| #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
 | — | **Documentation for 1.0**: README, installation and Helm values | Planned |
 
 ---
