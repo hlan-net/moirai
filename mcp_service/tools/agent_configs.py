@@ -10,9 +10,13 @@ from api.db import (
     delete_from_couchdb,
 )
 from api.validation import AgentConfigCreateRequest, AgentConfigUpdateRequest
+from mcp_service.caller import caller_is_admin, current_caller
 from mcp_service.core import experimental_tool
 
 from ..responses import (
+    MCPErrorCode,
+    NextAction,
+    error,
     success,
     validation_error,
     not_found_error,
@@ -21,6 +25,31 @@ from ..responses import (
 
 # Database name for agent configurations
 AGENT_CONFIGS_DB = "agent_configs"
+
+
+def _own_user() -> Optional[str]:
+    """The caller's user id when the caller is held to their own agents.
+
+    The rule of ``/api/agents``: a regular user sees and changes only the
+    agents they own, an admin any. None for an admin and for a call from
+    inside the process (an agent), which are not restricted (#438).
+    """
+    if caller_is_admin():
+        return None
+    return (current_caller() or {}).get("sub") or ""
+
+
+def _may_use(config: dict) -> bool:
+    own = _own_user()
+    return own is None or config.get("owner_user_id") == own
+
+
+def _not_yours() -> dict:
+    return error(
+        MCPErrorCode.PERMISSION_DENIED,
+        "An agent configuration of another user needs an admin",
+        next_action=NextAction.ESCALATE,
+    ).to_dict()
 
 
 @experimental_tool(
@@ -44,8 +73,11 @@ def add_agent_config(
     Returns:
         Standardized MCPResponse as dict.
     """
+    own = _own_user()
+    if own is not None and (owner_user_id or user_id or own) != own:
+        return _not_yours()
     try:
-        resolved_owner_user_id = owner_user_id or user_id
+        resolved_owner_user_id = owner_user_id or user_id or own
         agent_config_data: dict[str, Any] = {
             "owner_user_id": resolved_owner_user_id,
             "name": name,
@@ -89,7 +121,7 @@ def get_agent_config(agent_id: str) -> dict:
         Standardized MCPResponse as dict.
     """
     config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
-    if isinstance(config, dict):
+    if isinstance(config, dict) and _may_use(config):
         return success(
             data={"agent_config": config},
             message=f"Retrieved agent configuration {agent_id}",
@@ -109,6 +141,10 @@ def list_agent_configs(owner_user_id: Optional[str] = None) -> dict:
     Returns:
         Standardized MCPResponse as dict.
     """
+    own = _own_user()
+    if own is not None and owner_user_id not in (None, own):
+        return _not_yours()
+    owner_user_id = own if own is not None else owner_user_id
     selector: dict[str, Any] = {"_id": {"$gt": None}}
     if owner_user_id:
         selector = {"owner_user_id": owner_user_id}
@@ -143,13 +179,17 @@ def update_agent_config(
         Standardized MCPResponse as dict.
     """
     existing_config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
-    if not isinstance(existing_config, dict):
+    if not isinstance(existing_config, dict) or not _may_use(existing_config):
         return not_found_error("agent_config", agent_id).to_dict()
+    own = _own_user()
+    if own is not None and owner_user_id not in (None, own):
+        return _not_yours()
 
     update_data: dict[str, Any] = {}
     excluded_keys = {
         "agent_id",
         "existing_config",
+        "own",
         "update_data",
         "valid",
         "err",
@@ -187,7 +227,7 @@ def delete_agent_config(agent_id: str) -> dict:
         Standardized MCPResponse as dict.
     """
     config = fetch_from_couchdb(AGENT_CONFIGS_DB, agent_id)
-    if not isinstance(config, dict):
+    if not isinstance(config, dict) or not _may_use(config):
         return not_found_error("agent_config", agent_id).to_dict()
 
     if delete_from_couchdb(AGENT_CONFIGS_DB, agent_id, config["_rev"]):

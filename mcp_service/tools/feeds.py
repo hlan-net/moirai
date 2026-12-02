@@ -69,6 +69,13 @@ def add_feed(url: str, title: str, category: str = "general") -> dict:
             message=f"Feed '{title}' added",
         ).to_dict()
 
+    except FeedLookupFailed as e:
+        return transient_error(
+            message=f"Could not check whether the feed is registered: {e}",
+            retry_after_ms=2000,
+            max_retries=3,
+        ).to_dict()
+
     except requests.exceptions.Timeout:
         return transient_error(
             message="Database operation timed out while adding feed",
@@ -205,8 +212,15 @@ def delete_feed(feed_id: str) -> dict:
         ).to_dict()
 
 
+class FeedLookupFailed(RuntimeError):
+    """The registry could not be read: not the same as no feed there."""
+
+
 def _feeds_of(url: str) -> list[dict]:
     """The registered feeds whose ``url`` or ``original_url`` is ``url``.
+
+    Raises FeedLookupFailed when CouchDB does not answer: an empty list
+    would let ``add_feed`` register the address a second time.
 
     Feeds added through the UI or the REST API have a ``uuid4`` id, and those
     added here before #438 one made with their userspace, so the registry is
@@ -222,7 +236,7 @@ def _feeds_of(url: str) -> list[dict]:
         },
     )
     if res.status_code != 200:
-        return []
+        raise FeedLookupFailed(f"feeds/_find answered HTTP {res.status_code}")
     return res.json().get("docs", [])
 
 

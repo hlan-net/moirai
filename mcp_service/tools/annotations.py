@@ -8,7 +8,15 @@ Provides tools to:
 
 from ..core import mcp
 from ..db import db_request
-from tasks.annotator import annotate_article, store_annotation
+import json
+
+from tasks.annotator import (
+    ANNOTATION_ALL_SCOPE,
+    ANNOTATION_DESIGN_DOC,
+    ANNOTATION_VERSION_VIEW,
+    annotate_article,
+    store_annotation,
+)
 from ..responses import (
     success,
     validation_error,
@@ -19,6 +27,23 @@ from ..responses import (
 
 # Database name
 ARTICLES_DB = "articles"
+# The breakdowns are counted over the newest annotated articles, at most this many.
+STATS_SAMPLE = 500
+
+
+def _annotated_total() -> int | None:
+    """Every annotated article, from the reduce view (None if it cannot be read)."""
+    scope = json.dumps(ANNOTATION_ALL_SCOPE)
+    resp = db_request(
+        "GET",
+        ARTICLES_DB,
+        path=f"/_design/{ANNOTATION_DESIGN_DOC}/_view/{ANNOTATION_VERSION_VIEW}",
+        params={"start_key": f"[{scope}]", "end_key": f"[{scope}, {{}}]"},
+    )
+    if resp.status_code != 200:
+        return None
+    rows = resp.json().get("rows", [])
+    return rows[0]["value"] if rows else 0
 
 
 @mcp.tool()
@@ -140,8 +165,9 @@ def list_unannotated_articles(limit: int = 50) -> dict:
 @mcp.tool()
 def get_annotation_stats() -> dict:
     """
-    Get annotation statistics: total articles, annotated count,
-    and breakdowns by priority and sentiment.
+    Get annotation statistics: the number of annotated articles, and
+    breakdowns by priority, sentiment and topic over the newest of them
+    (``sample_size``, at most 500).
 
     Returns:
         Standardized MCPResponse as dict.
@@ -151,11 +177,14 @@ def get_annotation_stats() -> dict:
         annotated_payload = {
             "selector": {
                 "$and": [
+                    # Sorting by time needs the field in the selector.
+                    {"published": {"$gt": None}},
                     {"annotations": {"$exists": True}},
                     {"annotations": {"$ne": None}},
                 ]
             },
-            "limit": 500,
+            "sort": [{"published": "desc"}],
+            "limit": STATS_SAMPLE,
             "fields": ["_id", "annotations"],
         }
         annotated_resp = db_request(
@@ -174,7 +203,13 @@ def get_annotation_stats() -> dict:
             ).to_dict()
 
         annotated_docs = annotated_resp.json().get("docs", [])
-        annotated_count = len(annotated_docs)
+        sample_size = len(annotated_docs)
+        annotated_count = _annotated_total()
+        if annotated_count is None:
+            return transient_error(
+                message="Could not count the annotated articles",
+                retry_after_ms=2000,
+            ).to_dict()
 
         # Build breakdowns
         priority_counts = {"low": 0, "medium": 0, "high": 0}
@@ -203,6 +238,7 @@ def get_annotation_stats() -> dict:
         return success(
             data={
                 "annotated_count": annotated_count,
+                "sample_size": sample_size,
                 "priority": priority_counts,
                 "sentiment": sentiment_counts,
                 "top_topics": [{"topic": t, "count": c} for t, c in top_topics],
