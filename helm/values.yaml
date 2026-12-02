@@ -260,7 +260,7 @@ llm:
 defaultUserspace: ""
 
 # -- The deployment's Bluesky account, for sharing an Issue
-# (POST /api/issues/<id>/share and the MCP tool publish_to_bluesky). Name an
+# (POST /api/issues/<id>/share). Name an
 # existing Secret with the keys BLUESKY_HANDLE and BLUESKY_APP_PASSWORD; empty
 # leaves sharing off. Until #438 the account was on the userspace document.
 bluesky:
