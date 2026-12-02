@@ -28,14 +28,12 @@ def mock_db():
 
 def test_create_issue_unit(mock_db):
     mock_db["store"].return_value = "issue_123"
-    userspace = "00000000-0000-0000-0000-000000000000"
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
         result = create_issue(
             title="Test Logos",
             description="Test Desc",
             members=[{"type": "article", "id": "msg_1"}],
-            userspace=userspace,
             kind="event",
         )
 
@@ -55,7 +53,6 @@ def test_create_issue_unit(mock_db):
 
 
 def test_list_issues_unit(mock_db):
-    userspace = "00000000-0000-0000-0000-000000000000"
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.json.return_value = {
@@ -72,7 +69,7 @@ def test_list_issues_unit(mock_db):
     mock_db["request"].return_value = mock_response
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = list_issues(userspace=userspace)
+        result = list_issues()
 
     # Check new standardized response format
     assert isinstance(result, dict)
@@ -86,34 +83,7 @@ def test_list_issues_unit(mock_db):
     _, kwargs = mock_db["request"].call_args
     # The selector is narrowed to leave out the automatic Events (#378).
     asked = kwargs["json_data"]["selector"]["$and"][0]
-    assert asked["userspace"] == userspace
-
-
-def test_create_issue_defaults_to_deployment_userspace(mock_db):
-    mock_db["store"].return_value = "issue_456"
-    default_userspace = "11111111-1111-4111-8111-111111111111"
-
-    with patch(
-        "mcp_service.core.get_default_userspace", return_value=default_userspace
-    ):
-        result = create_issue(
-            title="No userspace given",
-            description="Desc",
-            members=[],
-        )
-
-    assert result["status"] == "success"
-    stored = mock_db["store"].call_args[0][1]
-    assert stored["userspace"] == default_userspace
-
-
-def test_create_issue_without_userspace_or_default_fails(mock_db):
-    with patch("mcp_service.core.get_default_userspace", return_value=None):
-        result = create_issue(title="x", description="y", members=[])
-
-    assert result["status"] == "error"
-    assert "DEFAULT_USERSPACE" in str(result)
-    mock_db["store"].assert_not_called()
+    assert asked == {"type": "issue"}
 
 
 # --- closing and listing -------------------------------------------------------
@@ -131,7 +101,7 @@ def test_close_issue_closes_it(mock_db):
     }
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = close_issue("i1", userspace=USERSPACE)
+        result = close_issue("i1")
 
     assert result["status"] == "success"
     updates = mock_db["update"].call_args[0][2]
@@ -148,7 +118,7 @@ def test_a_closed_issue_is_not_closed_again(mock_db):
     }
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        result = close_issue("i1", userspace=USERSPACE)
+        result = close_issue("i1")
 
     assert result["status"] == "success"
     assert result["data"]["closed_at"] == "2026-11-02T00:00:00+00:00"
@@ -161,7 +131,7 @@ def test_list_issues_filters_by_kind_and_status(mock_db):
     mock_db["request"].return_value = mock_response
 
     with patch("mcp_service.core.ADMIN_PASSWORD", "test_password"):
-        list_issues(userspace=USERSPACE, kind="trend", status="closed")
+        list_issues(kind="trend", status="closed")
 
     selector = mock_db["request"].call_args[1]["json_data"]["selector"]["$and"][0]
     assert selector["kind"] == "trend"

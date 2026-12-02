@@ -15,7 +15,6 @@ from mcp import ClientSession
 MCP_URL = os.environ.get("MCP_SERVER_URL", "http://localhost:8090/sse")
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "username")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "testpass")  # noqa: S105
-USERSPACE = "smoke-test-userspace"
 
 
 def _build_headers():
@@ -36,7 +35,7 @@ async def test_list_feeds():
     async with sse_client(MCP_URL, headers=headers) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            res = await session.call_tool("list_feeds", {"userspace": USERSPACE})
+            res = await session.call_tool("list_feeds", {})
             text = res.content[0].text
             # Should return a parseable response (empty list or JSON)
             assert text is not None
@@ -52,9 +51,7 @@ async def test_search_articles():
     async with sse_client(MCP_URL, headers=headers) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            res = await session.call_tool(
-                "search_articles", {"query": "test", "userspace": USERSPACE}
-            )
+            res = await session.call_tool("search_articles", {"query": "test"})
             assert res.content[0].text is not None
 
 
@@ -66,7 +63,7 @@ async def test_get_recent_articles():
         async with ClientSession(read, write) as session:
             await session.initialize()
             res = await session.call_tool(
-                "get_recent_articles", {"userspace": USERSPACE, "hours": 1, "limit": 5}
+                "get_recent_articles", {"hours": 1, "limit": 5}
             )
             assert res.content[0].text is not None
 
@@ -80,7 +77,7 @@ async def test_search_issues_of_kind_event():
             await session.initialize()
             res = await session.call_tool(
                 "search_issues",
-                {"query": "test", "kind": "event", "userspace": USERSPACE},
+                {"query": "test", "kind": "event"},
             )
             assert res.content[0].text is not None
 
@@ -94,7 +91,7 @@ async def test_search_issues_of_kind_trend():
             await session.initialize()
             res = await session.call_tool(
                 "search_issues",
-                {"query": "test", "kind": "trend", "userspace": USERSPACE},
+                {"query": "test", "kind": "trend"},
             )
             assert res.content[0].text is not None
 
@@ -155,9 +152,7 @@ async def test_list_unannotated_articles():
     async with sse_client(MCP_URL, headers=headers) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            res = await session.call_tool(
-                "list_unannotated_articles", {"userspace": USERSPACE, "limit": 5}
-            )
+            res = await session.call_tool("list_unannotated_articles", {"limit": 5})
             assert res.content[0].text is not None
 
 
@@ -168,9 +163,7 @@ async def test_get_annotation_stats():
     async with sse_client(MCP_URL, headers=headers) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            res = await session.call_tool(
-                "get_annotation_stats", {"userspace": USERSPACE}
-            )
+            res = await session.call_tool("get_annotation_stats", {})
             assert res.content[0].text is not None
 
 
@@ -253,7 +246,6 @@ async def test_staleness_tools():
                     "description": "Temporary event for staleness testing",
                     "members": [],
                     "kind": "event",
-                    "userspace": USERSPACE,
                 },
             )
             created = json.loads(res.content[0].text)
@@ -276,6 +268,4 @@ async def test_staleness_tools():
                 assert res.content[0].text is not None
 
                 # Cleanup
-                await session.call_tool(
-                    "delete_issue", {"issue_id": event_id, "userspace": USERSPACE}
-                )
+                await session.call_tool("delete_issue", {"issue_id": event_id})

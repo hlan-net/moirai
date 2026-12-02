@@ -16,7 +16,7 @@ from tasks.session_logger import (
 from tasks.tracing_mcp_client import (
     AgentCancelledException,
     TracingMCPClient,
-    _APPROVAL_QUEUE_PREFIX,
+    _APPROVAL_QUEUE_KEY,
 )
 
 # ---------------------------------------------------------------------------
@@ -51,7 +51,6 @@ def _make_tracing_client(
         max_retries=max_retries,
         require_approval=require_approval,
         approval_timeout=approval_timeout,
-        userspace="ws-1",
         agent_name="test-agent",
     )
 
@@ -71,7 +70,7 @@ class TestCancellation:
         )
 
         with pytest.raises(AgentCancelledException):
-            client.call_tool("read_feed", userspace="ws-1")
+            client.call_tool("read_feed")
 
         # Tool should NOT have been called
         mock_inner_client.call_tool.assert_not_called()
@@ -85,7 +84,7 @@ class TestCancellation:
             mock_inner_client, mock_session_logger, redis=mock_redis
         )
 
-        result = client.call_tool("read_feed", userspace="ws-1")
+        result = client.call_tool("read_feed")
         assert result["status"] == "success"
 
     def test_cancellation_check_tolerates_redis_error(
@@ -98,7 +97,7 @@ class TestCancellation:
         )
 
         # Should NOT raise — Redis errors are swallowed
-        result = client.call_tool("read_feed", userspace="ws-1")
+        result = client.call_tool("read_feed")
         assert result["status"] == "success"
 
     def test_no_cancellation_check_without_redis(
@@ -107,7 +106,7 @@ class TestCancellation:
         mock_inner_client.call_tool.return_value = {"status": "success", "data": {}}
         client = _make_tracing_client(mock_inner_client, mock_session_logger)
 
-        result = client.call_tool("read_feed", userspace="ws-1")
+        result = client.call_tool("read_feed")
         assert result["status"] == "success"
 
 
@@ -130,7 +129,7 @@ class TestApprovalGate:
             require_approval=True,
         )
 
-        result = client.call_tool("read_feed", userspace="ws-1")
+        result = client.call_tool("read_feed")
         assert result["status"] == "success"
         # No approval request written
         mock_redis.hset.assert_not_called()
@@ -148,7 +147,7 @@ class TestApprovalGate:
             require_approval=False,
         )
 
-        result = client.call_tool("delete_feed", userspace="ws-1")
+        result = client.call_tool("delete_feed")
         assert result["status"] == "success"
         mock_redis.hset.assert_not_called()
 
@@ -167,7 +166,7 @@ class TestApprovalGate:
             approval_timeout=5,
         )
 
-        result = client.call_tool("delete_feed", userspace="ws-1")
+        result = client.call_tool("delete_feed")
 
         assert result["status"] == "success"
         mock_inner_client.call_tool.assert_called_once()
@@ -187,7 +186,7 @@ class TestApprovalGate:
             approval_timeout=5,
         )
 
-        result = client.call_tool("delete_feed", userspace="ws-1")
+        result = client.call_tool("delete_feed")
 
         assert result["status"] == "error"
         assert result["error_code"] == "APPROVAL_DENIED"
@@ -213,7 +212,7 @@ class TestApprovalGate:
             approval_timeout=1,  # 1 second timeout for fast test
         )
 
-        result = client.call_tool("delete_feed", userspace="ws-1")
+        result = client.call_tool("delete_feed")
 
         assert result["status"] == "error"
         assert result["error_code"] == "APPROVAL_TIMEOUT"
@@ -233,20 +232,20 @@ class TestApprovalGate:
             approval_timeout=5,
         )
 
-        client.call_tool("delete_feed", userspace="ws-1")
+        client.call_tool("delete_feed", feed_id="f-1")
 
         # Verify hset was called with approval pending data
         hset_call = mock_redis.hset.call_args
         assert hset_call is not None
         mapping = hset_call[1]["mapping"]
         assert mapping["tool_name"] == "delete_feed"
-        assert mapping["userspace"] == "ws-1"
+        assert "userspace" not in mapping
         assert mapping["agent_name"] == "test-agent"
 
         # Verify lpush to queue
         mock_redis.lpush.assert_called_once()
         queue_key = mock_redis.lpush.call_args[0][0]
-        assert queue_key == f"{_APPROVAL_QUEUE_PREFIX}ws-1"
+        assert queue_key == _APPROVAL_QUEUE_KEY
 
 
 # ===========================================================================
@@ -284,7 +283,6 @@ class TestSessionContextCancellation:
         with pytest.raises(AgentCancelledException):
             with sl.session(
                 session_type="scheduled_agent",
-                userspace="ws-1",
             ):
                 raise AgentCancelledException("cancelled by operator")
 
@@ -301,7 +299,6 @@ class TestSessionContextCancellation:
         with pytest.raises(ValueError):
             with sl.session(
                 session_type="scheduled_agent",
-                userspace="ws-1",
             ):
                 raise ValueError("something broke")
 

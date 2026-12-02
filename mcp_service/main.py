@@ -58,7 +58,7 @@ class AuthMiddleware:
             await response(scope, receive, send)
             return
 
-        # The tools check the userspace against this caller (#399).
+        # The admin tools check this caller (#399).
         token = set_caller(payload or {})
         try:
             await self.app(scope, receive, send)

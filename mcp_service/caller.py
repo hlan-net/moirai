@@ -1,4 +1,4 @@
-"""The authenticated caller of the current MCP request, and what it may use (#399).
+"""The authenticated caller of the current MCP request (#399).
 
 ``AuthMiddleware`` verifies the ``Authorization`` header and stores the token's
 payload here for the rest of the request. On the SSE transport the tools run in
@@ -7,17 +7,14 @@ the one who opened the session; sync tools run in worker threads, which
 inherit the context.
 
 When no caller is set, the call comes from inside the server process: the agent
-orchestrator's in-process client. Those calls are trusted, because an agent's
-userspace is checked when the agent is created (``POST /api/agents``).
+orchestrator's in-process client. Those calls are trusted.
 
-The rule is the REST API's (``can_access_userspace``): everyone may use the
-deployment's userspace, another userspace only its owner and admins.
+Moirai is one shared space (#438): any authenticated caller may use the tools,
+and those that act on the deployment (``admin_required``) need an admin.
 """
 
 from contextvars import ContextVar, Token
 from typing import Any
-
-from api.userspace_ops import can_access_userspace
 
 _caller: ContextVar[dict[str, Any] | None] = ContextVar("mcp_caller", default=None)
 
@@ -39,11 +36,3 @@ def current_caller() -> dict[str, Any] | None:
 def caller_is_admin() -> bool:
     caller = current_caller()
     return caller is None or caller.get("role") == "admin"
-
-
-def caller_may_use(userspace: str) -> bool:
-    """Whether the current caller may read or change data of ``userspace``."""
-    caller = current_caller()
-    if caller is None:
-        return True
-    return can_access_userspace(userspace, caller.get("sub"), caller.get("role"))

@@ -246,7 +246,7 @@ def tool_selector():
                 "mcp_service.tools.search.db_request", return_value=response
             ) as searched,
         ):
-            result = tool(userspace=USERSPACE, **kwargs)
+            result = tool(**kwargs)
         assert result["status"] == "success"
         (call,) = listed.call_args_list + searched.call_args_list
         return call.kwargs["json_data"]["selector"]
@@ -287,4 +287,4 @@ def test_kind_event_asks_for_events_only(tool_selector) -> None:
     searched = tool_selector(search_issues, query="storm", kind="event")
 
     assert listed["$and"][0]["kind"] == "event"
-    assert searched["$and"][0]["$and"][1]["kind"] == "event"
+    assert searched["$and"][0]["kind"] == "event"

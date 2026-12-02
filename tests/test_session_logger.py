@@ -42,7 +42,6 @@ def test_start_session_returns_uuid(sl):
     sl._redis.pipeline.return_value.execute.return_value = []
     session_id = sl.start_session(
         session_type=SESSION_TYPE_SCHEDULED,
-        userspace="abc",
     )
     assert isinstance(session_id, str) and len(session_id) == 36
 
@@ -53,7 +52,6 @@ def test_start_session_stores_running_status(sl):
 
     session_id = sl.start_session(
         session_type=SESSION_TYPE_SCHEDULED,
-        userspace="ws1",
         agent_config_id="cfg1",
         agent_name="my_agent",
     )
@@ -66,15 +64,13 @@ def test_start_session_stores_running_status(sl):
     doc = json.loads(payload)
     assert doc["status"] == STATUS_RUNNING
     assert doc["session_type"] == SESSION_TYPE_SCHEDULED
-    assert doc["userspace"] == "ws1"
+    assert "userspace" not in doc
     assert doc["agent_config_id"] == "cfg1"
 
 
 def test_start_session_noop_without_redis(sl_no_redis):
     # Should not raise
-    session_id = sl_no_redis.start_session(
-        session_type=SESSION_TYPE_CHAT, userspace="ws"
-    )
+    session_id = sl_no_redis.start_session(session_type=SESSION_TYPE_CHAT)
     assert isinstance(session_id, str)
 
 
@@ -148,23 +144,6 @@ def test_get_session_returns_none_without_redis(sl_no_redis):
 # ---------------------------------------------------------------------------
 
 
-def test_list_sessions_by_userspace(sl, mock_redis):
-    mock_redis.zrevrange.return_value = ["s1", "s2"]
-    docs = [{"session_id": "s1"}, {"session_id": "s2"}]
-    mock_redis.mget.return_value = [json.dumps(d) for d in docs]
-
-    result = sl.list_sessions(userspace="ws1", limit=10, offset=0)
-
-    mock_redis.zrevrange.assert_called_once_with("session:index:ws1", 0, 9)
-    assert len(result) == 2
-
-
-def test_list_sessions_all_without_userspace(sl, mock_redis):
-    mock_redis.zrevrange.return_value = []
-    sl.list_sessions()
-    mock_redis.zrevrange.assert_called_once_with("session:index:all", 0, 49)
-
-
 def test_list_sessions_returns_empty_without_redis(sl_no_redis):
     assert sl_no_redis.list_sessions() == []
 
@@ -188,7 +167,6 @@ def test_session_context_success(sl, mock_redis):
 
     with sl.session(
         session_type=SESSION_TYPE_CHAT,
-        userspace="ws",
     ) as counters:
         counters["llm_calls"] += 1
         counters["tool_calls"] += 3
@@ -209,7 +187,7 @@ def test_session_context_marks_error_on_exception(sl, mock_redis):
     mock_redis.get.side_effect = lambda k: stored.get("last")
 
     with pytest.raises(RuntimeError):
-        with sl.session(session_type=SESSION_TYPE_SCHEDULED, userspace="ws"):
+        with sl.session(session_type=SESSION_TYPE_SCHEDULED):
             raise RuntimeError("boom")
 
     doc = json.loads(stored["last"])

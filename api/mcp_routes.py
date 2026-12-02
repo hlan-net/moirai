@@ -21,7 +21,6 @@ from api.issue_fields import (
 from api.validation import (
     EventCreateRequest,
     TrendCreateRequest,
-    validate_userspace_param,
 )
 from pydantic import ValidationError
 
@@ -36,9 +35,8 @@ ARTICLES_MAX_LIMIT = 1000
 def _require_admin():
     """Every /mcp route needs admin credentials (JWT or Basic) (#369).
 
-    These legacy routes take any userspace from the caller and do no per-userspace
-    ownership check, so they are limited to admins, who may act on every
-    userspace (``can_access_userspace``).
+    These legacy routes write Issues without the checks of the Issue tools,
+    so they are limited to admins.
     """
     success, message = verify_request_auth()
     if not success:
@@ -49,7 +47,6 @@ def _require_admin():
 
 
 # Constants for repeated literals
-ERROR_USERSPACE_REQUIRED = "'userspace' query parameter is required"
 ERROR_EVENT_NOT_FOUND = "Event not found"
 ERROR_TREND_NOT_FOUND = "Trend not found"
 
@@ -70,25 +67,15 @@ def _normalize_trend_payload(payload):
     return normalized
 
 
-def _userspace_selector(userspace):
-    return {"userspace": userspace}
-
-
-def _extract_userspace(doc):
-    return doc.get("userspace")
-
-
 def _issue_doc_from_event(validated):
     members = [article_member(link) for link in validated.article_links]
     event_doc = new_issue(validated.title, validated.description, members, KIND_EVENT)
-    event_doc["userspace"] = validated.userspace
     return event_doc
 
 
 def _issue_doc_from_trend(validated):
     members = [{"type": ISSUE, "id": eid} for eid in validated.event_ids]
     trend_doc = new_issue(validated.title, validated.description, members, KIND_TREND)
-    trend_doc["userspace"] = validated.userspace
     return trend_doc
 
 
@@ -202,20 +189,11 @@ def create_event():
         - name: Event name
         - description: Event description
         - article_ids: List of article IDs to link to this event
-        - userspace: Userspace GUID (required)
     """
     payload = _normalize_event_payload(request.get_json() or {})
     try:
         validated = EventCreateRequest(**payload)
     except ValidationError as e:
-        abort(400, description=str(e))
-
-    if not validated.userspace:
-        abort(400, description="'userspace' is required")
-
-    try:
-        validate_userspace_param(validated.userspace)
-    except ValueError as e:
         abort(400, description=str(e))
 
     event_doc = _issue_doc_from_event(validated)
@@ -240,18 +218,9 @@ def list_events():
     """
     Retrieve a list of all events.
     """
-    userspace = request.args.get("userspace")
-    if not userspace:
-        abort(400, description=ERROR_USERSPACE_REQUIRED)
-    try:
-        validate_userspace_param(userspace)
-    except ValueError as e:
-        abort(400, description=str(e))
-
     selector = {
         "type": "issue",
         KIND: KIND_EVENT,
-        **_userspace_selector(userspace),
     }
     # Without the Events of the event grouping (#378) unless asked for.
     if request.args.get("include_automatic", "").lower() not in ("1", "true", "yes"):
@@ -267,24 +236,12 @@ def get_event(event_id):
     Retrieve a single event by ID.
     Query Parameters:
         - include_articles: Boolean to include full article objects
-        - userspace: Userspace GUID (required)
     """
-    userspace = request.args.get("userspace")
-    if not userspace:
-        abort(400, description=ERROR_USERSPACE_REQUIRED)
-    try:
-        validate_userspace_param(userspace)
-    except ValueError as e:
-        abort(400, description=str(e))
-
     event = fetch_from_couchdb("issues", event_id)
     if not event:
         abort(404, description=ERROR_EVENT_NOT_FOUND)
 
     if event.get("type") != "issue" or event.get(KIND) != KIND_EVENT:
-        abort(404, description=ERROR_EVENT_NOT_FOUND)
-
-    if _extract_userspace(event) != userspace:
         abort(404, description=ERROR_EVENT_NOT_FOUND)
 
     # Check if we should include full article objects
@@ -307,20 +264,11 @@ def create_trend():
         - name: Trend name
         - description: Trend description
         - event_ids: List of event IDs to link to this trend
-        - userspace: Userspace GUID (required)
     """
     payload = _normalize_trend_payload(request.get_json() or {})
     try:
         validated = TrendCreateRequest(**payload)
     except ValidationError as e:
-        abort(400, description=str(e))
-
-    if not validated.userspace:
-        abort(400, description="'userspace' is required")
-
-    try:
-        validate_userspace_param(validated.userspace)
-    except ValueError as e:
         abort(400, description=str(e))
 
     trend_doc = _issue_doc_from_trend(validated)
@@ -345,18 +293,9 @@ def list_trends():
     """
     Retrieve a list of all trends.
     """
-    userspace = request.args.get("userspace")
-    if not userspace:
-        abort(400, description=ERROR_USERSPACE_REQUIRED)
-    try:
-        validate_userspace_param(userspace)
-    except ValueError as e:
-        abort(400, description=str(e))
-
     selector = {
         "type": "issue",
         KIND: KIND_TREND,
-        **_userspace_selector(userspace),
     }
     issues = query_couchdb("issues", selector=selector)
     trends = [_trend_payload_from_issue(issue) for issue in issues]
@@ -370,24 +309,12 @@ def get_trend(trend_id):
     Query Parameters:
         - include_events: Boolean to include full event objects
         - include_articles: Boolean to include full article objects linked to events
-        - userspace: Userspace GUID (required)
     """
-    userspace = request.args.get("userspace")
-    if not userspace:
-        abort(400, description=ERROR_USERSPACE_REQUIRED)
-    try:
-        validate_userspace_param(userspace)
-    except ValueError as e:
-        abort(400, description=str(e))
-
     trend = fetch_from_couchdb("issues", trend_id)
     if not trend:
         abort(404, description=ERROR_TREND_NOT_FOUND)
 
     if trend.get("type") != "issue" or trend.get(KIND) != KIND_TREND:
-        abort(404, description=ERROR_TREND_NOT_FOUND)
-
-    if _extract_userspace(trend) != userspace:
         abort(404, description=ERROR_TREND_NOT_FOUND)
 
     # Check if we should include full event objects

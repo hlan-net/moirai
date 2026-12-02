@@ -1,13 +1,12 @@
 """Redis-backed session logger for agent and chat activity.
 
 Each session (scheduled agent run, on_new_article dispatch, or chat turn) is
-stored as a JSON document in Redis with a 7-day TTL.  Two sorted sets act as
-indexes so callers can page through sessions by userspace or globally.
+stored as a JSON document in Redis with a 7-day TTL.  A sorted set acts as
+the index so callers can page through sessions.
 
 Key layout
 ----------
 session:log:<session_id>          JSON blob, TTL SESSION_TTL_SECONDS
-session:index:<userspace>         sorted set  score=epoch_ms
 session:index:all                 sorted set  score=epoch_ms
 """
 
@@ -55,9 +54,6 @@ class SessionLogger:
     def _key(self, session_id: str) -> str:
         return f"session:log:{session_id}"
 
-    def _index_key(self, userspace: str) -> str:
-        return f"session:index:{userspace}"
-
     def _score(self) -> float:
         return time.time() * 1000  # millisecond epoch as float
 
@@ -69,7 +65,6 @@ class SessionLogger:
         self,
         *,
         session_type: str,
-        userspace: str,
         agent_config_id: str | None = None,
         agent_name: str | None = None,
         trigger: str | None = None,
@@ -82,7 +77,6 @@ class SessionLogger:
         doc = {
             "session_id": session_id,
             "session_type": session_type,
-            "userspace": userspace,
             "agent_config_id": agent_config_id,
             "agent_name": agent_name,
             "trigger": trigger,
@@ -96,7 +90,7 @@ class SessionLogger:
             "tool_calls": 0,
             "articles_processed": articles_count,
         }
-        self._persist(session_id, doc, userspace)
+        self._persist(session_id, doc)
         return session_id
 
     def finish_session(
@@ -147,7 +141,7 @@ class SessionLogger:
             )
             if articles_processed is not None:
                 doc["articles_processed"] = articles_processed
-            self._persist(session_id, doc, doc.get("userspace", ""))
+            self._persist(session_id, doc)
         except Exception:
             logger.exception("SessionLogger.finish_session failed for %s", session_id)
 
@@ -185,19 +179,13 @@ class SessionLogger:
             logger.exception("SessionLogger.get_steps failed for %s", session_id)
             return []
 
-    def list_sessions(
-        self,
-        userspace: str | None = None,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[dict]:
-        """Return sessions newest-first for the given userspace (or all userspaces)."""
+    def list_sessions(self, limit: int = 50, offset: int = 0) -> list[dict]:
+        """Return sessions newest-first."""
         if not self._redis:
             return []
         try:
-            index_key = self._index_key(userspace) if userspace else _GLOBAL_INDEX_KEY
             # ZREVRANGE returns members in descending score order (newest first)
-            ids = self._redis.zrevrange(index_key, offset, offset + limit - 1)
+            ids = self._redis.zrevrange(_GLOBAL_INDEX_KEY, offset, offset + limit - 1)
             if not ids:
                 return []
             raws = self._redis.mget([self._key(sid) for sid in ids])
@@ -215,7 +203,6 @@ class SessionLogger:
         self,
         *,
         session_type: str,
-        userspace: str,
         agent_config_id: str | None = None,
         agent_name: str | None = None,
         trigger: str | None = None,
@@ -233,7 +220,6 @@ class SessionLogger:
         """
         session_id = self.start_session(
             session_type=session_type,
-            userspace=userspace,
             agent_config_id=agent_config_id,
             agent_name=agent_name,
             trigger=trigger,
@@ -271,7 +257,7 @@ class SessionLogger:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _persist(self, session_id: str, doc: dict, userspace: str) -> None:
+    def _persist(self, session_id: str, doc: dict) -> None:
         if not self._redis:
             return
         try:
@@ -279,12 +265,6 @@ class SessionLogger:
             score = self._score()
             pipe = self._redis.pipeline(transaction=False)
             pipe.set(key, json.dumps(doc), ex=SESSION_TTL_SECONDS)
-            # Per-userspace index
-            if userspace:
-                us_idx = self._index_key(userspace)
-                pipe.zadd(us_idx, {session_id: score})
-                pipe.zremrangebyrank(us_idx, 0, -((_INDEX_MAX_SIZE) + 1))
-            # Global index
             pipe.zadd(_GLOBAL_INDEX_KEY, {session_id: score})
             pipe.zremrangebyrank(_GLOBAL_INDEX_KEY, 0, -(_INDEX_MAX_SIZE + 1))
             pipe.execute()

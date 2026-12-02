@@ -3,13 +3,11 @@ import logging
 import requests
 from datetime import datetime, timezone
 from scripts import backfill_sections
-from ..core import mcp, resolve_userspace, validate_userspace
+from ..core import mcp
 from ..db import db_request, store_doc, get_doc, delete_doc, update_doc
-from .userspace import build_userspace_selector, extract_userspace, with_userspace
 from ..responses import (
     success,
     error,
-    validation_error,
     not_found_error,
     transient_error,
     internal_error,
@@ -21,16 +19,13 @@ logger = logging.getLogger(__name__)
 
 
 @mcp.tool()
-def add_feed(
-    url: str, title: str, userspace: str = "", category: str = "general"
-) -> dict:
+def add_feed(url: str, title: str, category: str = "general") -> dict:
     """
-    Register a new RSS feed into a specific userspace.
+    Register a new RSS feed.
 
     Args:
         url: The RSS feed URL.
         title: Human-readable title for the feed.
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
         category: Optional category (e.g., 'tech', 'finance').
 
     Returns:
@@ -41,14 +36,7 @@ def add_feed(
         - retryable: bool indicating if operation can be retried
         - next_action: suggested next step for agent
     """
-    # Validate userspace
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    # Generate a unique ID based on URL and userspace to avoid duplicates within a userspace
-    feed_id = hashlib.sha256(f"{url}:{userspace}".encode("utf-8")).hexdigest()
+    feed_id = hashlib.sha256(url.encode("utf-8")).hexdigest()
 
     feed_doc = {
         "_id": feed_id,
@@ -59,15 +47,13 @@ def add_feed(
         "added_at": datetime.now(timezone.utc).isoformat(),
         "type": "feed",
     }
-    with_userspace(feed_doc, userspace)
 
     try:
-        # Check if already exists in this userspace
-        existing = get_doc("feeds", feed_id)
-        if existing:
+        # Registered before, by this tool or by the REST API (other ids).
+        if get_doc("feeds", feed_id) or _feeds_of(url):
             return error(
                 error_code=MCPErrorCode.DUPLICATE_RESOURCE,
-                message=f"Feed '{title}' already exists in userspace {userspace}",
+                message=f"Feed '{title}' is already registered",
                 retryable=False,
                 next_action=NextAction.NONE,  # Not an error - feed already registered
             ).to_dict()
@@ -79,9 +65,15 @@ def add_feed(
                 "url": url,
                 "title": title,
                 "category": category,
-                "userspace": userspace,
             },
-            message=f"Feed '{title}' added successfully to userspace {userspace}",
+            message=f"Feed '{title}' added",
+        ).to_dict()
+
+    except FeedLookupFailed as e:
+        return transient_error(
+            message=f"Could not check whether the feed is registered: {e}",
+            retry_after_ms=2000,
+            max_retries=3,
         ).to_dict()
 
     except requests.exceptions.Timeout:
@@ -105,12 +97,10 @@ def add_feed(
 
 
 @mcp.tool()
-def list_feeds(userspace: str = "") -> dict:
+def list_feeds() -> dict:
     """
-    List all RSS feeds registered in a specific userspace.
+    List all registered RSS feeds.
 
-    Args:
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
 
     Returns:
         Standardized MCPResponse as dict with:
@@ -118,15 +108,12 @@ def list_feeds(userspace: str = "") -> dict:
         - data: {feeds: [{id, title, url, category, added_at}], count: int}
         - error_code: canonical code on error
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
-    selector = build_userspace_selector(userspace)
     try:
         res = db_request(
-            "POST", "feeds", path="/_find", json_data={"selector": selector}
+            "POST",
+            "feeds",
+            path="/_find",
+            json_data={"selector": {"_id": {"$gt": None}}, "limit": 10000},
         )
 
         if res.status_code == 404:
@@ -160,9 +147,8 @@ def list_feeds(userspace: str = "") -> dict:
             data={
                 "feeds": feeds,
                 "count": len(feeds),
-                "userspace": userspace,
             },
-            message=f"Found {len(feeds)} feed(s) in userspace {userspace}",
+            message=f"Found {len(feeds)} feed(s)",
         ).to_dict()
 
     except requests.exceptions.Timeout:
@@ -184,32 +170,26 @@ def list_feeds(userspace: str = "") -> dict:
 
 
 @mcp.tool()
-def delete_feed(feed_id: str, userspace: str = "") -> dict:
+def delete_feed(feed_id: str) -> dict:
     """
-    Remove a feed from a userspace.
+    Remove a feed.
 
     Args:
         feed_id: The ID of the feed to delete.
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     try:
         existing = get_doc("feeds", feed_id)
-        if not existing or extract_userspace(existing) != userspace:
+        if not existing:
             return not_found_error("feed", feed_id).to_dict()
 
         ok, msg = delete_doc("feeds", feed_id)
         if ok:
             return success(
-                data={"feed_id": feed_id, "userspace": userspace},
-                message=f"Feed {feed_id} deleted successfully from userspace {userspace}",
+                data={"feed_id": feed_id},
+                message=f"Feed {feed_id} deleted",
             ).to_dict()
         else:
             return internal_error(message=f"Error deleting feed: {msg}").to_dict()
@@ -232,20 +212,20 @@ def delete_feed(feed_id: str, userspace: str = "") -> dict:
         ).to_dict()
 
 
-def _registered_feed_category(url: str, userspace: str) -> str | None:
-    """The ``category`` of the registered feed for ``url``, if any.
+class FeedLookupFailed(RuntimeError):
+    """The registry could not be read: not the same as no feed there."""
 
-    Feeds added through MCP have a ``sha256(url:userspace)`` id, but those
-    added through the UI or REST API have a ``uuid4`` id, so the registry is
-    searched by ``url``/``original_url``. A feed of this userspace wins over
-    one without a userspace field (feeds predating userspace scoping).
+
+def _feeds_of(url: str) -> list[dict]:
+    """The registered feeds whose ``url`` or ``original_url`` is ``url``.
+
+    Raises FeedLookupFailed when CouchDB does not answer: an empty list
+    would let ``add_feed`` register the address a second time.
+
+    Feeds added through the UI or the REST API have a ``uuid4`` id, and those
+    added here before #438 one made with their userspace, so the registry is
+    searched by address.
     """
-    registered = get_doc(
-        "feeds", hashlib.sha256(f"{url}:{userspace}".encode("utf-8")).hexdigest()
-    )
-    if registered:
-        return registered.get("category")
-
     res = db_request(
         "POST",
         "feeds",
@@ -256,34 +236,33 @@ def _registered_feed_category(url: str, userspace: str) -> str | None:
         },
     )
     if res.status_code != 200:
-        return None
-    docs = res.json().get("docs", [])
-    own = [d for d in docs if extract_userspace(d) == userspace]
-    unscoped = [d for d in docs if not extract_userspace(d)]
-    for doc in own + unscoped:
+        raise FeedLookupFailed(f"feeds/_find answered HTTP {res.status_code}")
+    return res.json().get("docs", [])
+
+
+def _registered_feed_category(url: str) -> str | None:
+    """The ``category`` of the registered feed for ``url``, if any."""
+    registered = get_doc("feeds", hashlib.sha256(url.encode("utf-8")).hexdigest())
+    if registered:
+        return registered.get("category")
+    for doc in _feeds_of(url):
         return doc.get("category")
     return None
 
 
 @mcp.tool()
-def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
+def read_feed(url: str, limit: int = 20) -> dict:
     """
     Fetch and process articles from a specific RSS feed URL.
     This triggers a live fetch and returns the latest articles.
 
     Args:
         url: The RSS feed URL to fetch
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
         limit: Max number of articles to return (default: 20)
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     try:
         from tasks.article_processor import ArticleProcessor
 
@@ -301,7 +280,7 @@ def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
         # A registered feed's category is the strongest sectioning signal
         # (#266), but only a hint: a failed lookup must not fail the read.
         try:
-            feed_category = _registered_feed_category(url, userspace)
+            feed_category = _registered_feed_category(url)
         except Exception as e:
             logger.warning(f"read_feed: feed category lookup failed for {url}: {e}")
             feed_category = None
@@ -311,7 +290,6 @@ def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
         # Store articles
         count = 0
         for article in articles:
-            article["userspace"] = userspace
             processor.store_article(article)
             count += 1
 
@@ -331,9 +309,8 @@ def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
                 "total_processed": len(articles),
                 "stored_count": count,
                 "returned_count": len(results),
-                "userspace": userspace,
             },
-            message=f"Processed {len(articles)} articles from '{feed_title}', stored {count} in userspace {userspace}",
+            message=f"Processed {len(articles)} articles from '{feed_title}', stored {count}",
         ).to_dict()
 
     except requests.exceptions.Timeout:
@@ -353,26 +330,20 @@ def read_feed(url: str, userspace: str = "", limit: int = 20) -> dict:
 
 
 @mcp.tool()
-def update_feed_category(feed_id: str, new_category: str, userspace: str = "") -> dict:
+def update_feed_category(feed_id: str, new_category: str) -> dict:
     """
     Update the category of an existing feed.
 
     Args:
         feed_id: The ID of the feed to update.
         new_category: New category name.
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     try:
         existing = get_doc("feeds", feed_id)
-        if not existing or extract_userspace(existing) != userspace:
+        if not existing:
             return not_found_error("feed", feed_id).to_dict()
 
         ok, msg = update_doc("feeds", feed_id, {"category": new_category})
@@ -387,7 +358,6 @@ def update_feed_category(feed_id: str, new_category: str, userspace: str = "") -
                 data={
                     "feed_id": feed_id,
                     "category": new_category,
-                    "userspace": userspace,
                 },
                 message=f"Feed {feed_id} category updated to '{new_category}'",
             ).to_dict()

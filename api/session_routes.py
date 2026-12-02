@@ -2,47 +2,28 @@
 
 import logging
 
-from flask import Blueprint, abort, g, jsonify, request
+from flask import Blueprint, abort, jsonify, request
 
 from api.auth import jwt_required
 from api.extensions import get_redis_client, get_session_logger
-from api.userspace_ops import can_access_userspace, get_default_userspace
 
 logger = logging.getLogger(__name__)
 
-_ADMIN_ROLE = "admin"
-_ACCESS_DENIED = "Access denied"
 _SESSION_NOT_FOUND = "Session not found"
 
 session_blueprint = Blueprint("sessions", __name__)
 
 
-def _user_owns_userspace(userspace_id: str) -> bool:
-    """Return True if the authenticated user may access the given userspace."""
-    return can_access_userspace(userspace_id, g.user_id, g.user_role)
-
-
 @session_blueprint.route("/sessions", methods=["GET"])
 @jwt_required
 def list_sessions():
-    """List recent sessions for the caller's userspaces.
+    """List recent sessions.
 
     Query params
     ------------
-    userspace : optional UUID; defaults to the deployment's userspace
-                (admins without it see every session).
     limit     : default 50, max 200.
     offset    : default 0.
     """
-    userspace = request.args.get("userspace")
-    if not userspace and g.user_role != _ADMIN_ROLE:
-        userspace = get_default_userspace()
-    if userspace:
-        if not _user_owns_userspace(userspace):
-            abort(403, description=_ACCESS_DENIED)
-    elif g.user_role != _ADMIN_ROLE:
-        abort(400, description="'userspace' parameter is required")
-
     try:
         limit = min(int(request.args.get("limit", 50)), 200)
         offset = max(int(request.args.get("offset", 0)), 0)
@@ -50,7 +31,7 @@ def list_sessions():
         abort(400, description="limit and offset must be integers")
 
     sl = get_session_logger()
-    sessions = sl.list_sessions(userspace=userspace, limit=limit, offset=offset)
+    sessions = sl.list_sessions(limit=limit, offset=offset)
     return jsonify(sessions)
 
 
@@ -62,10 +43,6 @@ def get_session(session_id: str):
     session = sl.get_session(session_id)
     if not session:
         abort(404, description=_SESSION_NOT_FOUND)
-
-    userspace = session.get("userspace")
-    if userspace and not _user_owns_userspace(userspace):
-        abort(403, description=_ACCESS_DENIED)
 
     return jsonify(session)
 
@@ -79,10 +56,6 @@ def get_session_steps(session_id: str):
     if not session:
         abort(404, description=_SESSION_NOT_FOUND)
 
-    userspace = session.get("userspace")
-    if userspace and not _user_owns_userspace(userspace):
-        abort(403, description=_ACCESS_DENIED)
-
     steps = sl.get_steps(session_id)
     return jsonify(steps)
 
@@ -95,10 +68,6 @@ def cancel_session(session_id: str):
     session = sl.get_session(session_id)
     if not session:
         abort(404, description=_SESSION_NOT_FOUND)
-
-    userspace = session.get("userspace")
-    if userspace and not _user_owns_userspace(userspace):
-        abort(403, description=_ACCESS_DENIED)
 
     if session.get("status") != "running":
         abort(409, description="Session is not running")

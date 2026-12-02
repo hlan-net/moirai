@@ -7,7 +7,7 @@ on a schedule or when new articles arrive. The orchestrator calls:
     logic_function(agent_config=..., mcp_client=..., llm_config=..., new_articles=...)
 
 All functions must accept **kwargs to absorb unused keyword arguments.
-LLM config is resolved by the orchestrator via resolve_llm_config(userspace)
+LLM config is resolved by the orchestrator (resolve_agent_llm_config)
 before dispatch — logic modules must NOT re-resolve it themselves.
 """
 
@@ -78,7 +78,6 @@ def _handle_mcp_response(result: Any, context: str) -> tuple[bool, Any]:
 
 
 _OLLAMA_DEFAULT_ENDPOINT = "http://host.docker.internal:11434/v1"
-_WARN_MISSING_USERSPACE = "Agent '%s': missing userspace, skipping."
 
 
 def _call_llm(
@@ -218,24 +217,20 @@ def create_event_from_articles(
     significant event worth tracking, then creates it with the create_issue MCP
     tool (kind "event").
     """
-    userspace = agent_config.get("userspace")
+    agent_id = agent_config.get("_id", "?")
     agent_name = agent_config.get("name", "create_event_from_articles")
     llm_config = llm_config or {}
 
-    if not userspace:
-        logger.warning(_WARN_MISSING_USERSPACE, agent_name)
-        return
-
     if not new_articles:
         logger.info(
-            "Agent '%s' (%s): no new articles to process.", agent_name, userspace
+            "Agent '%s' (%s): no new articles to process.", agent_name, agent_id
         )
         return
 
     logger.info(
         "Agent '%s' (%s): analysing %d article(s) for event creation.",
         agent_name,
-        userspace,
+        agent_id,
         len(new_articles),
     )
 
@@ -261,7 +256,7 @@ def create_event_from_articles(
     decision = _parse_json_response(raw, f"Agent '{agent_name}'")
     if not decision or not decision.get("should_create"):
         logger.info(
-            "Agent '%s' (%s): LLM decided no new event needed.", agent_name, userspace
+            "Agent '%s' (%s): LLM decided no new event needed.", agent_name, agent_id
         )
         return
 
@@ -269,7 +264,7 @@ def create_event_from_articles(
     description = (decision.get("description") or "").strip()
     if not name:
         logger.warning(
-            "Agent '%s' (%s): LLM returned empty event name.", agent_name, userspace
+            "Agent '%s' (%s): LLM returned empty event name.", agent_name, agent_id
         )
         return
 
@@ -279,7 +274,6 @@ def create_event_from_articles(
     try:
         result = mcp_client.call_tool(
             "create_issue",
-            userspace=userspace,
             title=name,
             description=description,
             members=members,
@@ -287,7 +281,7 @@ def create_event_from_articles(
         )
 
         success, data = _handle_mcp_response(
-            result, f"Agent '{agent_name}' ({userspace}): create_issue"
+            result, f"Agent '{agent_name}' ({agent_id}): create_issue"
         )
 
         if success:
@@ -295,18 +289,18 @@ def create_event_from_articles(
             logger.info(
                 "Agent '%s' (%s): Event created - ID: %s, Name: '%s'",
                 agent_name,
-                userspace,
+                agent_id,
                 data.get("issue_id"),
                 data.get("title", name),
             )
         else:
             logger.error(
-                "Agent '%s' (%s): Failed to create event", agent_name, userspace
+                "Agent '%s' (%s): Failed to create event", agent_name, agent_id
             )
 
     except Exception as exc:
         logger.error(
-            "Agent '%s' (%s): create_issue failed: %s", agent_name, userspace, exc
+            "Agent '%s' (%s): create_issue failed: %s", agent_name, agent_id, exc
         )
 
 
@@ -323,49 +317,43 @@ def add_articles_to_event(
     event specified by agent_config["linked_entity_id"], then updates it via
     the update_issue MCP tool.
     """
-    userspace = agent_config.get("userspace")
+    agent_id = agent_config.get("_id", "?")
     agent_name = agent_config.get("name", "add_articles_to_event")
     event_id = agent_config.get("linked_entity_id")
     llm_config = llm_config or {}
 
-    if not userspace:
-        logger.warning(_WARN_MISSING_USERSPACE, agent_name)
-        return
-
     if not event_id:
         logger.warning(
-            "Agent '%s' (%s): no linked_entity_id specified.", agent_name, userspace
+            "Agent '%s' (%s): no linked_entity_id specified.", agent_name, agent_id
         )
         return
 
     if not new_articles:
         logger.info(
-            "Agent '%s' (%s): no new articles to process.", agent_name, userspace
+            "Agent '%s' (%s): no new articles to process.", agent_name, agent_id
         )
         return
 
     logger.info(
         "Agent '%s' (%s): checking %d article(s) against event %s.",
         agent_name,
-        userspace,
+        agent_id,
         len(new_articles),
         event_id,
     )
 
     # Fetch current event state
-    event_result = mcp_client.call_tool(
-        "read_issue", issue_id=event_id, userspace=userspace
-    )
+    event_result = mcp_client.call_tool("read_issue", issue_id=event_id)
 
     success, event_doc = _handle_mcp_response(
-        event_result, f"Agent '{agent_name}' ({userspace}): read_issue"
+        event_result, f"Agent '{agent_name}' ({agent_id}): read_issue"
     )
 
     if not success or not event_doc:
         logger.error(
             "Agent '%s' (%s): could not fetch event %s",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
         )
         return
@@ -389,7 +377,7 @@ def add_articles_to_event(
         logger.info(
             "Agent '%s' (%s): all new articles already linked to event %s.",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
         )
         return
@@ -431,7 +419,7 @@ def add_articles_to_event(
         logger.info(
             "Agent '%s' (%s): LLM found no relevant articles for event %s.",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
         )
         return
@@ -439,34 +427,33 @@ def add_articles_to_event(
     logger.info(
         "Agent '%s' (%s): adding %d article(s) to event %s.",
         agent_name,
-        userspace,
+        agent_id,
         len(relevant_links),
         event_id,
     )
-    _call_update_event(agent_name, userspace, event_id, relevant_links, mcp_client)
+    _call_update_event(agent_name, agent_id, event_id, relevant_links, mcp_client)
 
 
 def _call_update_event(
-    agent_name: str, userspace: str, event_id: str, article_links: list, mcp_client
+    agent_name: str, agent_id: str, event_id: str, article_links: list, mcp_client
 ) -> None:
     """Add articles to an Event with the update_issue MCP tool and log the outcome."""
     try:
         result = mcp_client.call_tool(
             "update_issue",
-            userspace=userspace,
             issue_id=event_id,
             add_members=[article_member(link) for link in article_links],
         )
 
         success, data = _handle_mcp_response(
-            result, f"Agent '{agent_name}' ({userspace}): update_issue"
+            result, f"Agent '{agent_name}' ({agent_id}): update_issue"
         )
 
         if success:
             logger.info(
                 "Agent '%s' (%s): Event %s updated with %d article(s)",
                 agent_name,
-                userspace,
+                agent_id,
                 event_id,
                 len(article_links),
             )
@@ -474,13 +461,13 @@ def _call_update_event(
             logger.error(
                 "Agent '%s' (%s): Failed to update event %s",
                 agent_name,
-                userspace,
+                agent_id,
                 event_id,
             )
 
     except Exception as exc:
         logger.error(
-            "Agent '%s' (%s): update_issue failed: %s", agent_name, userspace, exc
+            "Agent '%s' (%s): update_issue failed: %s", agent_name, agent_id, exc
         )
 
 
@@ -509,35 +496,29 @@ def check_event_staleness(
     """
     from datetime import datetime, timezone
 
-    userspace = agent_config.get("userspace")
+    agent_id = agent_config.get("_id", "?")
     agent_name = agent_config.get("name", "check_event_staleness")
     event_id = agent_config.get("linked_entity_id")
     params = agent_config.get("parameters") or {}
     staleness_threshold_days = int(params.get("staleness_threshold_days", 30))
 
-    if not userspace:
-        logger.warning(_WARN_MISSING_USERSPACE, agent_name)
-        return
-
     if not event_id:
         logger.warning(
-            "Agent '%s' (%s): no linked_entity_id specified.", agent_name, userspace
+            "Agent '%s' (%s): no linked_entity_id specified.", agent_name, agent_id
         )
         return
 
-    event_result = mcp_client.call_tool(
-        "read_issue", issue_id=event_id, userspace=userspace
-    )
+    event_result = mcp_client.call_tool("read_issue", issue_id=event_id)
 
     success, event_doc = _handle_mcp_response(
-        event_result, f"Agent '{agent_name}' ({userspace}): read_issue"
+        event_result, f"Agent '{agent_name}' ({agent_id}): read_issue"
     )
 
     if not success or not event_doc:
         logger.error(
             "Agent '%s' (%s): could not fetch event %s",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
         )
         return
@@ -547,7 +528,7 @@ def check_event_staleness(
         logger.warning(
             "Agent '%s' (%s): event %s has no activity timestamp.",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
         )
         return
@@ -557,7 +538,7 @@ def check_event_staleness(
         logger.error(
             "Agent '%s' (%s): invalid date on event %s: %s",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
             last_activity_str,
         )
@@ -573,7 +554,7 @@ def check_event_staleness(
         logger.info(
             "Agent '%s' (%s): event %s remains %s (%d days).",
             agent_name,
-            userspace,
+            agent_id,
             event_id,
             status,
             days_inactive,
@@ -584,7 +565,7 @@ def check_event_staleness(
     logger.info(
         "Agent '%s' (%s): marking event %s as %s (%d days inactive).",
         agent_name,
-        userspace,
+        agent_id,
         event_id,
         action,
         days_inactive,
@@ -592,21 +573,20 @@ def check_event_staleness(
     try:
         result = mcp_client.call_tool(
             "mark_entity_stale",
-            userspace=userspace,
             entity_type="event",
             entity_id=event_id,
             is_stale=should_be_stale,
         )
 
         success, data = _handle_mcp_response(
-            result, f"Agent '{agent_name}' ({userspace}): mark_entity_stale"
+            result, f"Agent '{agent_name}' ({agent_id}): mark_entity_stale"
         )
 
         if success:
             logger.info(
                 "Agent '%s' (%s): Event %s marked as %s",
                 agent_name,
-                userspace,
+                agent_id,
                 event_id,
                 action,
             )
@@ -614,12 +594,12 @@ def check_event_staleness(
             logger.error(
                 "Agent '%s' (%s): Failed to mark event %s as %s",
                 agent_name,
-                userspace,
+                agent_id,
                 event_id,
                 action,
             )
 
     except Exception as exc:
         logger.error(
-            "Agent '%s' (%s): mark_entity_stale failed: %s", agent_name, userspace, exc
+            "Agent '%s' (%s): mark_entity_stale failed: %s", agent_name, agent_id, exc
         )

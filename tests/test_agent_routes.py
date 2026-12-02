@@ -1,9 +1,9 @@
 """
 Route-level tests for /api/agents endpoints.
 
-Covers: auth enforcement, userspace UUID validation, ownership checks,
-RBAC (admin vs regular user), cross-userspace access denial, payload
-sanitization, and basic CRUD happy-paths.
+Covers: auth enforcement, ownership checks, RBAC (admin vs regular user),
+payload sanitization, and basic CRUD happy-paths. Agents carry no userspace
+(#438): one sent by an older client is ignored.
 """
 
 import os
@@ -176,23 +176,7 @@ def _make_patches(db_instance: AgentMockDB) -> list:
         patch("api.db.query_couchdb", side_effect=db_instance.query_couchdb),
         patch("api.db.store_to_couchdb", side_effect=db_instance.store_to_couchdb),
         patch("tasks.init.init_db"),
-        # The userspace rule (#399): VALID_USERSPACE is the deployment's,
-        # OWNED_USERSPACE belongs to the regular user, others to nobody here.
-        patch(
-            "api.userspace_ops.get_default_userspace",
-            side_effect=lambda: VALID_USERSPACE,
-        ),
-        patch("api.userspace_ops.get_userspace", side_effect=_userspace_doc),
-        # The route's own fallback for a missing userspace: none unless a test
-        # says so (and no wait for an absent CouchDB).
-        patch("api.agent_routes.get_default_userspace", return_value=None),
     ]
-
-
-def _userspace_doc(userspace_id: str) -> dict | None:
-    if userspace_id == OWNED_USERSPACE and "user" in _user_ids:
-        return {"_id": userspace_id, "owner_user_id": _user_ids["user"]}
-    return None
 
 
 @pytest.fixture(scope="module")
@@ -210,10 +194,7 @@ def client(db):
 # Helpers
 # ---------------------------------------------------------------------------
 
-VALID_USERSPACE = str(uuid.uuid4())
 VALID_OWNER_ID = str(uuid.uuid4())
-OTHER_USERSPACE = str(uuid.uuid4())
-OWNED_USERSPACE = str(uuid.uuid4())
 
 _USER_EMAIL = f"agent_route_user_{secrets.token_hex(4)}@example.com"
 _USER_PASSWORD = "TestPassword123!"
@@ -248,14 +229,12 @@ def _register_and_login(
 
 
 def _agent_payload(
-    userspace: str | None = None,
     owner_user_id: str | None = None,
     trigger_type: str = "on_new_article",
     logic_module: str = "tasks.agent_logic.create_event_from_articles",
 ) -> dict:
     return {
         "name": "Test Agent",
-        "userspace": userspace or VALID_USERSPACE,
         "owner_user_id": owner_user_id,  # may be None; overridden by route
         "trigger_type": trigger_type,
         "target_db": "articles",
@@ -288,7 +267,7 @@ def test_00_setup_tokens(client, db):
 
 def test_list_agents_requires_auth(client):
     """GET /api/agents without a token must return 401."""
-    resp = client.get(f"/api/agents?userspace={VALID_USERSPACE}")
+    resp = client.get("/api/agents")
     assert resp.status_code == 401
 
 
@@ -300,56 +279,20 @@ def test_create_agent_requires_auth(client):
 
 def test_get_agent_requires_auth(client):
     """GET /api/agents/<id> without a token must return 401."""
-    resp = client.get(f"/api/agents/nonexistent?userspace={VALID_USERSPACE}")
+    resp = client.get("/api/agents/nonexistent")
     assert resp.status_code == 401
 
 
 def test_update_agent_requires_auth(client):
     """PUT /api/agents/<id> without a token must return 401."""
-    resp = client.put("/api/agents/nonexistent", json={"userspace": VALID_USERSPACE})
+    resp = client.put("/api/agents/nonexistent", json={})
     assert resp.status_code == 401
 
 
 def test_delete_agent_requires_auth(client):
     """DELETE /api/agents/<id> without a token must return 401."""
-    resp = client.delete(f"/api/agents/nonexistent?userspace={VALID_USERSPACE}")
+    resp = client.delete("/api/agents/nonexistent")
     assert resp.status_code == 401
-
-
-# ---------------------------------------------------------------------------
-# Userspace UUID validation
-# ---------------------------------------------------------------------------
-
-
-def test_list_agents_missing_userspace(client):
-    """GET /api/agents without userspace param must return 400."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    resp = client.get("/api/agents", headers=headers)
-    assert resp.status_code == 400
-
-
-def test_list_agents_invalid_userspace_format(client):
-    """GET /api/agents with a non-UUID userspace must return 400."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    resp = client.get("/api/agents?userspace=not-a-uuid", headers=headers)
-    assert resp.status_code == 400
-
-
-def test_create_agent_missing_userspace(client):
-    """POST /api/agents with no userspace field must return 400."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    payload = _agent_payload()
-    del payload["userspace"]
-    resp = client.post("/api/agents", json=payload, headers=headers)
-    assert resp.status_code == 400
-
-
-def test_create_agent_invalid_userspace_format(client):
-    """POST /api/agents with a non-UUID userspace must return 400."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    payload = _agent_payload(userspace="not-a-valid-uuid")
-    resp = client.post("/api/agents", json=payload, headers=headers)
-    assert resp.status_code == 400
 
 
 # ---------------------------------------------------------------------------
@@ -367,7 +310,7 @@ def test_create_agent_success(client):
     assert resp.status_code == 201, resp.get_data(as_text=True)
     data = resp.get_json()
     assert data["name"] == "Test Agent"
-    assert data["userspace"] == VALID_USERSPACE
+    assert "userspace" not in data
     _created_agent_id["id"] = data["_id"]
 
 
@@ -375,9 +318,7 @@ def test_get_agent_success(client):
     """GET /api/agents/<id> for an owned agent must return 200."""
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
     agent_id = _created_agent_id["id"]
-    resp = client.get(
-        f"/api/agents/{agent_id}?userspace={VALID_USERSPACE}", headers=headers
-    )
+    resp = client.get(f"/api/agents/{agent_id}", headers=headers)
     assert resp.status_code == 200
     assert resp.get_json()["_id"] == agent_id
 
@@ -388,7 +329,7 @@ def test_update_agent_success(client):
     agent_id = _created_agent_id["id"]
     resp = client.put(
         f"/api/agents/{agent_id}",
-        json={"userspace": VALID_USERSPACE, "name": "Updated Agent"},
+        json={"name": "Updated Agent"},
         headers=headers,
     )
     assert resp.status_code == 200
@@ -398,7 +339,7 @@ def test_update_agent_success(client):
 def test_list_agents_returns_created_agent(client):
     """GET /api/agents must include the previously created agent."""
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    resp = client.get(f"/api/agents?userspace={VALID_USERSPACE}", headers=headers)
+    resp = client.get("/api/agents", headers=headers)
     assert resp.status_code == 200
     ids = [a["_id"] for a in resp.get_json()]
     assert _created_agent_id["id"] in ids
@@ -413,9 +354,7 @@ def test_delete_agent_success(client, db):
     assert create_resp.status_code == 201
     new_id = create_resp.get_json()["_id"]
 
-    resp = client.delete(
-        f"/api/agents/{new_id}?userspace={VALID_USERSPACE}", headers=headers
-    )
+    resp = client.delete(f"/api/agents/{new_id}", headers=headers)
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["status"] == "deleted"
@@ -427,69 +366,30 @@ def test_delete_agent_success(client, db):
 # ---------------------------------------------------------------------------
 
 
-def test_get_agent_foreign_userspace_returns_403(client):
-    """GET /api/agents/<id> in a userspace the user may not use is refused (#399)."""
+def test_get_agent_of_another_user_returns_404(client, db):
+    """A regular user does not see the agent of another user."""
+    other = str(uuid.uuid4())
+    db.agent_configs["foreign-agent"] = {
+        "_id": "foreign-agent",
+        "owner_user_id": other,
+        "name": "Theirs",
+    }
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    agent_id = _created_agent_id["id"]
-    resp = client.get(
-        f"/api/agents/{agent_id}?userspace={OTHER_USERSPACE}", headers=headers
-    )
-    assert resp.status_code == 403
-
-
-def test_get_agent_wrong_userspace_returns_404_for_admin(client):
-    """An admin may use any userspace; the agent is not found in another one."""
-    headers = {"Authorization": f"Bearer {_tokens['admin']}"}
-    agent_id = _created_agent_id["id"]
-    resp = client.get(
-        f"/api/agents/{agent_id}?userspace={OTHER_USERSPACE}", headers=headers
-    )
+    resp = client.get("/api/agents/foreign-agent", headers=headers)
     assert resp.status_code == 404
+
+
+def test_admin_reads_the_agent_of_another_user(client):
+    headers = {"Authorization": f"Bearer {_tokens['admin']}"}
+    resp = client.get("/api/agents/foreign-agent", headers=headers)
+    assert resp.status_code == 200
 
 
 def test_get_nonexistent_agent_returns_404(client):
     """GET /api/agents/<id> for a nonexistent ID must return 404."""
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    resp = client.get(
-        f"/api/agents/{uuid.uuid4()}?userspace={VALID_USERSPACE}", headers=headers
-    )
+    resp = client.get(f"/api/agents/{uuid.uuid4()}", headers=headers)
     assert resp.status_code == 404
-
-
-def test_delete_agent_foreign_userspace_returns_403(client):
-    """DELETE /api/agents/<id> in a userspace the user may not use is refused."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    agent_id = _created_agent_id["id"]
-    resp = client.delete(
-        f"/api/agents/{agent_id}?userspace={OTHER_USERSPACE}", headers=headers
-    )
-    assert resp.status_code == 403
-
-
-def test_create_agent_in_foreign_userspace_returns_403(client, db):
-    """POST /api/agents refuses a userspace the user neither owns nor shares (#399)."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    before = len(db.agent_configs)
-    payload = _agent_payload(userspace=OTHER_USERSPACE, owner_user_id=_user_ids["user"])
-    resp = client.post("/api/agents", json=payload, headers=headers)
-    assert resp.status_code == 403
-    assert len(db.agent_configs) == before
-
-
-def test_create_agent_in_own_userspace(client):
-    """The owner of a userspace may create an agent in it."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    payload = _agent_payload(userspace=OWNED_USERSPACE, owner_user_id=_user_ids["user"])
-    resp = client.post("/api/agents", json=payload, headers=headers)
-    assert resp.status_code == 201, resp.get_data(as_text=True)
-    assert resp.get_json()["userspace"] == OWNED_USERSPACE
-
-
-def test_admin_can_create_agent_in_any_userspace(client):
-    headers = {"Authorization": f"Bearer {_tokens['admin']}"}
-    payload = _agent_payload(userspace=OTHER_USERSPACE)
-    resp = client.post("/api/agents", json=payload, headers=headers)
-    assert resp.status_code == 201, resp.get_data(as_text=True)
 
 
 def test_admin_cannot_set_other_owner_as_non_admin(client):
@@ -558,24 +458,17 @@ def test_create_agent_xss_name_is_sanitized(client, db):
 
 
 # ---------------------------------------------------------------------------
-# Default userspace (single-tenant)
+# No userspace (#438)
 # ---------------------------------------------------------------------------
 
 
-def test_list_agents_without_userspace_uses_default(client):
-    """GET /api/agents without userspace falls back to the deployment default."""
-    headers = {"Authorization": f"Bearer {_tokens['user']}"}
-    with patch("api.agent_routes.get_default_userspace", return_value=VALID_USERSPACE):
-        resp = client.get("/api/agents", headers=headers)
-    assert resp.status_code == 200
-
-
-def test_create_agent_without_userspace_uses_default(client):
-    """POST /api/agents without userspace stores the deployment default."""
+def test_a_userspace_sent_by_an_older_client_is_ignored(client):
     headers = {"Authorization": f"Bearer {_tokens['user']}"}
     payload = _agent_payload(owner_user_id=_user_ids["user"])
-    del payload["userspace"]
-    with patch("api.agent_routes.get_default_userspace", return_value=VALID_USERSPACE):
-        resp = client.post("/api/agents", json=payload, headers=headers)
+    payload["userspace"] = str(uuid.uuid4())
+    resp = client.post("/api/agents", json=payload, headers=headers)
     assert resp.status_code == 201, resp.get_data(as_text=True)
-    assert resp.get_json()["userspace"] == VALID_USERSPACE
+    assert "userspace" not in resp.get_json()
+
+    listed = client.get(f"/api/agents?userspace={uuid.uuid4()}", headers=headers)
+    assert resp.get_json()["_id"] in [a["_id"] for a in listed.get_json()]

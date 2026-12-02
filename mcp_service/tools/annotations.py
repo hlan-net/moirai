@@ -2,14 +2,21 @@
 
 Provides tools to:
 - re-annotate a specific article
-- list unannotated articles in a userspace
-- get annotation statistics for a userspace
+- list unannotated articles
+- get annotation statistics
 """
 
-from ..core import mcp, resolve_userspace, validate_userspace
+from ..core import mcp
 from ..db import db_request
-from .userspace import build_userspace_selector, extract_userspace
-from tasks.annotator import annotate_article, store_annotation
+import json
+
+from tasks.annotator import (
+    ANNOTATION_ALL_SCOPE,
+    ANNOTATION_DESIGN_DOC,
+    ANNOTATION_VERSION_VIEW,
+    annotate_article,
+    store_annotation,
+)
 from ..responses import (
     success,
     validation_error,
@@ -20,21 +27,33 @@ from ..responses import (
 
 # Database name
 ARTICLES_DB = "articles"
+# The breakdowns are counted over the newest annotated articles, at most this many.
+STATS_SAMPLE = 500
+
+
+def _annotated_total() -> int | None:
+    """Every annotated article, from the reduce view (None if it cannot be read)."""
+    scope = json.dumps(ANNOTATION_ALL_SCOPE)
+    resp = db_request(
+        "GET",
+        ARTICLES_DB,
+        path=f"/_design/{ANNOTATION_DESIGN_DOC}/_view/{ANNOTATION_VERSION_VIEW}",
+        params={"start_key": f"[{scope}]", "end_key": f"[{scope}, {{}}]"},
+    )
+    if resp.status_code != 200:
+        return None
+    rows = resp.json().get("rows", [])
+    return rows[0]["value"] if rows else 0
 
 
 @mcp.tool()
-def reannotate_article(article_id: str, userspace: str = "") -> dict:
+def reannotate_article(article_id: str) -> dict:
     """
     Re-run AI annotation on a specific article, overwriting any existing annotation.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     if not article_id.strip():
         return validation_error("article_id cannot be empty").to_dict()
 
@@ -54,13 +73,6 @@ def reannotate_article(article_id: str, userspace: str = "") -> dict:
             ).to_dict()
 
         doc = resp.json()
-        # The userspace was checked, the article must be one of its own (#399).
-        # An article without one belongs to the deployment's default userspace,
-        # as the event grouping reads it.
-        article_userspace = extract_userspace(doc) or resolve_userspace("")
-        if article_userspace != userspace:
-            return not_found_error("article", article_id).to_dict()
-
         title = doc.get("title", "")
         summary = doc.get("summary", "") or doc.get("description", "")
 
@@ -93,29 +105,19 @@ def reannotate_article(article_id: str, userspace: str = "") -> dict:
 
 
 @mcp.tool()
-def list_unannotated_articles(userspace: str = "", limit: int = 50) -> dict:
+def list_unannotated_articles(limit: int = 50) -> dict:
     """
-    List articles in a userspace that have not yet been annotated by AI.
+    List articles that have not yet been annotated by AI.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     limit = min(limit, 200)
 
     selector = {
-        "$and": [
-            build_userspace_selector(userspace),
-            {
-                "$or": [
-                    {"annotations": {"$exists": False}},
-                    {"annotations": None},
-                ]
-            },
+        "$or": [
+            {"annotations": {"$exists": False}},
+            {"annotations": None},
         ]
     }
 
@@ -152,7 +154,6 @@ def list_unannotated_articles(userspace: str = "", limit: int = 50) -> dict:
             data={
                 "articles": results,
                 "count": len(results),
-                "userspace": userspace,
             },
             message=f"Found {len(results)} unannotated article(s)",
         ).to_dict()
@@ -162,30 +163,28 @@ def list_unannotated_articles(userspace: str = "", limit: int = 50) -> dict:
 
 
 @mcp.tool()
-def get_annotation_stats(userspace: str = "") -> dict:
+def get_annotation_stats() -> dict:
     """
-    Get annotation statistics for a userspace: total articles, annotated count,
-    and breakdowns by priority and sentiment.
+    Get annotation statistics: the number of annotated articles, and
+    breakdowns by priority, sentiment and topic over the newest of them
+    (``sample_size``, at most 500).
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     try:
         # Count annotated articles
         annotated_payload = {
             "selector": {
                 "$and": [
-                    build_userspace_selector(userspace),
+                    # Sorting by time needs the field in the selector.
+                    {"published": {"$gt": None}},
                     {"annotations": {"$exists": True}},
                     {"annotations": {"$ne": None}},
                 ]
             },
-            "limit": 500,
+            "sort": [{"published": "desc"}],
+            "limit": STATS_SAMPLE,
             "fields": ["_id", "annotations"],
         }
         annotated_resp = db_request(
@@ -204,7 +203,13 @@ def get_annotation_stats(userspace: str = "") -> dict:
             ).to_dict()
 
         annotated_docs = annotated_resp.json().get("docs", [])
-        annotated_count = len(annotated_docs)
+        sample_size = len(annotated_docs)
+        annotated_count = _annotated_total()
+        if annotated_count is None:
+            return transient_error(
+                message="Could not count the annotated articles",
+                retry_after_ms=2000,
+            ).to_dict()
 
         # Build breakdowns
         priority_counts = {"low": 0, "medium": 0, "high": 0}
@@ -232,8 +237,8 @@ def get_annotation_stats(userspace: str = "") -> dict:
 
         return success(
             data={
-                "userspace": userspace,
                 "annotated_count": annotated_count,
+                "sample_size": sample_size,
                 "priority": priority_counts,
                 "sentiment": sentiment_counts,
                 "top_topics": [{"topic": t, "count": c} for t, c in top_topics],

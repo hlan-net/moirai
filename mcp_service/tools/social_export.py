@@ -7,16 +7,16 @@ Allows agents to share Moirai Issues to Bluesky.
 import logging
 
 from api.bluesky_ops import (
+    bluesky_credentials,
     bluesky_uri_to_url,
     generate_bluesky_post_text,
     post_to_bluesky,
 )
 from api.db import fetch_from_couchdb, query_couchdb, update_couchdb_doc_safe
 from api.llm.catalog import PURPOSE_SOCIAL_EXPORT
-from api.userspace_ops import get_userspace, resolve_llm_config
-from mcp_service.core import mcp, resolve_userspace, validate_userspace
+from api.userspace_ops import resolve_llm_config
+from mcp_service.core import mcp
 
-from .userspace import extract_userspace
 from ..responses import (
     success,
     validation_error,
@@ -28,34 +28,25 @@ logger = logging.getLogger(__name__)
 
 
 @mcp.tool()
-def publish_to_bluesky(issue_id: str, userspace: str = "") -> dict:
+def publish_to_bluesky(issue_id: str) -> dict:
     """Share a Moirai Issue to Bluesky.
 
     Fetches the issue and its linked articles, generates a post via the
-    userspace LLM (<=300 chars), submits it via atproto, and records the
+    social export model (<=300 chars), posts it with the deployment's account
+    (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD), submits it via atproto, and records the
     post URI on the issue document.
 
     Returns:
         Standardized MCPResponse as dict.
     """
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     issue = fetch_from_couchdb("issues", issue_id)
-    if not issue or extract_userspace(issue) != userspace:
+    if not issue:
         return not_found_error("issue", issue_id).to_dict()
 
-    userspace_doc = get_userspace(userspace)
-    if not userspace_doc:
-        return not_found_error("userspace", userspace).to_dict()
-
-    bluesky_handle = userspace_doc.get("bluesky_handle")
-    bluesky_app_password = userspace_doc.get("bluesky_app_password")
+    bluesky_handle, bluesky_app_password = bluesky_credentials()
     if not bluesky_handle or not bluesky_app_password:
         return validation_error(
-            "Bluesky credentials not configured on this userspace."
+            "Bluesky credentials not configured (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD)."
         ).to_dict()
 
     # Fetch linked articles in a single bulk query

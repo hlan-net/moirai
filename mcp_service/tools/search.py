@@ -1,7 +1,7 @@
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
-from ..core import mcp, resolve_userspace, validate_userspace
+from ..core import mcp
 from ..db import db_request
 from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
 from api.issue_fields import (
@@ -11,7 +11,6 @@ from api.issue_fields import (
     kind_of,
     rename_issue,
 )
-from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
     validation_error,
@@ -41,7 +40,6 @@ def _process_article_docs(docs):
                 "feed_title": doc.get("feed_title", "Unknown"),
                 "description": description[:200],
                 "language": doc.get("language", ""),
-                "userspace": extract_userspace(doc),
             }
         )
     return results
@@ -70,7 +68,6 @@ def _build_date_filter(date_from, date_to):
 
 def _search_issues_internal(
     query: str,
-    userspace: str = "",
     kind: Optional[str] = None,
     limit: int = 50,
     include_automatic: bool = False,
@@ -78,12 +75,6 @@ def _search_issues_internal(
     """Internal implementation of issue search."""
     if not query.strip():
         return validation_error("Query cannot be empty").to_dict()
-
-    userspace = resolve_userspace(userspace)
-
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
 
     limit = min(limit, 100)
     safe_query = re.escape(query)
@@ -100,7 +91,7 @@ def _search_issues_internal(
         # The values of the previous release are read the same (#408).
         text_selector[KIND] = kind_of(kind) or kind
 
-    selector = {"$and": [build_userspace_selector(userspace), text_selector]}
+    selector = text_selector
     if not include_automatic:
         selector = without_automatic_events(selector)
 
@@ -162,7 +153,6 @@ def _search_issues_internal(
 @mcp.tool()
 def search_articles(
     query: str,
-    userspace: Optional[str] = None,
     date_from: str = "",
     date_to: str = "",
     limit: int = 50,
@@ -175,7 +165,6 @@ def search_articles(
 
     Args:
         query: Search keywords (space-separated for AND logic)
-        userspace: Accepted for compatibility but ignored (articles are global)
         date_from: Optional ISO 8601 date to filter from
         date_to: Optional ISO 8601 date to filter to
         limit: Max results to return (capped at 200)
@@ -239,7 +228,6 @@ def search_articles(
                 "description",
                 "summary",
                 "language",
-                "userspace",
             ],
         }
 
@@ -275,15 +263,9 @@ def search_articles(
 
 
 @mcp.tool()
-def get_recent_articles(
-    userspace: Optional[str] = None, hours: int = 24, limit: int = 50
-) -> dict:
+def get_recent_articles(hours: int = 24, limit: int = 50) -> dict:
     """
     Get most recent articles from the shared global article corpus.
-
-    Notes:
-    - `userspace` is accepted for backward compatibility with older callers,
-      but it is intentionally ignored for article retrieval.
 
     Returns:
         Standardized MCPResponse as dict.
@@ -309,7 +291,6 @@ def get_recent_articles(
                 "description",
                 "summary",
                 "language",
-                "userspace",
             ],
         }
 
@@ -344,13 +325,12 @@ def get_recent_articles(
 @mcp.tool()
 def search_issues(
     query: str,
-    userspace: str = "",
     kind: Optional[str] = None,
     limit: int = 50,
     include_automatic: bool = False,
 ) -> dict:
     """
-    Search Issues by keyword in their title and description within a userspace.
+    Search Issues by keyword in their title and description.
 
     kind narrows the search to "event", "trend", or "epic". The Events that
     the event grouping made are left out unless include_automatic is true.
@@ -358,4 +338,4 @@ def search_issues(
     Returns:
         Standardized MCPResponse as dict.
     """
-    return _search_issues_internal(query, userspace, kind, limit, include_automatic)
+    return _search_issues_internal(query, kind, limit, include_automatic)

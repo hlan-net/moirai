@@ -10,7 +10,6 @@ from langdetect.lang_detect_exception import LangDetectException
 from api.db_config import get_article_expiration_days, get_couchdb_uri
 from api.db_constants import ARTICLE_SEARCH_BACKFILL_FIELDS
 from api.extensions import get_redis_client
-from api.userspace_ops import get_default_userspace
 from tasks.sections import STREAM_CACHE_KEYS, resolve_section
 
 # Ensure consistent results for language detection
@@ -151,11 +150,6 @@ class ArticleProcessor:
             response = requests.head(f"{self.couchdb_url}/{article_hash}", timeout=10)
             if response.status_code == 200:
                 return
-
-            if not article.get("userspace"):
-                default_userspace = get_default_userspace()
-                if default_userspace:
-                    article["userspace"] = default_userspace
 
             response = requests.post(self.couchdb_url, json=article, timeout=10)
             if response.status_code not in (200, 201):

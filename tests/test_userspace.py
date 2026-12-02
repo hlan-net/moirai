@@ -14,9 +14,12 @@ import pytest
 class TestEnsureUserUserspace:
     def test_creates_userspace_for_new_user(self):
         user_doc = {"_id": "user-uuid", "settings": {"moirai_llm_provider": "openai"}}
-        with patch("api.userspace_ops.fetch_from_couchdb", return_value=None), patch(
-            "api.userspace_ops.store_to_couchdb", return_value={"ok": True}
-        ) as mock_store:
+        with (
+            patch("api.userspace_ops.fetch_from_couchdb", return_value=None),
+            patch(
+                "api.userspace_ops.store_to_couchdb", return_value={"ok": True}
+            ) as mock_store,
+        ):
             from api.userspace_ops import ensure_user_userspace
 
             result = ensure_user_userspace(user_doc)
@@ -30,9 +33,10 @@ class TestEnsureUserUserspace:
     def test_skips_existing_userspace(self):
         user_doc = {"_id": "user-uuid", "settings": {}}
         existing = {"_id": "user-uuid", "type": "userspace"}
-        with patch(
-            "api.userspace_ops.fetch_from_couchdb", return_value=existing
-        ), patch("api.userspace_ops.store_to_couchdb") as mock_store:
+        with (
+            patch("api.userspace_ops.fetch_from_couchdb", return_value=existing),
+            patch("api.userspace_ops.store_to_couchdb") as mock_store,
+        ):
             from api.userspace_ops import ensure_user_userspace
 
             result = ensure_user_userspace(user_doc)
@@ -118,44 +122,30 @@ class TestGetDefaultUserspace:
             assert clear_default_cache() is None
 
 
-class TestStoreArticleStampsUserspace:
-    def _store(self, article):
+class TestStoreArticleWritesNoUserspace:
+    def test_a_new_article_is_stored_without_one(self):
+        """One shared space (#438): nothing is stamped on a new article."""
         from tasks.article_processor import ArticleProcessor
 
-        with patch("tasks.article_processor.requests") as mock_requests:
+        article = {"title": "t", "link": "l", "feed_url": "f"}
+        with (
+            patch("tasks.article_processor.requests") as mock_requests,
+            patch("tasks.article_processor.get_redis_client", return_value=None),
+        ):
             mock_requests.head.return_value.status_code = 404
             mock_requests.post.return_value.status_code = 201
             ArticleProcessor().store_article(article)
-        return mock_requests.post.call_args.kwargs["json"]
-
-    def test_missing_userspace_gets_default(self):
-        article = {"title": "t", "link": "l", "feed_url": "f"}
-        with patch(
-            "tasks.article_processor.get_default_userspace", return_value=DEFAULT_UUID
-        ), patch("tasks.article_processor.get_redis_client", return_value=None):
-            stored = self._store(article)
-        assert stored["userspace"] == DEFAULT_UUID
-
-    def test_existing_userspace_is_kept(self):
-        other = "33333333-3333-4333-8333-333333333333"
-        article = {"title": "t", "link": "l", "feed_url": "f", "userspace": other}
-        with patch(
-            "tasks.article_processor.get_default_userspace", return_value=DEFAULT_UUID
-        ) as mock_default, patch(
-            "tasks.article_processor.get_redis_client", return_value=None
-        ):
-            stored = self._store(article)
-        assert stored["userspace"] == other
-        mock_default.assert_not_called()
+        assert "userspace" not in mock_requests.post.call_args.kwargs["json"]
 
 
 class TestCanAccessUserspace:
     def test_default_userspace_open_to_any_user(self):
         from api.userspace_ops import can_access_userspace
 
-        with patch(
-            "api.userspace_ops.get_default_userspace", return_value=DEFAULT_UUID
-        ), patch("api.userspace_ops.fetch_from_couchdb") as mock_fetch:
+        with (
+            patch("api.userspace_ops.get_default_userspace", return_value=DEFAULT_UUID),
+            patch("api.userspace_ops.fetch_from_couchdb") as mock_fetch,
+        ):
             assert can_access_userspace(DEFAULT_UUID, "someone", "user")
         mock_fetch.assert_not_called()
 
@@ -164,9 +154,10 @@ class TestCanAccessUserspace:
 
         other = "44444444-4444-4444-8444-444444444444"
         doc = {"_id": other, "owner_user_id": "owner"}
-        with patch(
-            "api.userspace_ops.get_default_userspace", return_value=DEFAULT_UUID
-        ), patch("api.userspace_ops.fetch_from_couchdb", return_value=doc):
+        with (
+            patch("api.userspace_ops.get_default_userspace", return_value=DEFAULT_UUID),
+            patch("api.userspace_ops.fetch_from_couchdb", return_value=doc),
+        ):
             assert can_access_userspace(other, "owner", "user")
             assert not can_access_userspace(other, "intruder", "user")
             assert can_access_userspace(other, "intruder", "admin")
@@ -174,20 +165,11 @@ class TestCanAccessUserspace:
     def test_missing_userspace_doc_denied(self):
         from api.userspace_ops import can_access_userspace
 
-        with patch("api.userspace_ops.get_default_userspace", return_value=None), patch(
-            "api.userspace_ops.fetch_from_couchdb", return_value=None
+        with (
+            patch("api.userspace_ops.get_default_userspace", return_value=None),
+            patch("api.userspace_ops.fetch_from_couchdb", return_value=None),
         ):
             assert not can_access_userspace(DEFAULT_UUID, "someone", "user")
-
-
-def test_a_userspace_is_matched_by_its_own_field_only():
-    """The legacy field ``namespace`` is no longer read (#424)."""
-    from api.agent_routes import _userspace_selector as agents
-    from api.mcp_routes import _userspace_selector as legacy_routes
-    from mcp_service.tools.userspace import build_userspace_selector
-
-    for build in (agents, legacy_routes, build_userspace_selector):
-        assert build("A") == {"userspace": "A"}
 
 
 class TestDropStoredLlmConfig:
@@ -197,9 +179,12 @@ class TestDropStoredLlmConfig:
             {"_id": "a", "_rev": "1-a", "name": "A", "llm_config": {"k": "secret"}},
             {"_id": "b", "_rev": "1-b", "name": "B"},
         ]
-        with patch("api.userspace_ops.fetch_from_couchdb", return_value=docs), patch(
-            "api.userspace_ops.remove_couchdb_doc_fields_safe", return_value=True
-        ) as remove:
+        with (
+            patch("api.userspace_ops.fetch_from_couchdb", return_value=docs),
+            patch(
+                "api.userspace_ops.remove_couchdb_doc_fields_safe", return_value=True
+            ) as remove,
+        ):
             from api.userspace_ops import drop_stored_llm_config
 
             assert drop_stored_llm_config() == 1
@@ -216,10 +201,14 @@ class TestRemoveDocFieldsSafe:
     def test_a_conflict_retries_from_the_latest_revision(self):
         stale = {"_id": "a", "_rev": "1-a", "llm_config": {"k": "s"}}
         fresh = {"_id": "a", "_rev": "2-a", "name": "new", "llm_config": {"k": "s"}}
-        with patch("api.db.fetch_from_couchdb", side_effect=[stale, fresh]), patch(
-            "api.db._request",
-            side_effect=[self._response(409), self._response(201)],
-        ) as request, patch("api.db.time.sleep"):
+        with (
+            patch("api.db.fetch_from_couchdb", side_effect=[stale, fresh]),
+            patch(
+                "api.db._request",
+                side_effect=[self._response(409), self._response(201)],
+            ) as request,
+            patch("api.db.time.sleep"),
+        ):
             from api.db import remove_couchdb_doc_fields_safe
 
             assert remove_couchdb_doc_fields_safe("userspaces", "a", ("llm_config",))
@@ -228,9 +217,12 @@ class TestRemoveDocFieldsSafe:
         assert written == {"_id": "a", "_rev": "2-a", "name": "new"}
 
     def test_nothing_is_written_when_the_field_is_already_gone(self):
-        with patch(
-            "api.db.fetch_from_couchdb", return_value={"_id": "a", "_rev": "3-a"}
-        ), patch("api.db._request") as request:
+        with (
+            patch(
+                "api.db.fetch_from_couchdb", return_value={"_id": "a", "_rev": "3-a"}
+            ),
+            patch("api.db._request") as request,
+        ):
             from api.db import remove_couchdb_doc_fields_safe
 
             assert remove_couchdb_doc_fields_safe("userspaces", "a", ("llm_config",))

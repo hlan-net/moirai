@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from ..core import mcp, resolve_userspace, validate_userspace
+from ..core import mcp
 from ..db import store_doc, db_request, get_doc, update_doc, delete_doc
 from api.db_constants import without_automatic_events
 from api.issue_fields import (
@@ -20,7 +20,6 @@ from api.issue_fields import (
     rename_issue,
     renamed_members,
 )
-from .userspace import build_userspace_selector, extract_userspace, with_userspace
 from ..responses import (
     success,
     error,
@@ -72,22 +71,15 @@ def _create_issue_internal(
     title: str,
     description: str,
     members: list[dict],
-    userspace: str = "",
     kind: str = KIND_EVENT,
     public: bool = False,
 ) -> dict:
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     if kind not in KINDS:
         return validation_error(INVALID_KIND).to_dict()
 
     members = renamed_members(members or [])
     issue_doc = new_issue(title, description, members, kind)
     issue_doc["public"] = public
-    with_userspace(issue_doc, userspace)
 
     try:
         doc_id = store_doc("issues", issue_doc)
@@ -98,7 +90,6 @@ def _create_issue_internal(
                 KIND: kind,
                 "members_count": len(members),
                 CREATED_AT: issue_doc[CREATED_AT],
-                "userspace": userspace,
             },
             message=f"Issue '{title}' created ({kind}, {len(members)} members)",
         ).to_dict()
@@ -108,18 +99,12 @@ def _create_issue_internal(
 
 def _update_issue_internal(
     issue_id: str,
-    userspace: str = "",
     kind: Optional[str] = None,
     description: Optional[str] = None,
     add_members: Optional[list[dict]] = None,
 ) -> dict:
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     existing = _get_issue(issue_id)
-    if not existing or extract_userspace(existing) != userspace:
+    if not existing:
         return not_found_error("issue", issue_id).to_dict()
 
     updates = {}
@@ -166,14 +151,9 @@ def _update_issue_internal(
     ).to_dict()
 
 
-def _close_issue_internal(issue_id: str, userspace: str = "") -> dict:
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
+def _close_issue_internal(issue_id: str) -> dict:
     existing = _get_issue(issue_id)
-    if not existing or extract_userspace(existing) != userspace:
+    if not existing:
         return not_found_error("issue", issue_id).to_dict()
 
     if existing.get("status") == STATUS_CLOSED:
@@ -219,21 +199,15 @@ def _close_issue_internal(issue_id: str, userspace: str = "") -> dict:
 
 
 def _list_issues_internal(
-    userspace: str = "",
     kind: Optional[str] = None,
     status: Optional[str] = None,
     include_automatic: bool = False,
 ) -> dict:
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     # The values of the previous release are read the same (#408).
     kind = (kind_of(kind) or kind) if kind else None
     status = OLD_STATUSES.get(status, status) if status else None
 
-    selector = {"type": "issue", **build_userspace_selector(userspace)}
+    selector = {"type": "issue"}
     if kind:
         selector[KIND] = kind
     if status:
@@ -278,10 +252,9 @@ def _list_issues_internal(
             data={
                 "issues": issues,
                 "count": len(issues),
-                "userspace": userspace,
                 "filters": {KIND: kind, "status": status},
             },
-            message=f"Found {len(issues)} issue(s) in userspace{filter_str}",
+            message=f"Found {len(issues)} issue(s){filter_str}",
         ).to_dict()
 
     except Exception as e:
@@ -290,14 +263,9 @@ def _list_issues_internal(
         ).to_dict()
 
 
-def _read_issue_internal(issue_id: str, userspace: str = "") -> dict:
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
+def _read_issue_internal(issue_id: str) -> dict:
     doc = _get_issue(issue_id)
-    if not doc or extract_userspace(doc) != userspace:
+    if not doc:
         return not_found_error("issue", issue_id).to_dict()
 
     return success(
@@ -306,20 +274,15 @@ def _read_issue_internal(issue_id: str, userspace: str = "") -> dict:
     ).to_dict()
 
 
-def _delete_issue_internal(issue_id: str, userspace: str = "") -> dict:
-    userspace = resolve_userspace(userspace)
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
+def _delete_issue_internal(issue_id: str) -> dict:
     existing = _get_issue(issue_id)
-    if not existing or extract_userspace(existing) != userspace:
+    if not existing:
         return not_found_error("issue", issue_id).to_dict()
 
     ok, msg = delete_doc("issues", issue_id)
     if ok:
         return success(
-            data={"issue_id": issue_id, "userspace": userspace},
+            data={"issue_id": issue_id},
             message=f"Issue {issue_id} deleted successfully.",
         ).to_dict()
     else:
@@ -334,7 +297,6 @@ def create_issue(
     title: str,
     description: str,
     members: list[dict],
-    userspace: str = "",
     kind: str = KIND_EVENT,
     public: bool = False,
 ) -> dict:
@@ -346,7 +308,6 @@ def create_issue(
         description: What this issue represents
         members: What the issue holds: {"type": "article", "id": <article link>}
             for an article, {"type": "issue", "id": <issue id>} for another issue
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
         kind: "event", "trend", or "epic"
         public: Whether this issue is visible on the public Mythology page
 
@@ -357,13 +318,12 @@ def create_issue(
         - error_code: canonical code on error
         - retryable: bool indicating if operation can be retried
     """
-    return _create_issue_internal(title, description, members, userspace, kind, public)
+    return _create_issue_internal(title, description, members, kind, public)
 
 
 @mcp.tool()
 def update_issue(
     issue_id: str,
-    userspace: str = "",
     kind: Optional[str] = None,
     description: Optional[str] = None,
     add_members: Optional[list[dict]] = None,
@@ -373,7 +333,6 @@ def update_issue(
 
     Args:
         issue_id: ID of the issue to update
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
         kind: New kind if changing - "event", "trend", or "epic"
         description: New description if updating
         add_members: Members to add, as in create_issue; one already held is skipped
@@ -384,13 +343,12 @@ def update_issue(
         - data: {issue_id, updated_fields, kind, members_count}
         - error_code: canonical code on error
     """
-    return _update_issue_internal(issue_id, userspace, kind, description, add_members)
+    return _update_issue_internal(issue_id, kind, description, add_members)
 
 
 @mcp.tool()
 def close_issue(
     issue_id: str,
-    userspace: str = "",
 ) -> dict:
     """
     Close an active Issue: the story has ended. Its status becomes "closed"
@@ -398,7 +356,6 @@ def close_issue(
 
     Args:
         issue_id: ID of the issue to close
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
 
     Returns:
         Standardized MCPResponse as dict with:
@@ -406,21 +363,19 @@ def close_issue(
         - data: {issue_id, title, created_at, closed_at, lifespan_days}
         - error_code: canonical code on error
     """
-    return _close_issue_internal(issue_id, userspace)
+    return _close_issue_internal(issue_id)
 
 
 @mcp.tool()
 def list_issues(
-    userspace: str = "",
     kind: Optional[str] = None,
     status: Optional[str] = None,
     include_automatic: bool = False,
 ) -> dict:
     """
-    List the Issues of a userspace.
+    List the Issues.
 
     Args:
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
         kind: Filter by kind - "event", "trend", or "epic"
         status: Filter by status - "active" or "closed"
         include_automatic: Also list the Events that the event grouping made
@@ -431,28 +386,27 @@ def list_issues(
         - status: success/error
         - data: {issues: [{id, title, kind, status, members_count}], count: int}
     """
-    return _list_issues_internal(userspace, kind, status, include_automatic)
+    return _list_issues_internal(kind, status, include_automatic)
 
 
 @mcp.tool()
-def read_issue(issue_id: str, userspace: str = "") -> dict:
+def read_issue(issue_id: str) -> dict:
     """
     Read the full details of a specific Issue: all its members, metadata,
     and lifecycle info.
 
     Args:
         issue_id: ID of the issue to read
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace)
 
     Returns:
         Standardized MCPResponse as dict with:
         - status: success/error
         - data: Complete issue document with all fields
     """
-    return _read_issue_internal(issue_id, userspace)
+    return _read_issue_internal(issue_id)
 
 
 @mcp.tool()
-def delete_issue(issue_id: str, userspace: str = "") -> dict:
+def delete_issue(issue_id: str) -> dict:
     """Irreversibly remove an issue record."""
-    return _delete_issue_internal(issue_id, userspace)
+    return _delete_issue_internal(issue_id)

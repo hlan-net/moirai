@@ -253,7 +253,6 @@ def test_the_chat_route_gives_the_agent_the_event_it_read() -> None:
 
     with (
         patch("api.auth.verify_request_auth", side_effect=as_user),
-        patch("api.chat_routes._chat_userspace", return_value=USERSPACE),
         patch(
             "api.chat_routes.resolve_llm_config",
             return_value={"provider": "ollama", "model": "m"},
@@ -305,7 +304,6 @@ def test_the_chat_route_goes_on_when_the_event_cannot_be_read() -> None:
 
     with (
         patch("api.auth.verify_request_auth", side_effect=as_user),
-        patch("api.chat_routes._chat_userspace", return_value=USERSPACE),
         patch(
             "api.chat_routes.resolve_llm_config",
             return_value={"provider": "ollama", "model": "m"},

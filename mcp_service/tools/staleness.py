@@ -1,4 +1,4 @@
-from mcp_service.core import mcp, resolve_userspace, validate_userspace
+from mcp_service.core import mcp
 from api.db import (
     fetch_from_couchdb,
     update_couchdb_doc,
@@ -7,10 +7,8 @@ from api.db import (
 )
 from typing import Literal
 
-from .userspace import build_userspace_selector, extract_userspace
 from ..responses import (
     success,
-    validation_error,
     not_found_error,
     internal_error,
     partial_success,
@@ -28,7 +26,6 @@ def mark_entity_stale(
     entity_type: Literal["event", "trend", "issue"],
     entity_id: str,
     is_stale: bool,
-    userspace: str = "",
 ) -> dict:
     """
     Marks a specific issue with a stale flag.
@@ -37,21 +34,14 @@ def mark_entity_stale(
         entity_type: The type of entity ('event', 'trend', or 'issue').
         entity_id: The GUID of the entity.
         is_stale: Boolean value to set the staleness flag.
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
 
     Returns:
         Standardized MCPResponse as dict.
     """
     db_name = ISSUES_DB
 
-    userspace = resolve_userspace(userspace)
-
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     entity_doc = fetch_from_couchdb(db_name, entity_id)
-    if not entity_doc or extract_userspace(entity_doc) != userspace:
+    if not entity_doc:
         return not_found_error("issue", entity_id).to_dict()
 
     entity_doc["is_stale"] = is_stale
@@ -75,29 +65,20 @@ def mark_entity_stale(
     name="delete_stale_entities",
     description="Deletes all issues marked as stale for a given type (event/trend scale).",
 )
-def delete_stale_entities(
-    entity_type: Literal["event", "trend", "issue"], userspace: str = ""
-) -> dict:
+def delete_stale_entities(entity_type: Literal["event", "trend", "issue"]) -> dict:
     """
     Deletes all issues that are currently marked as stale.
 
     Args:
         entity_type: The type of entity to delete ('event', 'trend', or 'issue').
-        userspace: GUID of the userspace (optional; defaults to the deployment's userspace).
 
     Returns:
         Standardized MCPResponse as dict.
     """
     db_name = ISSUES_DB
 
-    userspace = resolve_userspace(userspace)
-
-    valid, err = validate_userspace(userspace)
-    if not valid:
-        return validation_error(f"Invalid userspace: {err}").to_dict()
-
     # An event or a trend is the kind of the issue.
-    selector = {"is_stale": True, **build_userspace_selector(userspace)}
+    selector = {"is_stale": True}
     if entity_type in ("event", "trend"):
         selector["kind"] = entity_type
 
