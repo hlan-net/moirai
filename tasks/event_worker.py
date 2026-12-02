@@ -31,7 +31,12 @@ from api.extensions import get_redis_client
 from api.userspace_ops import get_default_userspace
 from tasks import event_issues, event_store
 from tasks.init import ensure_db
-from tasks.event_embedding import article_text, embed_article, embedding_enabled
+from tasks.event_embedding import (
+    article_text,
+    embed_article,
+    embedding_enabled,
+    model_failed,
+)
 from tasks.event_groups import Article, WordWeights, publisher
 from tasks.sections import STREAM_CACHE_KEYS
 
@@ -54,6 +59,8 @@ BATCH = 100
 # over, so that one batch cannot hold up the feed for good.
 MAX_ATTEMPTS = 20
 RETRY_SECONDS = 30
+# Between attempts to read the place in the feed when the worker starts.
+SEQ_RETRY_SECONDS = 10
 SEQ_DOC = "event_groups_last_seq"
 
 
@@ -314,12 +321,25 @@ class EventGroupWorker(threading.Thread):
             self.process_changes()
 
     def _load_seq(self) -> str:
-        try:
-            res = requests.get(self._seq_url, timeout=10)
-            if res.status_code == 200:
-                return res.json().get("value", "now")
-        except (requests.exceptions.RequestException, ValueError):
-            logger.exception("EventGroupWorker: could not load last_seq")
+        """The place in the feed to go on from; "now" the first time only.
+
+        Only a document that is not there means the first time. Any other
+        failure is tried again: starting from "now" then would pass over the
+        articles that arrived while the worker was away.
+        """
+        while self.running:
+            try:
+                res = requests.get(self._seq_url, timeout=10)
+                if res.status_code == 200:
+                    return res.json().get("value", "now")
+                if res.status_code == 404:
+                    return "now"
+                logger.error(
+                    "EventGroupWorker: last_seq not read: HTTP %s", res.status_code
+                )
+            except (requests.exceptions.RequestException, ValueError):
+                logger.exception("EventGroupWorker: could not load last_seq")
+            time.sleep(SEQ_RETRY_SECONDS)
         return "now"
 
     def _save_seq(self, seq: str) -> None:
@@ -364,6 +384,15 @@ class EventGroupWorker(threading.Thread):
             logger.exception("EventGroupWorker: grouping failed")
             done = False
         if not done:
+            if model_failed():
+                # No batch can be grouped without the model, so passing this
+                # one over would only lose it. It stays until a load succeeds.
+                logger.warning(
+                    "EventGroupWorker: no embedding model, %s change(s) wait",
+                    len(docs),
+                )
+                time.sleep(RETRY_SECONDS)
+                return
             self.attempts += 1
             if self.attempts < MAX_ATTEMPTS:
                 time.sleep(RETRY_SECONDS)

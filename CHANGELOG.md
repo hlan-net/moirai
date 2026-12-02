@@ -24,6 +24,13 @@ This release carries the work since v0.12.1 and the first part of the cleanup be
 - Check that no Issue carries an old field name (the start-up renames them, #408) and that the About page shows v0.13.0.
 - Record the time of an article search in production (#387).
 
+### Fixed: a read that failed was taken for an empty answer
+Three places read CouchDB or the model and went on as if there were nothing when the read had failed. Found in a review of `main` before this release.
+
+- **Cleanup deleted articles held by Issues.** When the Issues could not be read (an HTTP error, a timeout), the daily cleanup went on with no Issues, and every article older than `ARTICLE_EXPIRATION_DAYS` was deleted, those of an Issue too. It now stops and deletes nothing in that run. In every release so far.
+- **Event groups: a batch was passed over while the model could not be loaded.** A batch was given up after twenty attempts (about 570 s), before a failed load of the model is tried again (600 s). It now waits until the model loads; a batch that fails for another reason is still passed over.
+- **Event groups: a restart could skip articles.** The worker started from "now" whenever its place in the changes feed could not be read. Only a place that was never saved means that now; any other failure is tried again.
+
 ### 1.0 cleanup: which interfaces are stable, and the alias tools go (#425)
 Part of the cleanup before 1.0.0 (#427). Since #375 much of the API has no user in this repository, and shipping it unmarked in 1.0 would have made it a promise. Every REST route and MCP tool now has a state, listed in [`docs/external-api.md`](docs/external-api.md#stability-in-10): **stable** (kept compatible from 1.0) or **experimental** (kept, but outside the promise). Stable are the routes the UI uses and the feed, Issue, article, staleness and annotation tools. Experimental are agents, sessions and approvals, `/api/userspaces`, `/api/mythology`, the `/mcp/*` routes, the Google and Entra logins, the user administration and agent configuration tools, and the routes no client in this repository calls (writing Issues, `/api/stats` and others). An experimental MCP tool says so in the first sentence of its description. A test keeps the list complete: a new route or tool without a state fails it.
 

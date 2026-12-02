@@ -573,6 +573,29 @@ def test_a_batch_that_never_completes_is_passed_over_in_the_end() -> None:
     assert worker.attempts == 0
 
 
+def test_a_batch_waits_for_as_long_as_the_model_cannot_be_loaded() -> None:
+    """Without the model no batch can be grouped; passing one over loses it."""
+    worker = event_worker.EventGroupWorker()
+
+    with (
+        patch("tasks.event_worker.requests.get", return_value=_feed([{"doc": {}}])),
+        patch.object(worker, "_save_seq") as save,
+        patch("tasks.event_worker.group_articles", return_value=False),
+        patch("tasks.event_worker.model_failed", return_value=True),
+        patch("tasks.event_worker.time.sleep") as sleep,
+    ):
+        for _ in range(event_worker.MAX_ATTEMPTS * 3):
+            worker.process_changes()
+        waiting = (worker.last_seq, worker.attempts)
+        with patch("tasks.event_worker.group_articles", return_value=True):
+            worker.process_changes()
+
+    assert waiting == ("now", 0)
+    sleep.assert_called_with(event_worker.RETRY_SECONDS)
+    assert worker.last_seq == "7-x"
+    save.assert_called_once_with("7-x")
+
+
 def test_a_feed_that_fails_is_asked_again_later() -> None:
     worker = event_worker.EventGroupWorker()
     import requests as real
@@ -604,6 +627,48 @@ def test_the_place_in_the_feed_is_remembered_over_a_restart() -> None:
         first_time = worker._load_seq()
 
     assert (remembered, first_time) == ("42-y", "now")
+
+
+def test_a_place_that_cannot_be_read_is_asked_for_again() -> None:
+    """Only a missing document is the first time: starting from "now" after
+    a failed read would pass over what arrived while the worker was away."""
+    import requests as real
+
+    worker = event_worker.EventGroupWorker()
+    stored = MagicMock(status_code=200)
+    stored.json.return_value = {"_rev": "1-a", "value": "42-y"}
+    answers = [
+        MagicMock(status_code=503),
+        real.exceptions.ConnectionError("away"),
+        stored,
+    ]
+
+    with (
+        patch("tasks.event_worker.requests.get", side_effect=answers) as get,
+        patch("tasks.event_worker.time.sleep") as sleep,
+    ):
+        place = worker._load_seq()
+
+    assert place == "42-y"
+    assert get.call_count == 3
+    assert sleep.call_count == 2
+
+
+def test_a_worker_that_is_stopped_stops_asking_for_the_place() -> None:
+    worker = event_worker.EventGroupWorker()
+
+    def stop(_seconds: float) -> None:
+        worker.running = False
+
+    with (
+        patch(
+            "tasks.event_worker.requests.get", return_value=MagicMock(status_code=503)
+        ) as get,
+        patch("tasks.event_worker.time.sleep", side_effect=stop),
+    ):
+        worker._load_seq()
+
+    get.assert_called_once()
 
 
 def test_the_issue_module_is_the_one_the_worker_writes_through() -> None:

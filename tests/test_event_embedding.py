@@ -153,9 +153,18 @@ def test_a_failed_load_is_not_repeated_at_once_and_is_tried_again_later(
         assert embed_article("Title", "Summary") is None
         assert loader.call_count == 1
 
+        assert event_embedding.model_failed() is True
+
         clock["now"] += event_embedding.RETRY_AFTER_SECONDS + 1
+        # Still failed while the next load is only due, not yet made.
+        assert event_embedding.model_failed() is True
         assert embed_article("Title", "Summary") is not None
         assert loader.call_count == 2
+        assert event_embedding.model_failed() is False
+
+
+def test_a_model_that_was_never_asked_for_has_not_failed() -> None:
+    assert event_embedding.model_failed() is False
 
 
 def test_a_failure_while_embedding_gives_no_embedding(monkeypatch) -> None:

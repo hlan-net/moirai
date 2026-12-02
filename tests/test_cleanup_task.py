@@ -5,6 +5,7 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from tasks import cleanup_task
 
@@ -380,3 +381,51 @@ def test_the_articles_of_an_expired_automatic_event_are_deleted_with_it(
         ("issues", "e"),
         ("articles", "a0"),
     ]
+
+
+# --- a read of the Issues that fails ------------------------------------------
+
+
+def _old_article() -> dict:
+    return {
+        "_id": "a0",
+        "_rev": "1-a",
+        "link": "http://news/held",
+        "published": (NOW - datetime.timedelta(days=400)).isoformat(),
+    }
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        MagicMock(status_code=503),
+        requests.exceptions.ReadTimeout("slow"),
+        MagicMock(status_code=200, **{"json.side_effect": ValueError("cut off")}),
+    ],
+    ids=["http-503", "timeout", "unreadable"],
+)
+@patch("tasks.cleanup_task.get_couchdb_uri", return_value="http://db/")
+def test_nothing_is_deleted_when_the_issues_cannot_be_read(mock_uri, answer) -> None:
+    """An answer that failed is not an empty database: with no Issues known,
+    every old article would look unheld and be deleted."""
+    get = {"side_effect": answer} if isinstance(answer, Exception) else {}
+    with (
+        patch("tasks.cleanup_task.requests.get", return_value=answer, **get),
+        patch(
+            "tasks.cleanup_task.iter_doc_pages", return_value=iter([[_old_article()]])
+        ) as pages,
+        patch("tasks.cleanup_task.delete_doc", return_value=True) as delete,
+    ):
+        cleanup_task.run_cleanup()
+
+    delete.assert_not_called()
+    pages.assert_not_called()
+
+
+@patch("tasks.cleanup_task.get_couchdb_uri", return_value="http://db/")
+@patch("tasks.cleanup_task.requests.get")
+def test_an_empty_issues_database_is_read_as_empty(mock_get, mock_uri) -> None:
+    mock_get.return_value = MagicMock(status_code=200)
+    mock_get.return_value.json.return_value = {"rows": []}
+
+    assert cleanup_task.get_all_docs("issues") == []
