@@ -617,7 +617,14 @@ def _rss_response(
     return Response(rss_xml, mimetype="application/rss+xml")
 
 
+# The Stream page asks for the stream every two minutes for as long as it is
+# open, and again on every section change. The default limits (50 an hour,
+# 200 a day) cut off one open tab within hours; an own limit replaces them.
+STREAM_RATE_LIMIT = "30 per minute"
+
+
 @api_blueprint.route("/stream.rss", methods=["GET"])
+@limiter.limit(STREAM_RATE_LIMIT)
 def rss_feed():
     """Generate RSS 2.0 feed for the aggregated article stream. Public endpoint (no auth required)."""
     if not check_public_read_access():

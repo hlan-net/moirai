@@ -6,6 +6,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Fixed: the Stream page was refused after a few hours (429)
+`GET /api/stream.rss` had no rate limit of its own, so the defaults applied: 50 requests an hour and 200 a day per user or address. The Stream page asks for the stream every two minutes while it is open and again on every section change, so one open tab was answered `429 Too Many Requests` within hours, and a reload then showed an empty stream. The route now has its own limit, 30 a minute, which replaces the defaults. The page's own request is served from the cache.
+
 ### One shared space: the userspace goes (#438)
 Moirai is one shared space; 1.0 removes the userspace and keeps users and roles. It replaces the backfill planned in #429. In steps:
 
