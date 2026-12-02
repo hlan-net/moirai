@@ -31,7 +31,12 @@ from api.extensions import get_redis_client
 from api.userspace_ops import get_default_userspace
 from tasks import event_issues, event_store
 from tasks.init import ensure_db
-from tasks.event_embedding import article_text, embed_article, embedding_enabled
+from tasks.event_embedding import (
+    article_text,
+    embed_article,
+    embedding_enabled,
+    model_failed,
+)
 from tasks.event_groups import Article, WordWeights, publisher
 from tasks.sections import STREAM_CACHE_KEYS
 
@@ -54,7 +59,17 @@ BATCH = 100
 # over, so that one batch cannot hold up the feed for good.
 MAX_ATTEMPTS = 20
 RETRY_SECONDS = 30
+# Between attempts to read the place in the feed when the worker starts.
+SEQ_RETRY_SECONDS = 10
 SEQ_DOC = "event_groups_last_seq"
+
+
+class ModelUnavailable(Exception):
+    """This round could not embed its articles because the model is not loaded.
+
+    Raised only by the round that tried, so another failure is not taken for
+    this one: the model's failed state lasts until a load succeeds.
+    """
 
 
 def _published(doc: Mapping) -> Optional[datetime]:
@@ -184,7 +199,11 @@ def _new_articles(
     if weights is None:
         return None
     articles = []
+    tried = False
     for doc, published in fresh:
+        if article_text(doc.get("title"), doc.get("summary")) == ". ":
+            continue
+        tried = True
         embedding = embed_article(doc.get("title"), doc.get("summary"))
         if embedding is None:
             continue
@@ -200,8 +219,13 @@ def _new_articles(
             )
         )
     if not articles:
-        # Not one could be embedded: the model is not there. Try again later
-        # instead of passing the articles over.
+        if tried and model_failed():
+            raise ModelUnavailable(f"{len(fresh)} article(s) of {userspace}")
+        if not tried:
+            # No text to compare by: nothing to group, nothing to wait for.
+            return []
+        # Not one could be embedded, though the model is there. Try again
+        # later instead of passing the articles over.
         return None
     return articles
 
@@ -287,6 +311,19 @@ def group_articles(docs: Iterable[Mapping], now: Optional[datetime] = None) -> b
     return done
 
 
+def _stored_seq(body: object) -> Optional[str]:
+    """The place a saved document holds, or None when it holds none.
+
+    A sequence is a string from CouchDB 2 on, a number before that.
+    """
+    if not isinstance(body, Mapping):
+        return None
+    seq = body.get("value")
+    if isinstance(seq, bool) or not isinstance(seq, (str, int)) or seq == "":
+        return None
+    return str(seq)
+
+
 class EventGroupWorker(threading.Thread):
     """Daemon thread that groups the articles the changes feed shows."""
 
@@ -314,12 +351,34 @@ class EventGroupWorker(threading.Thread):
             self.process_changes()
 
     def _load_seq(self) -> str:
-        try:
-            res = requests.get(self._seq_url, timeout=10)
-            if res.status_code == 200:
-                return res.json().get("value", "now")
-        except (requests.exceptions.RequestException, ValueError):
-            logger.exception("EventGroupWorker: could not load last_seq")
+        """The place in the feed to go on from; "now" the first time only.
+
+        Only a document that is not there means the first time. Any other
+        failure is tried again: starting from "now" then would pass over the
+        articles that arrived while the worker was away.
+        """
+        while self.running:
+            try:
+                res = requests.get(self._seq_url, timeout=10)
+                if res.status_code == 200:
+                    seq = _stored_seq(res.json())
+                    if seq is not None:
+                        return seq
+                    logger.error(
+                        "EventGroupWorker: %s holds no place in the feed; "
+                        "delete it to start from now",
+                        SEQ_DOC,
+                    )
+                elif res.status_code == 404:
+                    return "now"
+                else:
+                    logger.error(
+                        "EventGroupWorker: last_seq not read: HTTP %s",
+                        res.status_code,
+                    )
+            except (requests.exceptions.RequestException, ValueError):
+                logger.exception("EventGroupWorker: could not load last_seq")
+            time.sleep(SEQ_RETRY_SECONDS)
         return "now"
 
     def _save_seq(self, seq: str) -> None:
@@ -360,6 +419,12 @@ class EventGroupWorker(threading.Thread):
         docs = [c["doc"] for c in data.get("results", []) if c.get("doc")]
         try:
             done = group_articles(docs)
+        except ModelUnavailable as exc:
+            # No batch can be grouped without the model, so passing this one
+            # over would only lose it. It stays until a load succeeds.
+            logger.warning("EventGroupWorker: no embedding model, waiting: %s", exc)
+            time.sleep(RETRY_SECONDS)
+            return
         except Exception:
             logger.exception("EventGroupWorker: grouping failed")
             done = False

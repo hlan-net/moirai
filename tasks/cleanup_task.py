@@ -69,15 +69,25 @@ def iter_doc_pages(
         start_key = rows[-1]["id"]
 
 
+class ReadFailed(Exception):
+    """A database could not be read, which is not the same as it being empty."""
+
+
 def get_all_docs(db_name):
+    """Every document of a database. Raises ReadFailed when it cannot be read:
+    an empty list would say that nothing is there, and the cleanup deletes by
+    what is not there."""
+    url = f"{get_couchdb_uri()}{db_name}/_all_docs?include_docs=true"
     try:
-        url = f"{get_couchdb_uri()}{db_name}/_all_docs?include_docs=true"
-        res = requests.get(url, timeout=10)
-        if res.status_code == 200:
-            return [row["doc"] for row in res.json().get("rows", [])]
-    except Exception as e:
-        logger.error(f"Cleanup: Error fetching {db_name}: {e}")
-    return []
+        res = requests.get(url, timeout=30)
+    except requests.exceptions.RequestException as e:
+        raise ReadFailed(f"{db_name}: {e}") from e
+    if res.status_code != 200:
+        raise ReadFailed(f"{db_name}: HTTP {res.status_code}")
+    try:
+        return [row["doc"] for row in res.json()["rows"] if row.get("doc")]
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise ReadFailed(f"{db_name}: unreadable answer ({e})") from e
 
 
 def delete_doc(db_name, doc_id, rev):
@@ -254,7 +264,14 @@ def run_cleanup():
 
     # Read with the new names (#408) even if written by a pod of the previous
     # release since the last rename: what an Issue holds keeps its articles.
-    issues = [rename_issue(doc) or doc for doc in get_all_docs("issues")]
+    # Without the Issues nothing is known to be held by one, and every old
+    # article would be deleted: a run that cannot read them deletes nothing.
+    try:
+        stored = get_all_docs("issues")
+    except ReadFailed:
+        logger.exception("Cleanup: Issues not read. Nothing deleted this run.")
+        return
+    issues = [rename_issue(doc) or doc for doc in stored]
     linked_issue_ids = _collect_linked_issue_ids(issues)
 
     logger.info(

@@ -140,6 +140,10 @@ class _Embedder:
                 return None
         return normalise([float(value) for value in vector])
 
+    def failed(self) -> bool:
+        with self._lock:
+            return self._model is None and self._failed_at is not None
+
     def reset(self) -> None:
         with self._lock:
             self._model = None
@@ -147,6 +151,11 @@ class _Embedder:
 
 
 _embedder = _Embedder()
+
+
+def model_failed() -> bool:
+    """True from a failed load of the model until a load succeeds."""
+    return _embedder.failed()
 
 
 def embed_article(title: object, summary: object) -> Optional[tuple[float, ...]]:
