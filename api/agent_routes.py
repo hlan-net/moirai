@@ -71,7 +71,6 @@ def list_agents():
 def create_agent():
     payload = _sanitize_create_payload(request.get_json() or {})
     payload["owner_user_id"] = _enforce_owner(payload.get("owner_user_id"))
-    payload.pop("userspace", None)
     validated: dict = {}
 
     try:
@@ -100,7 +99,6 @@ def get_agent(agent_id: str):
 def update_agent(agent_id: str):
     payload = _sanitize_update_payload(request.get_json() or {})
 
-    payload.pop("userspace", None)
     doc_data = _get_owned_agent_doc(agent_id)
 
     if "owner_user_id" in payload:

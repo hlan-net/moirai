@@ -253,18 +253,18 @@ class TestLlmConfigFromCatalog:
     def test_resolve_llm_config_uses_catalog_then_environment(
         self, catalog_file, monkeypatch
     ):
-        from api import userspace_ops
+        from api.llm.catalog import resolve_llm_config
 
         monkeypatch.setenv("DEFAULT_LLM_PROVIDER", "ollama")
         monkeypatch.setenv("MODEL_NAME", "env-model")
         catalog_file(PURPOSES_CATALOG)
-        config = userspace_ops.resolve_llm_config("event_synthesis")
+        config = resolve_llm_config("event_synthesis")
         assert config["catalog_entry"] == "aisa"
         assert [f["catalog_entry"] for f in config["fallbacks"]] == ["cpu-llama"]
         # A purpose the catalog does not list, and no purpose: the environment.
         for config in (
-            userspace_ops.resolve_llm_config("social_export"),
-            userspace_ops.resolve_llm_config(),
+            resolve_llm_config("social_export"),
+            resolve_llm_config(),
         ):
             assert config["catalog_entry"] == "default"
             assert config["model"] == "env-model"

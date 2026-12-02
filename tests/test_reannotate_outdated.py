@@ -24,23 +24,19 @@ from tasks.annotator import ANNOTATION_VERSION
 
 
 def test_selector_targets_annotated_articles_behind_current_version():
-    selector = outdated_selector(None)
+    selector = outdated_selector()
     assert selector["annotations"] == {"$exists": True}
     assert {"annotation_version": {"$exists": False}} in selector["$or"]
     assert {"annotation_version": {"$lt": ANNOTATION_VERSION}} in selector["$or"]
     assert "userspace" not in selector
 
 
-def test_selector_scopes_to_userspace():
-    assert outdated_selector("abc")["userspace"] == "abc"
-
-
 def test_selector_days_adds_published_cutoff():
-    selector = outdated_selector(None, days=7)
+    selector = outdated_selector(days=7)
     cutoff = selector["published"]["$gte"]
     assert len(cutoff) == len("2026-01-01T00:00:00")
     assert cutoff < "9999"
-    assert "published" not in outdated_selector(None)
+    assert "published" not in outdated_selector()
 
 
 @patch("scripts.reannotate_outdated.requests.post")
@@ -53,7 +49,7 @@ def test_iter_outdated_pages_with_bookmark_until_empty(mock_post):
     mock_post.return_value.raise_for_status.return_value = None
     mock_post.return_value.json.side_effect = pages
 
-    assert [d["_id"] for d in iter_outdated(None, limit=10)] == ["a", "b", "c"]
+    assert [d["_id"] for d in iter_outdated(limit=10)] == ["a", "b", "c"]
     assert mock_post.call_args_list[1].kwargs["json"]["bookmark"] == "bm1"
 
 
@@ -64,7 +60,7 @@ def test_iter_outdated_respects_limit(mock_post):
         "docs": [{"_id": "a"}, {"_id": "b"}],
         "bookmark": "bm",
     }
-    assert len(list(iter_outdated(None, limit=2))) == 2
+    assert len(list(iter_outdated(limit=2))) == 2
     assert mock_post.call_args.kwargs["json"]["limit"] == 2
 
 
@@ -94,18 +90,18 @@ def test_dry_run_does_not_call_model(mock_annotate):
 
 
 def test_view_ranges_cover_missing_and_older_versions():
-    ranges = _view_ranges(None, None)
+    ranges = _view_ranges(None)
     versions = [r["start_key"][1] for r in ranges]
     assert versions == [None, *range(ANNOTATION_VERSION)]
     assert all(r["start_key"][0] == "*" for r in ranges)
     assert all(r["end_key"][2] == {} for r in ranges)
 
 
-def test_view_ranges_scope_and_cutoff():
-    ranges = _view_ranges("us-1", 7)
-    assert all(r["start_key"][0] == "us-1" for r in ranges)
+def test_view_ranges_cutoff():
+    ranges = _view_ranges(7)
+    assert all(r["start_key"][0] == "*" for r in ranges)
     assert all(len(r["start_key"]) == 3 for r in ranges)
-    assert ranges[0]["start_key"][2] == outdated_selector(None, 7)["published"]["$gte"]
+    assert ranges[0]["start_key"][2] == outdated_selector(7)["published"]["$gte"]
 
 
 @patch("scripts.reannotate_outdated.requests.post")
@@ -115,7 +111,7 @@ def test_count_sums_reduce_results(mock_post):
         "results": [{"rows": [{"key": None, "value": 5}]}, {"rows": []}]
         + [{"rows": [{"key": None, "value": 2}]}] * (ANNOTATION_VERSION - 1)
     }
-    assert count_outdated(None, 7) == 5 + 2 * (ANNOTATION_VERSION - 1)
+    assert count_outdated(7) == 5 + 2 * (ANNOTATION_VERSION - 1)
     assert mock_post.call_args.args[0].endswith("/_view/by_version/queries")
 
 
@@ -141,7 +137,7 @@ def test_count_falls_back_to_scan_without_view(mock_post):
         },
     )()
     mock_post.side_effect = [missing, page, empty]
-    assert count_outdated(None, None) == 2
+    assert count_outdated(None) == 2
     assert mock_post.call_args_list[1].kwargs["json"]["fields"] == ["_id"]
 
 

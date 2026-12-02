@@ -20,7 +20,7 @@ Moirai uses two distinct observability layers, intentionally separate:
 The session UI answers "what did this specific run do?" The metrics layer answers "what is the platform doing in aggregate, and is anything trending toward failure?"
 
 ### Domain metrics, not just runtime metrics
-Off-the-shelf Flask metrics (request counts, latencies) tell you the API is alive. They do not tell you whether **articles are flowing**, whether **agents are succeeding**, or whether **a feed has gone silent**. Moirai's instrumentation prioritizes domain-level counters labelled by `feed_id`, `issue_id`, `agent_id`, and `userspace` so the operator can ask the questions that actually matter for a press-review platform.
+Off-the-shelf Flask metrics (request counts, latencies) tell you the API is alive. They do not tell you whether **articles are flowing**, whether **agents are succeeding**, or whether **a feed has gone silent**. Moirai's instrumentation prioritizes domain-level counters labelled by `feed_id`, `issue_id`, and `agent_id` so the operator can ask the questions that actually matter for a press-review platform.
 
 ## The Signal Layer
 
@@ -28,13 +28,13 @@ Off-the-shelf Flask metrics (request counts, latencies) tell you the API is aliv
 
 | Metric | Type | Labels | Source |
 |---|---|---|---|
-| `moirai_articles_ingested_total` | Counter | `feed_id`, `userspace` | Article-creation path in the feeds tool. Provides per-feed velocity via `rate()`. |
-| `moirai_articles_per_issue_total` | Counter | `issue_id`, `userspace` | Annotation / issue-update path. Provides per-issue engagement. |
+| `moirai_articles_ingested_total` | Counter | `feed_id` | Article-creation path in the feeds tool. Provides per-feed velocity via `rate()`. |
+| `moirai_articles_per_issue_total` | Counter | `issue_id` | Annotation / issue-update path. Provides per-issue engagement. |
 | `moirai_agent_sessions_started_total` | Counter | `agent_id`, `type` | `tasks/session_logger.py:start_session` |
 | `moirai_agent_session_duration_seconds` | Histogram | `agent_id`, `status` | `tasks/session_logger.py:finish_session` |
 | `moirai_agent_sessions_active` | Gauge | — | inc/dec around `session()` context manager |
 | `moirai_agent_tool_call_latency_seconds` | Histogram | `tool`, `status` | `tasks/tracing_mcp_client.py:call_tool` |
-| `moirai_approvals_pending` | Gauge | `userspace` | Pending queue depth, sampled by metrics callback |
+| `moirai_approvals_pending` | Gauge | — | Pending queue depth, sampled by metrics callback |
 | `moirai_approvals_decided_total` | Counter | `decision` | `tasks/tracing_mcp_client.py` after Redis decision read |
 
 These complement (do not replace) the existing Flask, Python runtime, and kube-state-metrics signals.
@@ -111,7 +111,6 @@ topk(5, histogram_quantile(0.95,
 
 - **OTLP trace export** to Jaeger/Tempo. Step-level traces live in Redis under the session log; an external tracing backend is a v1.0 concern, not a v0.8.x one.
 - **Persistent session history beyond 7 days.** If you need long-range agent activity analysis, query Prometheus aggregates, not individual session traces.
-- **Per-userspace dashboards.** The starter dashboard is platform-wide. Multi-tenant dashboard variants can be derived from it.
 
 ## See also
 - [Observability & Intervention UI](./observability-intervention-ui.md) — the UI-side observability surface (its design predates the Stream-only UI).

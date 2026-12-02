@@ -56,7 +56,7 @@ The production instance is close to what its owner uses every day, so the next g
 | #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | Open |
 | #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | Open |
 | #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | Open |
-| #429 | **Data stored without a userspace**: feeds added through `POST /api/feeds`, conversations, and articles stored while no default userspace resolved | Open |
+| #438 | **One shared space: the userspace goes.** No MCP tool or REST route takes or filters by one; access by role; `/api/userspaces`, `DEFAULT_USERSPACE` and the startup migration removed; the Bluesky account from the environment. Replaces the backfill of #429 (data stored without a userspace) | In review |
 | #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | Shipped in v0.13.0 |
 | #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
 | — | **Documentation for 1.0**: README, installation and Helm values | Planned |
@@ -83,7 +83,7 @@ The production instance is close to what its owner uses every day, so the next g
 #### Track 1 — Observability & Intervention UI
 See [`docs/observability-intervention-ui.md`](docs/observability-intervention-ui.md) for the conceptual treatment. That document describes separate `/sessions` and `/approvals` pages. A Sessions list and session detail shipped in v0.8.2 and were removed with the other views in #375, so the shape below has to be decided again as parts of the Stream page or Settings before it is built.
 
-- **Sessions list** — recent agent and chat sessions for the active userspace.
+- **Sessions list** — recent agent and chat sessions.
 - **Session detail** — timeline of steps (LLM calls, tool calls, approval gates) for a single run, with a Cancel action while running.
 - **Approvals inbox** — pending approval requests with a count badge. Approve / Deny posts to the existing backend.
 
@@ -92,7 +92,7 @@ No backend changes — every endpoint is already in place from v0.8.0.
 #### Track 2 — Metrics & Alerting
 See [`docs/metrics-and-alerting.md`](docs/metrics-and-alerting.md) for full conceptual treatment.
 
-- **Moirai-specific Prometheus metrics** — `moirai_articles_ingested_total`, `moirai_articles_per_issue_total`, `moirai_agent_sessions_*`, `moirai_agent_tool_call_latency_seconds`, `moirai_approvals_*`. Labels include `feed_id`, `issue_id`, `agent_id`, `userspace`.
+- **Moirai-specific Prometheus metrics** — `moirai_articles_ingested_total`, `moirai_articles_per_issue_total`, `moirai_agent_sessions_*`, `moirai_agent_tool_call_latency_seconds`, `moirai_approvals_*`. Labels include `feed_id`, `issue_id`, `agent_id`.
 - **ServiceMonitor coverage** — extend Helm so the API (and worker, if instrumented there) are scraped alongside the existing MCP-server monitor.
 - **PrometheusRule alerts** — `MoiraiPodOOMKilled`, `MoiraiLowIngestRate`, `MoiraiAgentErrorRate`, `MoiraiApprovalsBacklog`. The v0.8.1 OOM incident is the motivating example.
 - **Grafana dashboard** — committed JSON, auto-imported via the standard ConfigMap pattern. Panels for ingestion velocity, agent activity, tool latencies, approval queue, pod health.
@@ -105,7 +105,7 @@ See [`docs/metrics-and-alerting.md`](docs/metrics-and-alerting.md) for full conc
 ### Foundation Hardening (unscheduled; originally pencilled in as v0.10.0)
 **Focus:** Security and deployment ergonomics. Not glamorous, overdue.
 
-- **[Security Hardening](docs/security-enhancements.md):** JWT session model, Role-Based Access Control (RBAC), server-side userspace isolation. The userspace check of the MCP tools and of agent creation comes first, in v0.13.0 (#399); rights per tool are needed before the MCP server is opened to clients outside the cluster.
+- **[Security Hardening](docs/security-enhancements.md):** JWT session model, Role-Based Access Control (RBAC). Since #438 an instance is one shared space and access is by role; rights per tool are needed before the MCP server is opened to clients outside the cluster.
 - **Deployment UX:** Reduce the operator overhead of running Moirai in varied environments. No design document yet.
 
 ### Agent Autonomy (deferred, after 1.0)

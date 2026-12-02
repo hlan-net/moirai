@@ -127,8 +127,9 @@ ANNOTATION_VERSION = 2
 
 # Map/reduce view that counts annotated articles by version, so "how many are
 # still outdated" is a reduce query instead of a full Mango scan. Each article
-# is emitted once under "*" (all userspaces) and once under its userspace:
-# key = [scope, annotation_version or null, published]. Created by init_db().
+# is emitted once, under the scope "*": key = [scope, annotation_version or
+# null, published]. Until #438 it was emitted under its userspace too.
+# Created by init_db().
 ANNOTATION_DESIGN_DOC = "annotation"
 ANNOTATION_VERSION_VIEW = "by_version"
 ANNOTATION_ALL_SCOPE = "*"
@@ -141,7 +142,6 @@ ANNOTATION_VIEWS = {
             " ? null : doc.annotation_version;"
             " var p = doc.published === undefined ? null : doc.published;"
             " emit(['*', v, p], null);"
-            " if (doc.userspace) emit([doc.userspace, v, p], null);"
             " }"
         ),
         "reduce": "_count",

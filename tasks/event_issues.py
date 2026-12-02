@@ -23,7 +23,7 @@ and not written again: later runs only add members and renew ``event``.
 A write is made against the latest version of the Issue, so that what a
 person or another worker wrote meanwhile is not overwritten.
 
-One run at a time per userspace. A run is ``load_groups``, then
+One run at a time. A run is ``load_groups``, then
 ``EventGroups.add``, then ``sync``, and the caller must hold a lock over
 the three: two runs that each see a part of one event would each make an
 Issue for their part, under different ids, and nothing here joins those.
@@ -101,13 +101,13 @@ class IssueDb(Protocol):
         """Delete an Issue."""
 
 
-def issue_id(userspace: str, article_id: str) -> str:
+def issue_id(article_id: str) -> str:
     """The id of the Issue of the group that began with this article.
 
     Fixed by the group, so two workers that find the same group at the same
     time make one Issue: the second write meets the id and is refused.
     """
-    digest = hashlib.sha256(f"{userspace}:{article_id}".encode()).hexdigest()
+    digest = hashlib.sha256(article_id.encode()).hexdigest()
     return f"event-{digest[:40]}"
 
 
@@ -302,7 +302,6 @@ class _Counted:
 
 
 def sync(
-    userspace: str,
     groups: EventGroups,
     issues: Iterable[Mapping],
     sources: Callable[[list[str]], Mapping[str, Source]],
@@ -363,7 +362,7 @@ def sync(
                 for a in members
                 for issue in issues_of_article.get(a.id, ())
             }
-            gone = _store(userspace, members, links, titles, stored, db, now)
+            gone = _store(members, links, titles, stored, db, now)
         if gone is None:
             waiting |= ids
         else:
@@ -372,7 +371,6 @@ def sync(
 
 
 def _store(
-    userspace: str,
     members: list[Article],
     links: Mapping[str, str],
     titles: Mapping[str, str],
@@ -385,7 +383,7 @@ def _store(
     if not stored:
         first = min(members, key=lambda a: (a.published, a.id)).id
         event = _event(members, links, _title(titles.get(first, "")))
-        if db.create(_new_issue(userspace, event, now)):
+        if db.create(_new_issue(event, now)):
             return []
         logger.warning("Could not store the event Issue of the group of %s", first)
         return None
@@ -416,11 +414,10 @@ def _store(
     return merged
 
 
-def _new_issue(userspace: str, event: dict, now: datetime) -> dict:
+def _new_issue(event: dict, now: datetime) -> dict:
     return {
-        "_id": issue_id(userspace, event["articles"][0]["id"]),
+        "_id": issue_id(event["articles"][0]["id"]),
         "type": "issue",
-        "userspace": userspace,
         "origin": ORIGIN,
         TITLE: event[TITLE],
         "description": "",
@@ -466,9 +463,9 @@ def _retire(issue: Mapping, into: str, moved: set[str], db: IssueDb) -> bool:
 
 
 class CouchIssues:
-    """The event Issues of a userspace, in CouchDB."""
+    """The event Issues, in CouchDB."""
 
-    def find(self, userspace: str, since: datetime) -> list[dict]:
+    def find(self, since: datetime) -> list[dict]:
         """The event Issues whose latest article is no older than ``since``.
 
         Older ones cannot gain an article. Raises when the query fails or
@@ -480,7 +477,6 @@ class CouchIssues:
             selector={
                 "type": "issue",
                 "origin": ORIGIN,
-                "userspace": userspace,
                 "event.last_published": {"$gte": _iso(since)},
             },
             limit=FIND_LIMIT,

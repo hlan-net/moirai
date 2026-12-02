@@ -18,7 +18,6 @@ from tasks.event_issues import (
 )
 from tasks.event_store import unpack_embedding, EMBEDDING_DIMENSIONS
 
-SPACE = "11111111-1111-4111-8111-111111111111"
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 
 
@@ -85,7 +84,7 @@ def _run(db: FakeDb, window: list[Article], new: list[Article], asked=None, agai
     issues = db.issues()
     groups = load_groups(window, issues, again)
     groups.add(new + [a for a in window if a.id in again])
-    return sync(SPACE, groups, issues, _sources(asked), db, now=NOW)
+    return sync(groups, issues, _sources(asked), db, now=NOW)
 
 
 def _merged(*args, **kwargs) -> list:
@@ -102,9 +101,9 @@ def test_a_group_of_two_publishers_becomes_an_issue() -> None:
     assert _merged(db, [a], [b]) == []
 
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "a")
+    assert issue["_id"] == issue_id("a")
     assert issue["type"] == "issue"
-    assert issue["userspace"] == SPACE
+    assert "userspace" not in issue
     assert issue["origin"] == ORIGIN
     assert issue["kind"] == "event"
     assert issue["status"] == "active"
@@ -157,20 +156,12 @@ def test_markup_in_a_title_does_not_reach_the_issue() -> None:
     def sources(ids):
         return {i: Source(f"https://news.example/{i}", title) for i in ids}
 
-    sync(SPACE, groups, [], sources, db, now=NOW)
+    sync(groups, [], sources, db, now=NOW)
 
     title = db.issues()[0]["title"]
     assert "<" not in title
     assert title.startswith("alert(1)Storm closes port")
     assert len(title) == event_issues.TITLE_CHARS
-
-
-def test_the_issue_id_is_fixed_by_userspace_and_first_article() -> None:
-    again = issue_id(SPACE, "a")
-    assert issue_id(SPACE, "a") == again
-    assert issue_id(SPACE, "a") != issue_id(SPACE, "b")
-    assert issue_id(SPACE, "a") != issue_id("other", "a")
-    assert issue_id(SPACE, "a/b c").replace("-", "").isalnum()
 
 
 def test_a_group_whose_article_has_no_link_waits() -> None:
@@ -179,12 +170,12 @@ def test_a_group_whose_article_has_no_link_waits() -> None:
     groups.add([_article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 1)])
 
     only_a = sync(
-        SPACE, groups, [], lambda ids: {"a": Source("https://x/a", "A")}, db, now=NOW
+        groups, [], lambda ids: {"a": Source("https://x/a", "A")}, db, now=NOW
     )
     assert db.issues() == []
     assert only_a.waiting == {"a", "b"}
 
-    sync(SPACE, groups, [], _sources(), db, now=NOW)
+    sync(groups, [], _sources(), db, now=NOW)
     assert len(db.issues()) == 1
 
 
@@ -215,7 +206,7 @@ def test_a_new_article_joins_the_issue_of_its_group() -> None:
     assert _merged(db, [a, b], [c], asked) == []
 
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "a")
+    assert issue["_id"] == issue_id("a")
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "c"]
     assert [p["id"] for p in issue["members"]][-1] == "https://news.example/c"
     assert asked == [["c"]]  # only the article that no Issue names yet
@@ -230,7 +221,7 @@ def test_an_earlier_article_does_not_change_the_issue_id() -> None:
     _run(db, [a, b], [early])
 
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "a")  # the group id moved, the Issue not
+    assert issue["_id"] == issue_id("a")  # the group id moved, the Issue not
     assert [m["id"] for m in issue["event"]["articles"]] == ["early", "a", "b"]
     assert issue["event"]["first_published"] == (NOW - timedelta(hours=5)).isoformat()
 
@@ -239,7 +230,7 @@ def test_what_a_person_changed_is_kept_when_articles_are_added() -> None:
     db = FakeDb()
     a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
     _run(db, [a], [b])
-    doc = db.docs[issue_id(SPACE, "a")]
+    doc = db.docs[issue_id("a")]
     doc.update(title="The storm", description="Mine", kind="trend")
     doc["members"].append({"type": "article", "id": "https://else.example/own"})
 
@@ -324,7 +315,7 @@ def test_an_issue_of_another_shape_is_not_a_group(issue) -> None:
     groups = load_groups([a], [issue])
 
     assert groups.groups() == {"a": [a]}
-    assert sync(SPACE, groups, [issue], _sources(), FakeDb(), now=NOW) == (
+    assert sync(groups, [issue], _sources(), FakeDb(), now=NOW) == (
         event_issues.Outcome()
     )
 
@@ -339,7 +330,7 @@ def _two_issues(db: FakeDb) -> list[Article]:
     c, d = _article("c", "hs.fi", 7, right), _article("d", "svt.se", 6, right)
     _run(db, [a], [b])
     _run(db, [a, b, c], [d])
-    assert sorted(db.docs) == sorted([issue_id(SPACE, "a"), issue_id(SPACE, "c")])
+    assert sorted(db.docs) == sorted([issue_id("a"), issue_id("c")])
     return [a, b, c, d]
 
 
@@ -349,13 +340,13 @@ BRIDGE = _embedding(0.88, 0.47)
 def test_two_issues_whose_groups_merge_become_one() -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
 
     merged = _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
 
-    assert merged == [(issue_id(SPACE, "c"), issue_id(SPACE, "a"))]
+    assert merged == [(issue_id("c"), issue_id("a"))]
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "a")  # the one made first stays
+    assert issue["_id"] == issue_id("a")  # the one made first stays
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "c", "d", "e"]
     assert len(issue["members"]) == 5
 
@@ -363,14 +354,14 @@ def test_two_issues_whose_groups_merge_become_one() -> None:
 def test_an_issue_a_person_took_over_stays_when_groups_merge() -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
-    db.docs[issue_id(SPACE, "c")]["status"] = "closed"  # sealed by a person
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("c")]["status"] = "closed"  # sealed by a person
 
     merged = _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
 
-    assert merged == [(issue_id(SPACE, "a"), issue_id(SPACE, "c"))]
+    assert merged == [(issue_id("a"), issue_id("c"))]
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "c")
+    assert issue["_id"] == issue_id("c")
     assert issue["status"] == "closed"
     assert len(issue["event"]["articles"]) == 5
 
@@ -378,17 +369,17 @@ def test_an_issue_a_person_took_over_stays_when_groups_merge() -> None:
 def test_two_issues_that_people_took_over_both_stay() -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
-    db.docs[issue_id(SPACE, "a")]["public"] = True
-    db.docs[issue_id(SPACE, "c")]["kind"] = "trend"
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("a")]["public"] = True
+    db.docs[issue_id("c")]["kind"] = "trend"
     e = _article("e", "dr.dk", 1, BRIDGE)
 
     merged = _merged(db, window, [e])
 
-    assert merged == [(issue_id(SPACE, "c"), issue_id(SPACE, "a"))]
-    stays, gone = db.docs[issue_id(SPACE, "a")], db.docs[issue_id(SPACE, "c")]
+    assert merged == [(issue_id("c"), issue_id("a"))]
+    stays, gone = db.docs[issue_id("a")], db.docs[issue_id("c")]
     assert len(stays["event"]["articles"]) == 5
-    assert gone["event"]["merged_into"] == issue_id(SPACE, "a")
+    assert gone["event"]["merged_into"] == issue_id("a")
     assert gone["kind"] == "trend"
     assert len(gone["members"]) == 2
     # The merged one is no longer a group, and the next run reports nothing.
@@ -418,7 +409,7 @@ def test_nothing_is_retired_when_the_issue_that_stays_cannot_be_written() -> Non
 def test_an_issue_that_could_not_be_retired_is_retired_by_the_next_run() -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
     e = _article("e", "dr.dk", 1, BRIDGE)
     db.fail = {"delete"}
     assert _run(db, window, [e]).merged == ()
@@ -427,9 +418,7 @@ def test_an_issue_that_could_not_be_retired_is_retired_by_the_next_run() -> None
     db.fail = set()
     groups = load_groups(window + [e], db.issues())
     assert len(groups.members(groups.group_of("c"))) == 5  # the larger is the group
-    assert _merged(db, window + [e], []) == [
-        (issue_id(SPACE, "c"), issue_id(SPACE, "a"))
-    ]
+    assert _merged(db, window + [e], []) == [(issue_id("c"), issue_id("a"))]
     assert len(db.issues()) == 1
 
 
@@ -473,14 +462,14 @@ def test_an_untouched_issue_is_one_the_grouping_may_delete() -> None:
 def test_an_issue_a_person_only_renamed_or_described_is_not_deleted(change) -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
-    db.docs[issue_id(SPACE, "c")].update(change)  # the one that would have gone
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("c")].update(change)  # the one that would have gone
 
     merged = _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
 
-    assert merged == [(issue_id(SPACE, "a"), issue_id(SPACE, "c"))]
+    assert merged == [(issue_id("a"), issue_id("c"))]
     (issue,) = db.issues()
-    assert issue["_id"] == issue_id(SPACE, "c")
+    assert issue["_id"] == issue_id("c")
     assert {**issue, **change} == issue
     assert len(issue["event"]["articles"]) == 5
 
@@ -498,7 +487,7 @@ def test_an_update_does_not_drop_what_another_worker_added() -> None:
     groups.add([c])
     _run(db, [a, b], [other])  # another worker adds an article meanwhile
 
-    outcome = sync(SPACE, groups, issues, _sources(), db, now=NOW)
+    outcome = sync(groups, issues, _sources(), db, now=NOW)
 
     assert outcome.waiting == {"a", "b", "c"}  # left alone, to be grouped again
     (issue,) = db.issues()
@@ -513,39 +502,39 @@ def test_an_update_does_not_drop_what_another_worker_added() -> None:
 def test_a_mark_of_a_merge_made_meanwhile_is_not_replaced() -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
-    db.docs[issue_id(SPACE, "c")]["description"] = "Mine"  # taken over: is marked
-    db.docs[issue_id(SPACE, "a")]["description"] = "Mine too"
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("c")]["description"] = "Mine"  # taken over: is marked
+    db.docs[issue_id("a")]["description"] = "Mine too"
     issues = db.issues()  # this run reads both Issues here
     e = _article("e", "dr.dk", 1, BRIDGE)
     groups = load_groups(window, issues)
     groups.add([e])
     # Another worker retires the same Issue into a different one meanwhile.
-    db.docs[issue_id(SPACE, "c")]["event"]["merged_into"] = "event-elsewhere"
+    db.docs[issue_id("c")]["event"]["merged_into"] = "event-elsewhere"
 
-    outcome = sync(SPACE, groups, issues, _sources(), db, now=NOW)
+    outcome = sync(groups, issues, _sources(), db, now=NOW)
 
     assert outcome.merged == ()  # nothing new to follow
-    assert db.docs[issue_id(SPACE, "c")]["event"]["merged_into"] == "event-elsewhere"
+    assert db.docs[issue_id("c")]["event"]["merged_into"] == "event-elsewhere"
 
 
 def test_an_issue_that_gained_an_article_meanwhile_is_not_marked_as_merged() -> None:
     db = FakeDb()
     window = _two_issues(db)
-    db.docs[issue_id(SPACE, "a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
-    db.docs[issue_id(SPACE, "c")]["description"] = "Mine"  # taken over: is marked
-    db.docs[issue_id(SPACE, "a")]["description"] = "Mine too"
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("c")]["description"] = "Mine"  # taken over: is marked
+    db.docs[issue_id("a")]["description"] = "Mine too"
     issues = db.issues()  # this run reads both Issues here
     e = _article("e", "dr.dk", 1, BRIDGE)
     groups = load_groups(window, issues)
     groups.add([e])
     late = {"id": "late", "link": "https://news.example/late"}
-    db.docs[issue_id(SPACE, "c")]["event"]["articles"].append(late)
+    db.docs[issue_id("c")]["event"]["articles"].append(late)
 
-    outcome = sync(SPACE, groups, issues, _sources(), db, now=NOW)
+    outcome = sync(groups, issues, _sources(), db, now=NOW)
 
     assert outcome.merged == ()
-    gone = db.docs[issue_id(SPACE, "c")]
+    gone = db.docs[issue_id("c")]
     assert "merged_into" not in gone["event"]  # still live, with its article
     assert gone["event"]["articles"][-1] == late
 
@@ -557,11 +546,11 @@ def test_an_update_keeps_a_premise_a_person_added_meanwhile() -> None:
     issues = db.issues()
     groups = load_groups([a, b], issues)
     groups.add([_article("c", "hs.fi", 1)])
-    doc = db.docs[issue_id(SPACE, "a")]
+    doc = db.docs[issue_id("a")]
     doc["members"] = doc["members"] + [{"type": "article", "id": "https://own"}]
     doc["title"] = "The storm"
 
-    sync(SPACE, groups, issues, _sources(), db, now=NOW)
+    sync(groups, issues, _sources(), db, now=NOW)
 
     (issue,) = db.issues()
     assert [p["id"] for p in issue["members"]] == [
@@ -581,13 +570,13 @@ def test_the_issues_of_the_window_are_asked_of_couchdb() -> None:
     since = NOW - timedelta(days=6)
 
     with patch("tasks.event_issues.query_couchdb", return_value=[{"_id": "i"}]) as q:
-        assert event_issues.CouchIssues().find(SPACE, since) == [{"_id": "i"}]
+        assert event_issues.CouchIssues().find(since) == [{"_id": "i"}]
 
     assert q.call_args.args == ("issues",)
     selector = q.call_args.kwargs["selector"]
     assert selector["origin"] == ORIGIN
     assert selector["type"] == "issue"
-    assert selector["userspace"] == SPACE
+    assert "userspace" not in selector
     assert selector["event.last_published"] == {"$gte": since.isoformat()}
     assert q.call_args.kwargs["raise_on_error"] is True
 
@@ -597,10 +586,10 @@ def test_an_answer_cut_off_at_the_limit_is_refused() -> None:
 
     with patch("tasks.event_issues.query_couchdb", return_value=full):
         with pytest.raises(RuntimeError, match="more than can be read"):
-            event_issues.CouchIssues().find(SPACE, NOW)
+            event_issues.CouchIssues().find(NOW)
 
     with patch("tasks.event_issues.query_couchdb", return_value=full[1:]):
-        found = event_issues.CouchIssues().find(SPACE, NOW)
+        found = event_issues.CouchIssues().find(NOW)
     assert len(found) == event_issues.FIND_LIMIT - 1
 
 

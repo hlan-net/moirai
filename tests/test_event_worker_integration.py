@@ -7,8 +7,10 @@ Issue is read back from CouchDB.
 Needs a throwaway CouchDB and a throwaway Redis, named by
 ``EVENT_ISSUES_TEST_COUCHDB_URI`` and ``EVENT_STORE_TEST_REDIS_URL`` (see
 ``test_event_issues_integration.py`` and ``test_event_store_integration.py``).
-The tests write articles and Issues of a userspace of their own and delete
-them afterwards. Without the variables they are skipped; CI sets both.
+The tests write articles whose ids start with a prefix of their own, and
+delete them and every event Issue and ``events:*`` key afterwards: the store
+and the Issues have no userspace to keep tests apart (#438), so both must be
+throwaway. Without the variables they are skipped; CI sets both.
 """
 
 import os
@@ -39,12 +41,31 @@ NOW = datetime.now(timezone.utc)
 STORM = normalise([1.0, 0.1] + [0.0] * (event_store.EMBEDDING_DIMENSIONS - 2))
 
 
-def _find(db: str, userspace: str) -> list[dict]:
+def _find(db: str, selector: dict) -> list[dict]:
     return requests.post(
         f"{COUCHDB}{db}/_find",
-        json={"selector": {"userspace": userspace}, "limit": 100},
+        json={"selector": selector, "limit": 100},
         timeout=10,
     ).json()["docs"]
+
+
+def _event_issues() -> list[dict]:
+    return _find("issues", {"origin": "event_group"})
+
+
+def _articles_of(prefix: str) -> list[dict]:
+    return _find("articles", {"_id": {"$gt": prefix, "$lt": f"{prefix}\ufff0"}})
+
+
+def _clear(client: redis_library.Redis, prefix: str) -> None:
+    for db, docs in (("articles", _articles_of(prefix)), ("issues", _event_issues())):
+        for doc in docs:
+            requests.delete(
+                f"{COUCHDB}{db}/{doc['_id']}", params={"rev": doc["_rev"]}, timeout=10
+            )
+    keys = list(client.scan_iter(match="events:*"))
+    if keys:
+        client.delete(*keys)
 
 
 @pytest.fixture
@@ -53,7 +74,8 @@ def space():
     for name in ("articles", "issues", "config"):
         requests.put(f"{COUCHDB}{name}", timeout=10)
     client = redis_library.Redis.from_url(REDIS_URL, decode_responses=True)
-    userspace = str(uuid.uuid4())
+    prefix = f"test-{uuid.uuid4()}"
+    _clear(client, prefix)
     with (
         patch("api.db.get_couchdb_uri", return_value=COUCHDB),
         patch("tasks.event_worker.get_couchdb_uri", return_value=COUCHDB),
@@ -70,27 +92,19 @@ def space():
             ARTICLE_SEARCH_INDEX,
             ddoc=ARTICLE_SEARCH_INDEX,
         )
-        yield userspace
-    for db in ("articles", "issues"):
-        for doc in _find(db, userspace):
-            requests.delete(
-                f"{COUCHDB}{db}/{doc['_id']}", params={"rev": doc["_rev"]}, timeout=10
-            )
-    leftovers = list(client.scan_iter(match=f"events:*:{userspace}*"))
-    if leftovers:
-        client.delete(*leftovers)
+        yield prefix
+    _clear(client, prefix)
 
 
-def _store_article(userspace: str, name: str, host: str, hours_ago: float) -> str:
+def _store_article(prefix: str, name: str, host: str, hours_ago: float) -> str:
     doc = {
-        "_id": f"{userspace}-{name}",
+        "_id": f"{prefix}-{name}",
         "title": f"Storm closes the port ({host})",
         "summary": "<p>Ships wait at sea.</p>",
         "content": "",
         "link": f"https://www.{host}/{name}",
         "feed_url": f"https://www.{host}/rss",
         "published": (NOW - timedelta(hours=hours_ago)).isoformat(),
-        "userspace": userspace,
     }
     requests.put(
         f"{COUCHDB}articles/{doc['_id']}", json=doc, timeout=10
@@ -112,7 +126,7 @@ def test_articles_from_the_feed_become_an_issue_in_couchdb(space) -> None:
         worker.process_changes()
 
     save.assert_called_once()
-    (issue,) = _find("issues", space)
+    (issue,) = _event_issues()
     assert issue["origin"] == "event_group"
     assert issue["title"] == "Storm closes the port (yle.fi)"
     assert [m["id"] for m in issue["event"]["articles"]] == [first, second]
@@ -120,11 +134,11 @@ def test_articles_from_the_feed_become_an_issue_in_couchdb(space) -> None:
         "https://www.yle.fi/a",
         "https://www.bbc.co.uk/b",
     ]
-    assert event_store.stored_ids(space, [first, second]) == {first, second}
-    weights, _fitted_at = event_store.load_weights(space)
+    assert event_store.stored_ids([first, second]) == {first, second}
+    weights, _fitted_at = event_store.load_weights()
     assert weights.document_count >= 2  # read from the search index
     assert weights.document_frequency["storm"] >= 2
-    assert event_store.load_waiting(space) == set()
+    assert event_store.load_waiting() == set()
 
     # A third article, and the first one written to again (as an annotation is).
     third = _store_article(space, "c", "hs.fi", 0.5)
@@ -136,6 +150,6 @@ def test_articles_from_the_feed_become_an_issue_in_couchdb(space) -> None:
     with patch.object(worker, "_save_seq"):
         worker.process_changes()
 
-    (issue,) = _find("issues", space)
+    (issue,) = _event_issues()
     assert [m["id"] for m in issue["event"]["articles"]] == [first, second, third]
     assert issue["_rev"].startswith("2-")  # one write for the one new article

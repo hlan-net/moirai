@@ -10,7 +10,6 @@ Run inside the worker pod (same env, same network):
 
     python -m scripts.reannotate_outdated --dry-run            # count only
     python -m scripts.reannotate_outdated --days 3 --limit 500
-    python -m scripts.reannotate_outdated --userspace <uuid>
     python -m scripts.reannotate_outdated --limit 5000 --concurrency 2
 
 The job is interruptible and resumable. Each finished article is stamped
@@ -59,7 +58,7 @@ def _cutoff(days: int | None) -> str | None:
     return cutoff.strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def outdated_selector(userspace: str | None, days: int | None = None) -> dict:
+def outdated_selector(days: int | None = None) -> dict:
     """Mango selector for annotated articles behind ANNOTATION_VERSION.
 
     *days* limits the match to articles published in the last N days; the
@@ -72,24 +71,20 @@ def outdated_selector(userspace: str | None, days: int | None = None) -> dict:
             {"annotation_version": {"$lt": ANNOTATION_VERSION}},
         ],
     }
-    if userspace:
-        selector["userspace"] = userspace
     cutoff = _cutoff(days)
     if cutoff is not None:
         selector["published"] = {"$gte": cutoff}
     return selector
 
 
-def iter_outdated(
-    userspace: str | None, limit: int, days: int | None = None
-) -> Iterator[dict]:
+def iter_outdated(limit: int, days: int | None = None) -> Iterator[dict]:
     """Yield up to *limit* outdated article docs, paging with bookmarks."""
     url = f"{get_couchdb_uri()}articles/_find"
     bookmark = None
     yielded = 0
     while yielded < limit:
         body = {
-            "selector": outdated_selector(userspace, days),
+            "selector": outdated_selector(days),
             "fields": ["_id", "title", "summary", "description", "language"],
             "limit": min(PAGE_SIZE, limit - yielded),
         }
@@ -107,7 +102,7 @@ def iter_outdated(
         bookmark = data.get("bookmark")
 
 
-def _view_ranges(userspace: str | None, days: int | None) -> list[dict]:
+def _view_ranges(days: int | None) -> list[dict]:
     """Key ranges of the by_version view that together hold the outdated set.
 
     Keys are ``[scope, version, published]``. Missing versions are emitted as
@@ -115,7 +110,7 @@ def _view_ranges(userspace: str | None, days: int | None) -> list[dict]:
     range plus one range per integer version below the current one (the
     annotator only ever stores integers).
     """
-    scope = userspace or ANNOTATION_ALL_SCOPE
+    scope = ANNOTATION_ALL_SCOPE
     cutoff = _cutoff(days)
     ranges = []
     for version in [None, *range(ANNOTATION_VERSION)]:
@@ -124,7 +119,7 @@ def _view_ranges(userspace: str | None, days: int | None) -> list[dict]:
     return ranges
 
 
-def count_outdated(userspace: str | None, days: int | None = None) -> int:
+def count_outdated(days: int | None = None) -> int:
     """Number of outdated articles, from the by_version reduce view.
 
     A few reduce queries instead of a full listing: seconds rather than
@@ -136,12 +131,10 @@ def count_outdated(userspace: str | None, days: int | None = None) -> int:
         f"/_view/{ANNOTATION_VERSION_VIEW}/queries"
     )
     # The first query after deploy builds the index, which can take a while.
-    res = requests.post(
-        url, json={"queries": _view_ranges(userspace, days)}, timeout=600
-    )
+    res = requests.post(url, json={"queries": _view_ranges(days)}, timeout=600)
     if res.status_code == 404:
         logger.warning("view %s missing, counting with a full scan", url)
-        return _count_by_scan(userspace, days)
+        return _count_by_scan(days)
     res.raise_for_status()
     total = 0
     for result in res.json().get("results", []):
@@ -150,13 +143,13 @@ def count_outdated(userspace: str | None, days: int | None = None) -> int:
     return total
 
 
-def _count_by_scan(userspace: str | None, days: int | None) -> int:
+def _count_by_scan(days: int | None) -> int:
     url = f"{get_couchdb_uri()}articles/_find"
     total = 0
     bookmark = None
     while True:
         body = {
-            "selector": outdated_selector(userspace, days),
+            "selector": outdated_selector(days),
             "fields": ["_id"],
             "limit": 5000,
         }
@@ -293,7 +286,6 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--userspace", help="restrict to one userspace UUID")
     parser.add_argument("--limit", type=int, default=100, help="max articles")
     parser.add_argument(
         "--days",
@@ -331,14 +323,12 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     days = args.days if args.days > 0 else None
-    scope = f"userspace {args.userspace}" if args.userspace else "all userspaces"
     window = f"last {days} days" if days else "no age limit"
-    outdated = count_outdated(args.userspace, days)
+    outdated = count_outdated(days)
     logger.info(
-        "%d article(s) behind version %d (%s, %s)",
+        "%d article(s) behind version %d (%s)",
         outdated,
         ANNOTATION_VERSION,
-        scope,
         window,
     )
     if args.dry_run and not args.list:
@@ -346,7 +336,7 @@ def main(argv: list[str] | None = None) -> int:
 
     progress = Progress(total=min(outdated, args.limit), every=args.progress_every)
     completed = run(
-        iter_outdated(args.userspace, args.limit, days),
+        iter_outdated(args.limit, days),
         progress,
         concurrency=args.concurrency,
         dry_run=args.dry_run,
@@ -355,15 +345,14 @@ def main(argv: list[str] | None = None) -> int:
         logger.info("listed %d article(s)", progress.done)
         return 0
 
-    remaining = count_outdated(args.userspace, days)
+    remaining = count_outdated(days)
     logger.info(
-        "%s: %s. %d article(s) still behind version %d (%s, %s). Finished "
+        "%s: %s. %d article(s) still behind version %d (%s). Finished "
         "articles are stamped and never revisited: re-run to continue.",
         "done" if completed else "stopped",
         progress.line(),
         remaining,
         ANNOTATION_VERSION,
-        scope,
         window,
     )
     if not completed:

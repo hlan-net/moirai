@@ -159,10 +159,6 @@ secret.reloader.stakater.com/reload: {{ .Values.aisa.secretName | quote }}
 {{- end -}}
 
 {{/*
-DEFAULT_USERSPACE: the deployment's single implicit userspace UUID. Empty
-means the app falls back to the only document in the userspaces database.
-*/}}
-{{/*
 Redis for every workload that reads or clears a cache (#410): the API and the
 MCP server cache the stream and the feed mappings, and the worker and the
 scheduler ingest articles, after which they clear the stream cache. A
@@ -202,13 +198,6 @@ keys, so pods start without it; sharing then answers that it is not set.
       name: {{ .Values.bluesky.existingSecret | quote }}
       key: BLUESKY_APP_PASSWORD
       optional: true
-{{- end }}
-{{- end }}
-
-{{- define "moirai.userspaceEnv" -}}
-{{- if .Values.defaultUserspace }}
-- name: DEFAULT_USERSPACE
-  value: {{ .Values.defaultUserspace | quote }}
 {{- end }}
 {{- end }}
 

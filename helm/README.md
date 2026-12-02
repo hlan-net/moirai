@@ -92,4 +92,4 @@ helm install moirai-release . \
 # Deploy with custom image tags and environment settings as needed
 ```
 
-Each instance has its own Redis for isolation. CouchDB data is scoped per userspace, so instances can share the same database safely.
+Each instance needs its own CouchDB and Redis. Since #438 an instance is one shared space with nothing that keeps the data of one instance apart from another's, and the stream never kept articles apart anyway.

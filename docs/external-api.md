@@ -17,7 +17,6 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Stable | `GET /api/health`, `GET /metrics` |
 | Experimental | `/api/agents` (all methods) |
 | Experimental | `/api/sessions`, `/api/sessions/*`, `/api/approvals/*` |
-| Experimental | `/api/userspaces` (all methods) |
 | Experimental | `GET /api/mythology` |
 | Experimental | `/mcp/articles`, `/mcp/events`, `/mcp/trends` (described below) |
 | Experimental | `POST /api/auth/login/google`, `POST /api/auth/login/entra` (not working end to end) |
@@ -53,7 +52,7 @@ These REST endpoints are provided for external non-MCP services or legacy integr
 
 ### Authentication
 
-Every `/mcp` endpoint requires admin credentials: a JWT of an admin user in `Authorization: Bearer <token>` (from `POST /api/auth/login`) or HTTP Basic with the admin credentials. Requests without credentials get `401`, and non-admin users get `403`. The endpoints take a `userspace` from the caller without an ownership check, which is why they are admin-only. The Helm chart's nginx forwards only `/api` to the backend, so these endpoints are reachable only inside the cluster.
+Every `/mcp` endpoint requires admin credentials: a JWT of an admin user in `Authorization: Bearer <token>` (from `POST /api/auth/login`) or HTTP Basic with the admin credentials. Requests without credentials get `401`, and non-admin users get `403`. The endpoints write Issues without the checks of the MCP Issue tools, which is why they are admin-only. The Helm chart's nginx forwards only `/api` to the backend, so these endpoints are reachable only inside the cluster.
 
 ### Endpoints
 

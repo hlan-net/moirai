@@ -3,7 +3,7 @@
 The unit tests hand the rules a stand-in database. These run ``CouchIssues``
 itself: that an Issue id is taken only once, that a write refused for its
 revision is made again on the latest version, that a delete names the
-version that was read, and that the query finds the Issues of a userspace.
+version that was read, and that the query finds the event Issues of the window.
 
 Needs a throwaway CouchDB, named by ``EVENT_ISSUES_TEST_COUCHDB_URI`` (with
 credentials, ending in ``/``)::
@@ -13,13 +13,13 @@ credentials, ending in ``/``)::
     EVENT_ISSUES_TEST_COUCHDB_URI=http://admin:test@127.0.0.1:15984/ \\
         pytest -m integration tests/test_event_issues_integration.py
 
-The tests write Issues of userspaces of their own to the ``issues`` database
-and delete them afterwards. Without the variable they are skipped; CI sets
-it for the CouchDB service of the ``test`` job.
+The Issues have no userspace to keep tests apart (#438): each test deletes
+every event Issue (an id starting ``event-``) before and after, so the
+CouchDB must be one of its own. Without the variable they are skipped; CI
+sets it for the CouchDB service of the ``test`` job.
 """
 
 import os
-import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
@@ -66,17 +66,13 @@ def _sources(ids: list[str]) -> dict[str, Source]:
     return {i: Source(f"https://news.example/{i}", f"Title of {i}") for i in ids}
 
 
-@pytest.fixture
-def space():
-    """A userspace of this test's own, in a CouchDB the helpers are pointed at."""
-    requests.get(f"{COUCHDB}_up", timeout=3).raise_for_status()
-    requests.put(f"{COUCHDB}issues", timeout=10)
-    userspace = str(uuid.uuid4())
-    with patch("api.db.get_couchdb_uri", return_value=COUCHDB):
-        yield userspace
+def _clear() -> None:
     found = requests.post(
         f"{COUCHDB}issues/_find",
-        json={"selector": {"userspace": userspace}, "limit": 100},
+        json={
+            "selector": {"_id": {"$gt": "event-", "$lt": "event-\ufff0"}},
+            "limit": 200,
+        },
         timeout=10,
     ).json()["docs"]
     for doc in found:
@@ -85,32 +81,43 @@ def space():
         )
 
 
+@pytest.fixture
+def couchdb():
+    """No event Issues, in a CouchDB the helpers are pointed at."""
+    requests.get(f"{COUCHDB}_up", timeout=3).raise_for_status()
+    requests.put(f"{COUCHDB}issues", timeout=10)
+    _clear()
+    with patch("api.db.get_couchdb_uri", return_value=COUCHDB):
+        yield
+    _clear()
+
+
 def _stored(doc_id: str) -> dict:
     return requests.get(f"{COUCHDB}issues/{doc_id}", timeout=10).json()
 
 
-def _run(userspace: str, window: list[Article], new: list[Article], again=()):
+def _run(window: list[Article], new: list[Article], again=()):
     couch = CouchIssues()
-    issues = couch.find(userspace, SINCE)
+    issues = couch.find(SINCE)
     groups = load_groups(window, issues, again)
     groups.add(new + [a for a in window if a.id in again])
-    return sync(userspace, groups, issues, _sources, couch, now=NOW)
+    return sync(groups, issues, _sources, couch, now=NOW)
 
 
-def test_a_group_is_stored_found_and_grown(space) -> None:
+def test_a_group_is_stored_found_and_grown(couchdb) -> None:
     a, b, c = (
         _article("a", "yle.fi", 3),
         _article("b", "bbc.co.uk", 2),
         _article("c", "hs.fi", 1),
     )
 
-    first = _run(space, [a], [b])
-    second = _run(space, [a, b], [c])
-    third = _run(space, [a, b, c], [])
+    first = _run([a], [b])
+    second = _run([a, b], [c])
+    third = _run([a, b, c], [])
 
     assert first.waiting == second.waiting == third.waiting == frozenset()
-    (issue,) = CouchIssues().find(space, SINCE)
-    assert issue["_id"] == issue_id(space, "a")
+    (issue,) = CouchIssues().find(SINCE)
+    assert issue["_id"] == issue_id("a")
     assert issue["origin"] == ORIGIN
     assert issue["title"] == "Title of a"
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "c"]
@@ -120,9 +127,9 @@ def test_a_group_is_stored_found_and_grown(space) -> None:
     assert issue["_rev"].startswith("2-")  # the run with nothing new wrote nothing
 
 
-def test_an_issue_id_is_taken_only_once(space) -> None:
+def test_an_issue_id_is_taken_only_once(couchdb) -> None:
     couch = CouchIssues()
-    doc = {"_id": issue_id(space, "a"), "userspace": space, "title": "first"}
+    doc = {"_id": issue_id("a"), "title": "first"}
 
     first = couch.create(dict(doc))
     second = couch.create({**doc, "title": "second"})
@@ -131,10 +138,12 @@ def test_an_issue_id_is_taken_only_once(space) -> None:
     assert _stored(doc["_id"])["title"] == "first"
 
 
-def test_a_write_refused_for_its_revision_is_made_on_the_latest_version(space) -> None:
+def test_a_write_refused_for_its_revision_is_made_on_the_latest_version(
+    couchdb,
+) -> None:
     couch = CouchIssues()
-    doc_id = issue_id(space, "a")
-    couch.create({"_id": doc_id, "userspace": space, "members": ["x"]})
+    doc_id = issue_id("a")
+    couch.create({"_id": doc_id, "members": ["x"]})
     seen = []
 
     def add(latest: dict) -> dict:
@@ -154,10 +163,10 @@ def test_a_write_refused_for_its_revision_is_made_on_the_latest_version(space) -
     assert _stored(doc_id)["members"] == ["x", "someone's", "mine"]
 
 
-def test_a_delete_names_the_version_that_was_read(space) -> None:
+def test_a_delete_names_the_version_that_was_read(couchdb) -> None:
     couch = CouchIssues()
-    doc_id = issue_id(space, "a")
-    couch.create({"_id": doc_id, "userspace": space, "title": "made"})
+    doc_id = issue_id("a")
+    couch.create({"_id": doc_id, "title": "made"})
     read = _stored(doc_id)
     couch.update(doc_id, lambda latest: {"title": "renamed by a person"})
 
@@ -169,54 +178,50 @@ def test_a_delete_names_the_version_that_was_read(space) -> None:
     assert requests.get(f"{COUCHDB}issues/{doc_id}", timeout=10).status_code == 404
 
 
-def test_only_the_event_issues_of_the_userspace_and_the_window_are_found(space) -> None:
+def test_only_the_event_issues_of_the_window_are_found(couchdb) -> None:
     def issue(name: str, **fields) -> dict:
         return {
-            "_id": issue_id(space, name),
+            "_id": issue_id(name),
             "type": "issue",
-            "userspace": space,
             "origin": ORIGIN,
             "event": {"last_published": NOW.isoformat()},
             **fields,
         }
 
     old = (SINCE - timedelta(hours=1)).isoformat()
-    other_space = str(uuid.uuid4())
     docs = [
         issue("found"),
         issue("too-old", event={"last_published": old}),
         issue("by-a-person", origin=None),
-        issue("elsewhere", _id=issue_id(other_space, "x"), userspace=other_space),
+        # Stored with a userspace by a release before #438: found the same.
+        issue("of-a-userspace", userspace="33333333-3333-4333-8333-333333333333"),
     ]
     couch = CouchIssues()
     for doc in docs:
         couch.create(doc)
 
-    found = couch.find(space, SINCE)
-    requests.delete(
-        f"{COUCHDB}issues/{docs[3]['_id']}",
-        params={"rev": _stored(docs[3]["_id"])["_rev"]},
-        timeout=10,
+    found = couch.find(SINCE)
+
+    assert sorted(d["_id"] for d in found) == sorted(
+        [issue_id("found"), issue_id("of-a-userspace")]
     )
 
-    assert [d["_id"] for d in found] == [issue_id(space, "found")]
 
-
-def test_two_issues_whose_groups_merge_become_one_in_couchdb(space) -> None:
+def test_two_issues_whose_groups_merge_become_one_in_couchdb(couchdb) -> None:
     left, right = _embedding(1.0, 0.0), _embedding(0.55, 0.835)
     a, b = _article("a", "yle.fi", 9, left), _article("b", "bbc.co.uk", 8, left)
     c, d = _article("c", "hs.fi", 7, right), _article("d", "svt.se", 6, right)
     e = _article("e", "dr.dk", 1, _embedding(0.88, 0.47))
-    _run(space, [a], [b])
-    _run(space, [a, b, c], [d])
+    _run([a], [b])
+    _run([a, b, c], [d])
     CouchIssues().update(
-        issue_id(space, "a"),
+        issue_id("a"),
         lambda latest: {"created_at": (NOW - timedelta(hours=2)).isoformat()},
     )
 
-    outcome = _run(space, [a, b, c, d], [e])
+    outcome = _run([a, b, c, d], [e])
 
-    assert outcome.merged == ((issue_id(space, "c"), issue_id(space, "a")),)
-    (issue,) = CouchIssues().find(space, SINCE)
-    assert issue["_id"] == issue_id(space, "a")
+    assert outcome.merged == ((issue_id("c"), issue_id("a")),)
+    (issue,) = CouchIssues().find(SINCE)
+    assert issue["_id"] == issue_id("a")
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b", "c", "d", "e"]

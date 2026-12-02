@@ -44,7 +44,7 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 | [releasing.md](./releasing.md) | The release procedure |
 | [metrics-and-alerting.md](./metrics-and-alerting.md) | Planned: Prometheus metrics, alerts, Grafana |
 | [observability-intervention-ui.md](./observability-intervention-ui.md) | Planned: sessions, approvals, cancellation in the UI |
-| [security-enhancements.md](./security-enhancements.md) | Planned: JWT session model, RBAC, userspace isolation |
+| [security-enhancements.md](./security-enhancements.md) | Planned: JWT session model, RBAC |
 | [agentic-improvements.md](./agentic-improvements.md) | Deferred: plan-execute-reflect, agent memory |
 | [social-export-bluesky.md](./social-export-bluesky.md) | Sharing to Bluesky |
 | [settings-store-refactoring.md](./settings-store-refactoring.md) | The UI settings store |

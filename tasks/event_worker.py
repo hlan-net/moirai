@@ -28,7 +28,6 @@ from api.db import fetch_docs_by_ids, query_couchdb
 from api.db_constants import ARTICLE_SEARCH_INDEX
 from api.db_config import get_couchdb_uri
 from api.extensions import get_redis_client
-from api.userspace_ops import get_default_userspace
 from tasks import event_issues, event_store
 from tasks.init import ensure_db
 from tasks.event_embedding import (
@@ -85,11 +84,6 @@ def _published(doc: Mapping) -> Optional[datetime]:
     return moment
 
 
-def _userspace(doc: Mapping) -> str:
-    value = doc.get("userspace") or get_default_userspace()
-    return value if isinstance(value, str) else ""
-
-
 def _is_article(doc: Mapping) -> bool:
     doc_id = doc.get("_id")
     return (
@@ -105,9 +99,7 @@ def fit_weights(now: datetime) -> Optional[WordWeights]:
     """Word weights from the stored articles of the last weeks, or None.
 
     Read from the search index, which holds title and summary, so no
-    article document is loaded; bounded in time and in number. Not limited
-    to a userspace: the index does not hold it, and how rare a word is in
-    the news is much the same for everyone.
+    article document is loaded; bounded in time and in number.
     """
     try:
         rows = query_couchdb(
@@ -130,13 +122,13 @@ def fit_weights(now: datetime) -> Optional[WordWeights]:
     return WordWeights.fit(texts)
 
 
-def current_weights(userspace: str, now: datetime) -> Optional[WordWeights]:
+def current_weights(now: datetime) -> Optional[WordWeights]:
     """The word weights to use now, fitted again when they have grown old.
 
     When a new fit cannot be made the old weights are used for as long as
     the store keeps them: week-old weights were found nearly harmless.
     """
-    stored = event_store.load_weights(userspace)
+    stored = event_store.load_weights()
     if stored is not None:
         few = stored[0].document_count < WEIGHTS_FEW_ARTICLES
         if now - stored[1] <= (WEIGHTS_MAX_AGE_WHEN_FEW if few else WEIGHTS_MAX_AGE):
@@ -146,7 +138,7 @@ def current_weights(userspace: str, now: datetime) -> Optional[WordWeights]:
     if fitted is None:
         logger.warning("No articles to fit word weights from; using the old ones")
         return stored[0] if stored is not None else None
-    event_store.save_weights(userspace, fitted, now)
+    event_store.save_weights(fitted, now)
     logger.info(
         "Fitted word weights from %s articles in %.1f s",
         fitted.document_count,
@@ -176,7 +168,7 @@ def _invalidate_stream_cache() -> None:
 
 
 def _fresh(
-    userspace: str, docs: list[Mapping], now: datetime
+    docs: list[Mapping], now: datetime
 ) -> Optional[list[tuple[Mapping, datetime]]]:
     """The docs recent enough to link that the store does not have yet, with
     their time; None when the store could not be read."""
@@ -185,7 +177,7 @@ def _fresh(
         published = _published(doc)
         if published is not None and published > now - event_store.ARTICLE_TTL:
             dated[doc["_id"]] = (doc, published)
-    known = event_store.stored_ids(userspace, sorted(dated))
+    known = event_store.stored_ids(sorted(dated))
     if known is None:
         return None
     return [pair for doc_id, pair in dated.items() if doc_id not in known]
@@ -208,16 +200,14 @@ def _article(
     )
 
 
-def _new_articles(
-    userspace: str, docs: list[Mapping], now: datetime
-) -> Optional[list[Article]]:
+def _new_articles(docs: list[Mapping], now: datetime) -> Optional[list[Article]]:
     """The articles of ``docs`` to group now, or None when that is unknown.
 
     Left out: an article the store has already (the feed shows an article
     again each time it is written to), one too old to link, one without
     text, and one that could not be embedded.
     """
-    fresh = _fresh(userspace, docs, now)
+    fresh = _fresh(docs, now)
     if fresh is None:
         return None
     # No text to compare by: nothing to group, nothing to wait for.
@@ -228,7 +218,7 @@ def _new_articles(
     ]
     if not fresh:
         return []
-    weights = current_weights(userspace, now)
+    weights = current_weights(now)
     if weights is None:
         return None
     articles = [
@@ -239,40 +229,43 @@ def _new_articles(
     if articles:
         return articles
     if model_failed():
-        raise ModelUnavailable(f"{len(fresh)} article(s) of {userspace}")
+        raise ModelUnavailable(f"{len(fresh)} article(s)")
     # Not one could be embedded, though the model is there. Try again later
     # instead of passing the articles over.
     return None
 
 
-def group_userspace(userspace: str, docs: list[Mapping], now: datetime) -> bool:
-    """Group the new articles of one userspace; False when to try again.
+def group_articles(docs: Iterable[Mapping], now: Optional[datetime] = None) -> bool:
+    """Group the new articles among changed documents; False when to try again.
 
     Before a new article is stored it is put on the waiting list. From then
     on it is grouped again by every run until a run completes, whatever
     fails in between, so a round that is given up or passed over loses
     nothing: the store shows the article as known, and the list as not done.
     """
-    new = _new_articles(userspace, docs, now)
+    now = now or datetime.now(timezone.utc)
+    articles = [doc for doc in docs if isinstance(doc, Mapping) and _is_article(doc)]
+    if not articles:
+        return True
+    new = _new_articles(articles, now)
     if new is None:
         return False
-    with event_store.grouping_lock(userspace) as held:
+    with event_store.grouping_lock() as held:
         if not held:
-            logger.warning("The grouping of %s is held by another run", userspace)
+            logger.warning("The grouping is held by another run")
             return False
         try:
-            outcome = _group(userspace, new, now)
+            outcome = _group(new, now)
         except Exception as exc:
-            logger.warning("Could not group the articles of %s: %s", userspace, exc)
+            logger.warning("Could not group the articles: %s", exc)
             return False
     if outcome is None:
         return True
     if outcome.written:
         _invalidate_stream_cache()
     logger.info(
-        "Grouped %s new article(s) of %s: %s Issue write(s), %s merged, %s waiting",
+        "Grouped %s new article(s): %s Issue write(s), %s merged, %s waiting",
         len(new),
-        userspace,
         outcome.written,
         len(outcome.merged),
         len(outcome.waiting),
@@ -280,50 +273,35 @@ def group_userspace(userspace: str, docs: list[Mapping], now: datetime) -> bool:
     return True
 
 
-def _group(
-    userspace: str, new: list[Article], now: datetime
-) -> Optional[event_issues.Outcome]:
+def _group(new: list[Article], now: datetime) -> Optional[event_issues.Outcome]:
     """One run under the lock; None when there was nothing to group.
 
     Raises when Redis or CouchDB fails: a read that failed must not be taken
     for an empty answer, which would make Issues a second time.
     """
-    waiting = event_store.load_waiting(userspace, strict=True)
+    waiting = event_store.load_waiting(strict=True)
     again = waiting | {article.id for article in new}
     if not again:
         return None
     if new:
-        if not event_store.save_waiting(userspace, again):
+        if not event_store.save_waiting(again):
             raise event_store.StoreUnavailable("the waiting list was not saved")
         for article in new:
-            if not event_store.save_article(userspace, article, now):
+            if not event_store.save_article(article, now):
                 raise event_store.StoreUnavailable(f"{article.id} was not stored")
-    issues = event_issues.CouchIssues().find(userspace, now - event_store.ARTICLE_TTL)
+    issues = event_issues.CouchIssues().find(now - event_store.ARTICLE_TTL)
     # The new articles are read back with the rest, so what is grouped is
     # what the next run will read.
-    window = event_store.load_window(userspace, now, strict=True)
+    window = event_store.load_window(now, strict=True)
     groups = event_issues.load_groups(window, issues, again)
     groups.add([article for article in window if article.id in again])
     outcome = event_issues.sync(
-        userspace, groups, issues, _sources, event_issues.CouchIssues(), now
+        groups, issues, _sources, event_issues.CouchIssues(), now
     )
     # If this fails the longer list stays, and its articles are only grouped
     # once more than needed.
-    event_store.save_waiting(userspace, outcome.waiting)
+    event_store.save_waiting(outcome.waiting)
     return outcome
-
-
-def group_articles(docs: Iterable[Mapping], now: Optional[datetime] = None) -> bool:
-    """Group the new articles among changed documents; False when to try again."""
-    now = now or datetime.now(timezone.utc)
-    by_userspace: dict[str, list[Mapping]] = {}
-    for doc in docs:
-        if isinstance(doc, Mapping) and _is_article(doc) and _userspace(doc):
-            by_userspace.setdefault(_userspace(doc), []).append(doc)
-    done = True
-    for userspace, articles in sorted(by_userspace.items()):
-        done = group_userspace(userspace, articles, now) and done
-    return done
 
 
 def _stored_seq(body: object) -> Optional[str]:

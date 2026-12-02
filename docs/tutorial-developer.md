@@ -198,15 +198,14 @@ moirai/
 ### Data Model
 
 ```
-Userspace (UUID-scoped)
-  └─ Feeds (RSS feeds)
-      └─ Articles (ingested feed items)
-          └─ Annotations (AI-generated metadata)
-          └─ Issues/Events (AI-grouped articles)
-              └─ Trends (patterns across events)
+Feeds (RSS feeds)
+  └─ Articles (ingested feed items)
+      └─ Annotations (AI-generated metadata)
+      └─ Issues/Events (AI-grouped articles)
+          └─ Trends (patterns across events)
 ```
 
-Every document in CouchDB includes `userspace` for isolation.
+An instance is one shared space (#438): no document carries a userspace, and access is by role (admin, logged-in user, public read).
 
 ### Request Flow: Article → Event → Trend
 
@@ -286,15 +285,10 @@ from api.validation import CustomRequest, CustomResponse
 def custom_endpoint():
     try:
         req = CustomRequest(**request.json)
-        userspace = request.headers.get("X-Userspace")
-
-        # Query CouchDB with userspace isolation
         results = query_couchdb(
             "articles",
-            selector={
-                "userspace": userspace,
-                "title": {"$regex": req.filter_term}
-            }
+            selector={"title": {"$regex": req.filter_term}},
+            limit=100,
         )
 
         response = CustomResponse(
@@ -326,17 +320,12 @@ from mcp_service.core import mcp
 from api.db import query_couchdb
 
 @mcp.tool()
-def count_articles_by_topic(userspace: str, topic: str) -> dict:
-    """Count articles matching a topic in the given userspace."""
-    if not is_valid_uuid(userspace):
-        raise ValueError(f"Invalid userspace: {userspace}")
-
+def count_articles_by_topic(topic: str) -> dict:
+    """Count articles matching a topic."""
     articles = query_couchdb(
         "articles",
-        selector={
-            "userspace": userspace,
-            "annotations.topics": {"$elemMatch": {"$regex": topic}}
-        }
+        selector={"annotations.topics": {"$elemMatch": {"$regex": topic}}},
+        limit=1000,
     )
 
     return {
@@ -355,7 +344,6 @@ MCP tools are auto-discovered by MCPServer. No registration needed!
 def my_agent_logic(agent_config, mcp_client, **kwargs):
     result = mcp_client.call_tool(
         "count_articles_by_topic",
-        userspace=agent_config["userspace"],
         topic="AI"
     )
     print(f"Found {result['count']} articles about AI")
@@ -384,7 +372,6 @@ def tag_articles_by_priority(
     if not new_articles:
         return
 
-    userspace = agent_config.get("userspace")
     from api.llm import get_llm_provider
 
     llm = get_llm_provider(llm_config)
@@ -406,7 +393,6 @@ Response format: {{priority: "HIGH"}}
         article["priority_tag"] = priority
         mcp_client.call_tool(
             "update_article",
-            userspace=userspace,
             article_id=article["_id"],
             updates={"priority_tag": priority}
         )
@@ -429,7 +415,6 @@ ALLOWED_LOGIC_MODULES = {
 {
   "_id": "priority-tagger",
   "name": "Article Priority Tagger",
-  "userspace": "default-workspace-uuid",
   "trigger_type": "ON_NEW_ARTICLE",
   "logic_module": "tasks.agent_logic.tag_articles_by_priority",
   "status": "ACTIVE",
@@ -458,7 +443,6 @@ def test_tag_articles_by_priority(mock_get_llm):
     mock_get_llm.return_value = mock_llm
 
     agent_config = {
-        "userspace": "test-uuid",
         "logic_module": "tasks.agent_logic.tag_articles_by_priority"
     }
 
@@ -502,27 +486,20 @@ pytest --cov=tasks --cov=api
 
 ## Part 5: Key Patterns & Guidelines
 
-### Pattern 1: Userspace Isolation
+### Pattern 1: Access by Role, Bounded Reads
 
-**Every query must filter by userspace:**
+There is no userspace to filter by (#438). Check the role (`@admin_required` for what is deployment-wide) or the owner (a user's conversations and agents), and bound every read of a large database:
 
 ```python
-# ✅ CORRECT
+# ✅ CORRECT: the filter runs in CouchDB, with a limit
 articles = query_couchdb(
     "articles",
-    selector={
-        "userspace": userspace,  # REQUIRED
-        "title": {"$regex": search_term}
-    }
+    selector={"title": {"$regex": search_term}},
+    limit=100,
 )
 
-# ❌ WRONG - would leak data across users
-articles = query_couchdb(
-    "articles",
-    selector={
-        "title": {"$regex": search_term}  # Missing userspace!
-    }
-)
+# ❌ WRONG: reads the whole articles database
+articles = fetch_from_couchdb("articles")
 ```
 
 ### Pattern 2: Conflict-Safe CouchDB Updates
@@ -676,7 +653,7 @@ def test_with_llm(mock_llm_provider):
 
 ```python
 # Type hints on all functions
-def create_issue(userspace: str, title: str, articles: list[dict]) -> dict:
+def create_issue(title: str, articles: list[dict]) -> dict:
     pass
 
 # Imports: stdlib → third-party → local
@@ -785,7 +762,7 @@ open http://localhost:5984/_utils
 
 # Query with curl
 curl -H "Content-Type: application/json" \
-  -d '{"selector": {"userspace": "test-uuid"}}' \
+  -d '{"selector": {"section": "top"}, "limit": 10}' \
   http://localhost:5984/articles/_find
 
 # Check Redis
@@ -819,7 +796,7 @@ docker compose exec redis redis-cli
 - [ ] Tests added/updated
 - [ ] Linting passes
 - [ ] Documentation updated (if needed)
-- [ ] Userspace isolation verified (if dealing with data)
+- [ ] Access checked: admin-only for deployment-wide changes, owner for a user's own data
 - [ ] No hardcoded credentials or secrets
 - [ ] Backward compatible (or migration included)
 

@@ -32,7 +32,7 @@ The core abstraction is the **Hourglass**: articles are grains of sand (raw sign
 - **Port:** `8090`
 - **Transport:** SSE (Server-Sent Events)
 - **Role:** Exposes tools for LLM agents to interact with the system.
-- **Security:** Every data tool takes a userspace (UUID) and refuses one the caller may not use (#399).
+- **Security:** One shared space (#438): no tool takes a userspace. Any authenticated caller may use the tools; the user tools need an admin (`@admin_required`).
 - **Tools:**
   - `add_feed`, `read_feed`, `list_feeds`, `delete_feed`, `update_feed_category` — feeds
   - `search_articles`, `get_recent_articles` — articles
@@ -74,7 +74,6 @@ An **Issue** is a pattern deduced from the stream of articles. It is defined by 
   "_id": "uuid",
   "title": "The headline/essence of the deduction",
   "description": "text",
-  "userspace": "guid",
   "kind": "event | trend | epic",
   "status": "active | closed",
   "members": [
@@ -125,7 +124,7 @@ UI / API
 
 ## 5. Security
 - **Authentication:** JWT tokens issued by `/api/auth/login`.
-- **Isolation:** All data operations require a `userspace` GUID, preventing data leakage between agent contexts.
+- **Access:** By role. An admin changes what is deployment-wide (users, the `/mcp` routes); a logged-in user reads, and owns their own conversations (by `user_id`) and agents (by owner); public read follows `ALLOW_PUBLIC_READ` and an Issue's `public`.
 - **Input sanitisation:** All text inputs sanitised with `bleach.clean()`.
 - **Rate limiting:** Flask-Limiter (disabled in local dev via `DISABLE_RATE_LIMIT`).
 - **Rate-limit keying:** auth-aware key derivation is used to reduce false throttling when clients are behind shared proxies.

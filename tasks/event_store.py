@@ -11,12 +11,13 @@ itself (``ARTICLE_TTL``) and a missing or failing Redis only means there is
 nothing to compare with: every function then returns empty-handed instead
 of raising.
 
-Keys, per userspace:
-    events:article:<userspace>:<article id>   one article, JSON, with a TTL
-    events:window:<userspace>                 sorted set of article ids by time
-    events:weights:<userspace>                the word weights, JSON
-    events:waiting:<userspace>                ids of articles to group again
-    events:lock:<userspace>                   the one-run-at-a-time lock
+Keys (one shared space since #438; before, each had a userspace after
+``events:``, and those expire by themselves):
+    events:article:<article id>   one article, JSON, with a TTL
+    events:window                 sorted set of article ids by time
+    events:weights                the word weights, JSON
+    events:waiting                ids of articles to group again
+    events:lock                   the one-run-at-a-time lock
 """
 
 from __future__ import annotations
@@ -73,24 +74,14 @@ class StoreUnavailable(RuntimeError):
     """Redis is missing or failing, where a caller asked to be told."""
 
 
-def _article_key(userspace: str, article_id: str) -> str:
-    return f"events:article:{userspace}:{article_id}"
+def _article_key(article_id: str) -> str:
+    return f"events:article:{article_id}"
 
 
-def _window_key(userspace: str) -> str:
-    return f"events:window:{userspace}"
-
-
-def _weights_key(userspace: str) -> str:
-    return f"events:weights:{userspace}"
-
-
-def _waiting_key(userspace: str) -> str:
-    return f"events:waiting:{userspace}"
-
-
-def _lock_key(userspace: str) -> str:
-    return f"events:lock:{userspace}"
+WINDOW_KEY = "events:window"
+WEIGHTS_KEY = "events:weights"
+WAITING_KEY = "events:waiting"
+LOCK_KEY = "events:lock"
 
 
 def pack_embedding(embedding: tuple[float, ...]) -> str:
@@ -142,9 +133,7 @@ def _words(value: object) -> dict[str, float]:
     return value
 
 
-def save_article(
-    userspace: str, article: Article, now: Optional[datetime] = None
-) -> bool:
+def save_article(article: Article, now: Optional[datetime] = None) -> bool:
     """Keep an article for comparison until it can no longer link or merge.
 
     Its lifetime counts from when it was published, not from now: an article
@@ -152,7 +141,7 @@ def save_article(
     to link or merge is not stored at all.
     """
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         return False
     if len(article.embedding) != EMBEDDING_DIMENSIONS:
         logger.warning(
@@ -177,20 +166,18 @@ def save_article(
     )
     try:
         client.set(
-            _article_key(userspace, article.id),
+            _article_key(article.id),
             record,
             ex=min(remaining, int(ARTICLE_TTL.total_seconds())),
         )
-        client.zadd(_window_key(userspace), {article.id: published.timestamp()})
+        client.zadd(WINDOW_KEY, {article.id: published.timestamp()})
         return True
     except Exception as exc:  # Redis being away must not stop ingestion
         logger.warning("Could not store article %s for grouping: %s", article.id, exc)
         return False
 
 
-def load_window(
-    userspace: str, now: Optional[datetime] = None, strict: bool = False
-) -> list[Article]:
+def load_window(now: Optional[datetime] = None, strict: bool = False) -> list[Article]:
     """The stored articles young enough to link or merge, oldest first.
 
     When Redis is missing or failing the answer is empty, as when nothing is
@@ -198,18 +185,18 @@ def load_window(
     caller that would do harm by taking "unknown" for "nothing".
     """
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         if strict:
             raise StoreUnavailable("no Redis to read the stored articles from")
         return []
     now = _utc(now or datetime.now(timezone.utc))
     oldest = (now - ARTICLE_TTL).timestamp()
     try:
-        client.zremrangebyscore(_window_key(userspace), "-inf", f"({oldest}")
-        ids = client.zrangebyscore(_window_key(userspace), oldest, "+inf")
+        client.zremrangebyscore(WINDOW_KEY, "-inf", f"({oldest}")
+        ids = client.zrangebyscore(WINDOW_KEY, oldest, "+inf")
         if not ids:
             return []
-        records = client.mget([_article_key(userspace, i) for i in ids])
+        records = client.mget([_article_key(i) for i in ids])
     except Exception as exc:
         logger.warning("Could not read the articles stored for grouping: %s", exc)
         if strict:
@@ -239,10 +226,10 @@ def load_window(
     if stale:
         # The index has no lifetime of its own; without this it would keep
         # the ids of evicted or damaged records until their scores age out.
-        keys = [_window_key(userspace)]
+        keys = [WINDOW_KEY]
         arguments = []
         for article_id, seen in stale.items():
-            keys.append(_article_key(userspace, article_id))
+            keys.append(_article_key(article_id))
             arguments += [article_id, seen]
         try:
             client.eval(_REMOVE_STALE, len(keys), *keys, *arguments)
@@ -277,29 +264,27 @@ def _weights(data: object) -> WordWeights:
     return WordWeights(total, frequency)
 
 
-def save_weights(
-    userspace: str, weights: WordWeights, fitted_at: Optional[datetime] = None
-) -> bool:
+def save_weights(weights: WordWeights, fitted_at: Optional[datetime] = None) -> bool:
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         return False
     fitted_at = _utc(fitted_at or datetime.now(timezone.utc))
     record = json.dumps({"fitted_at": fitted_at.isoformat(), **weights.to_dict()})
     try:
-        client.set(_weights_key(userspace), record, ex=int(WEIGHTS_TTL.total_seconds()))
+        client.set(WEIGHTS_KEY, record, ex=int(WEIGHTS_TTL.total_seconds()))
         return True
     except Exception as exc:
         logger.warning("Could not store the word weights: %s", exc)
         return False
 
 
-def load_weights(userspace: str) -> Optional[tuple[WordWeights, datetime]]:
+def load_weights() -> Optional[tuple[WordWeights, datetime]]:
     """The stored word weights and when they were fitted, or None."""
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         return None
     try:
-        record = client.get(_weights_key(userspace))
+        record = client.get(WEIGHTS_KEY)
         if record is None:
             return None
         data = json.loads(record)
@@ -309,51 +294,51 @@ def load_weights(userspace: str) -> Optional[tuple[WordWeights, datetime]]:
         return None
 
 
-def stored_ids(userspace: str, article_ids: list[str]) -> Optional[set[str]]:
+def stored_ids(article_ids: list[str]) -> Optional[set[str]]:
     """Which of these articles are in the index already, or None if unknown.
 
     None, and not an empty set, when Redis is missing or failing: a caller
     that took "unknown" for "none of them" would group every article again.
     """
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         return None
     if not article_ids:
         return set()
     try:
-        scores = client.zmscore(_window_key(userspace), article_ids)
+        scores = client.zmscore(WINDOW_KEY, article_ids)
     except Exception as exc:
         logger.warning("Could not ask which articles are stored for grouping: %s", exc)
         return None
     return {i for i, score in zip(article_ids, scores) if score is not None}
 
 
-def save_waiting(userspace: str, article_ids: Iterable[str]) -> bool:
+def save_waiting(article_ids: Iterable[str]) -> bool:
     """Keep the articles of groups that could not be stored as an Issue yet.
 
     ``tasks.event_issues.sync`` reports them, and the next run hands them to
     the grouping again. They replace the ones of the run before.
     """
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         return False
     ids = sorted(set(article_ids))
     try:
         if ids:
             client.set(
-                _waiting_key(userspace),
+                WAITING_KEY,
                 json.dumps(ids),
                 ex=int(ARTICLE_TTL.total_seconds()),
             )
         else:
-            client.delete(_waiting_key(userspace))
+            client.delete(WAITING_KEY)
         return True
     except Exception as exc:
         logger.warning("Could not store the articles that wait for an Issue: %s", exc)
         return False
 
 
-def load_waiting(userspace: str, strict: bool = False) -> set[str]:
+def load_waiting(strict: bool = False) -> set[str]:
     """The articles the last run left waiting; empty when there are none.
 
     Empty also when Redis is missing or failing, unless ``strict``, which
@@ -361,12 +346,12 @@ def load_waiting(userspace: str, strict: bool = False) -> set[str]:
     must not take "unknown" for "none".
     """
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         if strict:
             raise StoreUnavailable("no Redis to read the waiting articles from")
         return set()
     try:
-        record = client.get(_waiting_key(userspace))
+        record = client.get(WAITING_KEY)
     except Exception as exc:
         logger.warning("Could not read the articles that wait for an Issue: %s", exc)
         if strict:
@@ -382,8 +367,8 @@ def load_waiting(userspace: str, strict: bool = False) -> set[str]:
 
 
 @contextmanager
-def grouping_lock(userspace: str) -> Iterator[bool]:
-    """Hold the one-run-at-a-time lock of a userspace; yields whether held.
+def grouping_lock() -> Iterator[bool]:
+    """Hold the one-run-at-a-time lock; yields whether held.
 
     A run of the grouping reads the groups, adds articles and writes Issues
     (``tasks.event_issues``), and two runs at once would each make an Issue
@@ -392,14 +377,12 @@ def grouping_lock(userspace: str) -> Iterator[bool]:
     grouping for good; a run must be well within that.
     """
     client = get_redis_client()
-    if client is None or not userspace:
+    if client is None:
         yield False
         return
     lock = None
     try:
-        lock = client.lock(
-            _lock_key(userspace), timeout=LOCK_SECONDS, blocking_timeout=LOCK_WAIT
-        )
+        lock = client.lock(LOCK_KEY, timeout=LOCK_SECONDS, blocking_timeout=LOCK_WAIT)
         held = bool(lock.acquire())
     except Exception as exc:
         logger.warning("Could not take the grouping lock: %s", exc)

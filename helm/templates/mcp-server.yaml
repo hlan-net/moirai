@@ -101,7 +101,6 @@ spec:
             - name: OPEN_WEBUI_ENDPOINT
               value: {{ .Values.openWebui.endpoint | quote }}
             {{- include "moirai.llmEnv" . | nindent 12 }}
-            {{- include "moirai.userspaceEnv" . | nindent 12 }}
             {{- include "moirai.blueskyEnv" . | nindent 12 }}
             - name: COUCHDB_USER
               valueFrom:

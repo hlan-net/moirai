@@ -11,7 +11,7 @@ from api.db import query_couchdb, update_couchdb_doc_safe
 from api.db_config import get_couchdb_uri
 from api.validation import ALLOWED_LOGIC_MODULES, AgentStatus, AgentTriggerType
 from api.llm.catalog import PURPOSE_EVENT_SYNTHESIS, catalog_entry
-from api.userspace_ops import resolve_llm_config
+from api.llm.catalog import resolve_llm_config
 from tasks.sections import is_section_rewrite
 from tasks.session_logger import (
     SessionLogger,

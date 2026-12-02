@@ -27,7 +27,7 @@ Documents about the removed views are in [`docs/archive/`](docs/archive/). They 
 
 These are in `CLAUDE.md` with their details; they are repeated here because breaking them loses data or opens access.
 
-- **Userspace.** Every MCP tool and API query is scoped to a userspace (UUID). MCP tools resolve and validate it with `resolve_userspace()` and `validate_userspace()`.
+- **One shared space.** There is no userspace (#438): no MCP tool or REST route takes or filters by one. Access is by role: an admin changes what is deployment-wide (`@admin_required`), a logged-in user reads and owns their own conversations and agents.
 - **Authentication.** API routes carry an auth decorator from `api/auth.py` and a rate limit.
 - **Input.** Text input is sanitised with `bleach.clean()` and validated with the Pydantic models in `api/validation.py`.
 - **CouchDB updates.** Fetch the latest `_rev` first, or use `update_couchdb_doc_safe()`.
