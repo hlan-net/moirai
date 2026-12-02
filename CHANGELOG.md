@@ -20,7 +20,6 @@ Moirai is one shared space; 1.0 removes the userspace and keeps users and roles.
 - MCP clients: drop the `userspace` argument. One that still sends it keeps working, because the MCP SDK ignores an argument a tool does not take; it no longer chooses anything.
 - What was stored without a userspace, or under another one (#429), is seen by every list and tool again; nothing is rewritten, and the `userspace` field of existing documents stays and is ignored.
 - Event groups (if switched on): the Redis keys of the previous release expire by themselves within six days, and the window starts empty, so articles of the last days are not grouped with new ones. Event Issues made before keep their ids and are found as before.
-- Each instance needs its own CouchDB: nothing keeps the data of two instances apart any more.
 
 ## [v0.13.0] — 2026-12-02
 

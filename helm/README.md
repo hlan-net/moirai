@@ -92,4 +92,4 @@ helm install moirai-release . \
 # Deploy with custom image tags and environment settings as needed
 ```
 
-Each instance needs its own CouchDB and Redis. Since #438 an instance is one shared space with nothing that keeps the data of one instance apart from another's, and the stream never kept articles apart anyway.
+Each instance has its own CouchDB and Redis: the chart installs both with the release, and the services always reach the release's own (`<release>-couchdb`). Nothing in the data keeps two instances apart, so they cannot share a database.
