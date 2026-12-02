@@ -175,15 +175,11 @@ def _invalidate_stream_cache() -> None:
         logger.warning("Could not invalidate the stream cache: %s", exc)
 
 
-def _new_articles(
+def _fresh(
     userspace: str, docs: list[Mapping], now: datetime
-) -> Optional[list[Article]]:
-    """The articles of ``docs`` to group now, or None when that is unknown.
-
-    Left out: an article the store has already (the feed shows an article
-    again each time it is written to), one too old to link, and one that
-    could not be embedded.
-    """
+) -> Optional[list[tuple[Mapping, datetime]]]:
+    """The docs recent enough to link that the store does not have yet, with
+    their time; None when the store could not be read."""
     dated = {}
     for doc in docs:
         published = _published(doc)
@@ -192,42 +188,61 @@ def _new_articles(
     known = event_store.stored_ids(userspace, sorted(dated))
     if known is None:
         return None
-    fresh = [pair for doc_id, pair in dated.items() if doc_id not in known]
+    return [pair for doc_id, pair in dated.items() if doc_id not in known]
+
+
+def _article(
+    doc: Mapping, published: datetime, weights: WordWeights
+) -> Optional[Article]:
+    """The article to group, or None when it could not be embedded."""
+    text = article_text(doc.get("title"), doc.get("summary"))
+    embedding = embed_article(doc.get("title"), doc.get("summary"))
+    if embedding is None:
+        return None
+    return Article(
+        id=doc["_id"],
+        published=published,
+        publisher=publisher(doc.get("link"), doc.get("feed_url")),
+        embedding=embedding,
+        words=weights.vector(text),
+    )
+
+
+def _new_articles(
+    userspace: str, docs: list[Mapping], now: datetime
+) -> Optional[list[Article]]:
+    """The articles of ``docs`` to group now, or None when that is unknown.
+
+    Left out: an article the store has already (the feed shows an article
+    again each time it is written to), one too old to link, one without
+    text, and one that could not be embedded.
+    """
+    fresh = _fresh(userspace, docs, now)
+    if fresh is None:
+        return None
+    # No text to compare by: nothing to group, nothing to wait for.
+    fresh = [
+        (doc, published)
+        for doc, published in fresh
+        if article_text(doc.get("title"), doc.get("summary")) != ". "
+    ]
     if not fresh:
         return []
     weights = current_weights(userspace, now)
     if weights is None:
         return None
-    articles = []
-    tried = False
-    for doc, published in fresh:
-        if article_text(doc.get("title"), doc.get("summary")) == ". ":
-            continue
-        tried = True
-        embedding = embed_article(doc.get("title"), doc.get("summary"))
-        if embedding is None:
-            continue
-        articles.append(
-            Article(
-                id=doc["_id"],
-                published=published,
-                publisher=publisher(doc.get("link"), doc.get("feed_url")),
-                embedding=embedding,
-                words=weights.vector(
-                    article_text(doc.get("title"), doc.get("summary"))
-                ),
-            )
-        )
-    if not articles:
-        if tried and model_failed():
-            raise ModelUnavailable(f"{len(fresh)} article(s) of {userspace}")
-        if not tried:
-            # No text to compare by: nothing to group, nothing to wait for.
-            return []
-        # Not one could be embedded, though the model is there. Try again
-        # later instead of passing the articles over.
-        return None
-    return articles
+    articles = [
+        article
+        for article in (_article(doc, published, weights) for doc, published in fresh)
+        if article is not None
+    ]
+    if articles:
+        return articles
+    if model_failed():
+        raise ModelUnavailable(f"{len(fresh)} article(s) of {userspace}")
+    # Not one could be embedded, though the model is there. Try again later
+    # instead of passing the articles over.
+    return None
 
 
 def group_userspace(userspace: str, docs: list[Mapping], now: datetime) -> bool:
