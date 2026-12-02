@@ -66,11 +66,9 @@ from api.issue_fields import (
     KIND,
     KIND_EVENT,
     MEMBERS,
-    OLD_STATUSES,
     STATUS_ACTIVE,
     TITLE,
     article_member,
-    kind_of,
     new_issue,
 )
 from api.db_constants import (
@@ -786,15 +784,14 @@ def list_issues():
         return response
 
     feed_filter = request.args.get("feed_url")
-    # event, trend, epic; ?longevity= with the old values is read the same.
-    kind = request.args.get(KIND) or request.args.get("longevity")
+    kind = request.args.get(KIND)  # event, trend, epic
     status = request.args.get("status")  # active, closed
 
     selector = {}
     if kind:
-        selector[KIND] = kind_of(kind) or kind
+        selector[KIND] = kind
     if status:
-        selector["status"] = OLD_STATUSES.get(status, status)
+        selector["status"] = status
     # The event grouping makes tens of Events a day (#378); the list is of
     # the Issues somebody made unless the caller asks for the others too.
     if not _wants_automatic_events():
@@ -907,8 +904,6 @@ def delete_issue(issue_id):
 
 
 @api_blueprint.route("/issues/<issue_id>/members", methods=["DELETE"])
-# The path of the previous release (#408), for one release.
-@api_blueprint.route("/issues/<issue_id>/premises", methods=["DELETE"])
 @admin_required
 def remove_issue_member(issue_id):
     """Remove a specific member (an article or a nested issue) from an issue."""
@@ -919,9 +914,6 @@ def remove_issue_member(issue_id):
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404)
-    # Read with the new names even if stored with the old (api/db.py, #408),
-    # so the whole document is written back with the new names.
-
     members = issue.get(MEMBERS)
     if not isinstance(members, list):
         abort(500, description="Failed to update issue")

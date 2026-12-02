@@ -102,10 +102,19 @@ def test_the_api_list_leaves_automatic_events_out(api_query) -> None:
 
 
 def test_the_api_list_filters_in_the_query(api_query) -> None:
-    app.test_client().get("/api/issues?longevity=transient&status=active")
+    app.test_client().get("/api/issues?kind=event&status=active")
 
     assert _issue_selector(api_query) == {
         "$and": [{"kind": "event", "status": "active"}, MADE_BY_SOMEBODY]
+    }
+
+
+def test_the_old_names_of_the_list_filters_are_not_read(api_query) -> None:
+    """``?longevity=`` and ``status=eternal`` went in 1.0 (#408)."""
+    app.test_client().get("/api/issues?longevity=transient&status=eternal")
+
+    assert _issue_selector(api_query) == {
+        "$and": [{"status": "eternal"}, MADE_BY_SOMEBODY]
     }
 
 

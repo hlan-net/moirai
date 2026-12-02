@@ -12,6 +12,11 @@ Notable design decisions and significant changes to the Moirai project, in rever
 ### Stream: the dots of a row are one size
 An annotation dot (priority, sentiment) and a trend's dot were 8 px, an automatic Event's numbered flag 16 px, so a row with both did not line up. In a row every dot is now 16 px, as large as the flag; a flag with a two-digit number still widens into a pill. The dots in the hover popover stay small.
 
+### Issues: only the plain names (#408)
+The old names of the Issue fields were accepted for one release after the rename in v0.13.0; in 1.0 they go. `GET /api/issues` no longer reads `?longevity=` or `status=eternal`, `POST /api/issues` no longer takes `name` or `longevity`, and `DELETE /api/issues/<id>/premises` is gone (use `/members`). The MCP Issue tools no longer translate an old `kind` or `status`, nor a member of type `message` or `link`. No reader renames an Issue on the way any more (`api/db.py`, the MCP tools, the search, the cleanup), and the scheduler no longer renames at each round.
+
+Start-up still renames an Issue stored with the old names (`rename_issue_fields()`), so a deployment that comes to 1.0 from a release before v0.13.0 is renamed before anything reads it. In production after v0.13.0 no Issue had an old name (0 of 218).
+
 ### One shared space: the userspace goes (#438)
 Moirai is one shared space; 1.0 removes the userspace and keeps users and roles. It replaces the backfill planned in #429. In steps:
 

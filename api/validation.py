@@ -12,7 +12,7 @@ import bleach
 import validators
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
-from api.issue_fields import KIND_EVENT, KINDS, kind_of
+from api.issue_fields import KIND_EVENT, KINDS
 
 
 # Enums for AgentConfig
@@ -406,20 +406,6 @@ class IssueCreateRequest(BaseModel):
     public: bool = Field(
         False, description="Whether this issue is visible on the public Mythology page"
     )
-
-    @model_validator(mode="before")
-    @classmethod
-    def accept_old_names(cls, data: Any) -> Any:
-        """``name`` and ``longevity`` as the previous release took them (#408)."""
-        if not isinstance(data, dict):
-            return data
-        data = dict(data)
-        if "name" in data:
-            data.setdefault("title", data.pop("name"))
-        if "longevity" in data:
-            data.setdefault("kind", kind_of(data["longevity"]) or data["longevity"])
-            data.pop("longevity")
-        return data
 
     @field_validator("title", "description")
     @classmethod

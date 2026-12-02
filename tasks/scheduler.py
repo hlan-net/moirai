@@ -8,7 +8,6 @@ import requests
 
 from api.db_config import get_couchdb_uri
 from .fetch_feed_task import FetchFeedTask
-from .init import rename_issue_fields
 from .scheduler_log import add_scheduler_log
 
 logger = logging.getLogger(__name__)
@@ -154,10 +153,6 @@ def scheduler_loop(initial_interval: int) -> None:
             "Scheduler fetch cycle started.",
             {"interval": str(current_interval)},
         )
-        # An Issue written with the old field names by a pod of the previous
-        # release since the last round (#408); the CronJob gets the same
-        # from init.run() at every start. Never raises.
-        rename_issue_fields()
         result = _process_feeds(feeds_db_url)
         if result.get("error"):
             add_scheduler_log(

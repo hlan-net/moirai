@@ -20,7 +20,6 @@ from api.issue_fields import (
     KIND_TREND,
     MEMBERS,
     STATUS_CLOSED,
-    rename_issue,
 )
 from tasks.event_issues import is_untouched
 
@@ -262,16 +261,13 @@ def run_cleanup():
 
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    # Read with the new names (#408) even if written by a pod of the previous
-    # release since the last rename: what an Issue holds keeps its articles.
-    # Without the Issues nothing is known to be held by one, and every old
+    # What an Issue holds keeps its articles. Without the Issues nothing is known to be held by one, and every old
     # article would be deleted: a run that cannot read them deletes nothing.
     try:
-        stored = get_all_docs("issues")
+        issues = get_all_docs("issues")
     except ReadFailed:
         logger.exception("Cleanup: Issues not read. Nothing deleted this run.")
         return
-    issues = [rename_issue(doc) or doc for doc in stored]
     linked_issue_ids = _collect_linked_issue_ids(issues)
 
     logger.info(

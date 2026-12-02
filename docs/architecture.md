@@ -85,7 +85,7 @@ An **Issue** is a pattern deduced from the stream of articles. It is defined by 
 }
 ```
 
-Until #408 these fields had mythological names: `logos` (title), `premises` (members, an article as type `message`), `longevity` with `transient`, `temporal` and `epic` (kind), `born_at` and `passed_at`, and the status `eternal`. Start-up renames an Issue that still has them.
+Until #408 these fields had mythological names: `logos` (title), `premises` (members, an article as type `message`), `longevity` with `transient`, `temporal` and `epic` (kind), `born_at` and `passed_at`, and the status `eternal`. Start-up renames an Issue that still has them; since 1.0 nothing else reads or accepts them.
 
 **Kind:**
 - `event` — high-frequency burst; appears and fades quickly.

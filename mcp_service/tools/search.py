@@ -8,8 +8,6 @@ from api.issue_fields import (
     KIND,
     MEMBERS,
     TITLE,
-    kind_of,
-    rename_issue,
 )
 from ..responses import (
     success,
@@ -88,8 +86,7 @@ def _search_issues_internal(
     }
 
     if kind:
-        # The values of the previous release are read the same (#408).
-        text_selector[KIND] = kind_of(kind) or kind
+        text_selector[KIND] = kind
 
     selector = text_selector
     if not include_automatic:
@@ -122,8 +119,7 @@ def _search_issues_internal(
         if resp.status_code != 200:
             return internal_error(message=f"Search failed: {resp.text}").to_dict()
 
-        # With the new names even if not yet renamed in the database (#408).
-        docs = [rename_issue(d) or d for d in resp.json().get("docs", [])]
+        docs = resp.json().get("docs", [])
 
         results = []
         for doc in docs:

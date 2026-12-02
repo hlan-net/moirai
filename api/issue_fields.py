@@ -2,12 +2,10 @@
 
 An Issue was written with names from rhetoric and mythology: ``logos`` for
 its title, ``premises`` for what it holds, a member of type ``message`` for
-an article. They are now plain words. ``rename_issue`` rewrites a document
-written with the old names; start-up runs it over the ``issues`` database
-(``tasks/init.py``), and so does every run of the scheduler, which catches an
-Issue that a pod of the previous release wrote during an update. The
-cleanup reads Issues through it too, since what an Issue holds decides which
-articles are kept.
+an article. They are now plain words, and since 1.0 only the plain words are
+read or accepted. ``rename_issue`` remains for start-up (``tasks/init.py``),
+which rewrites any Issue still stored with the old names, so a deployment
+that comes to 1.0 from a release before 0.13 is renamed before it is read.
 """
 
 from datetime import datetime, timezone

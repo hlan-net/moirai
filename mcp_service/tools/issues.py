@@ -11,14 +11,10 @@ from api.issue_fields import (
     KIND_EVENT,
     KINDS,
     MEMBERS,
-    OLD_STATUSES,
     STATUS_ACTIVE,
     STATUS_CLOSED,
     TITLE,
-    kind_of,
     new_issue,
-    rename_issue,
-    renamed_members,
 )
 from ..responses import (
     success,
@@ -35,16 +31,7 @@ INVALID_KIND = "Invalid kind. Use event, trend, or epic."
 
 
 def _get_issue(issue_id: str) -> Optional[dict]:
-    """The Issue with the new field names, even if stored with the old (#408).
-
-    During an update a pod of the previous release may write an Issue that
-    the scheduler has not renamed yet. Read as it is, its members would be
-    missing, so an update would start from none, and its status "eternal"
-    would not count as closed. ``update_doc`` merges into the stored
-    document, so old names left there are renamed by the next start.
-    """
-    doc = get_doc("issues", issue_id)
-    return (rename_issue(doc) or doc) if doc else doc
+    return get_doc("issues", issue_id)
 
 
 def _members_count(doc: dict) -> int:
@@ -77,7 +64,7 @@ def _create_issue_internal(
     if kind not in KINDS:
         return validation_error(INVALID_KIND).to_dict()
 
-    members = renamed_members(members or [])
+    members = list(members or [])
     issue_doc = new_issue(title, description, members, kind)
     issue_doc["public"] = public
 
@@ -123,7 +110,7 @@ def _update_issue_internal(
         current = list(existing.get(MEMBERS) or [])
         existing_ids = {m.get("id") for m in current if isinstance(m, dict)}
         new_count = 0
-        for member in renamed_members(add_members):
+        for member in add_members:
             if member.get("id") not in existing_ids:
                 current.append(member)
                 existing_ids.add(member.get("id"))
@@ -203,10 +190,6 @@ def _list_issues_internal(
     status: Optional[str] = None,
     include_automatic: bool = False,
 ) -> dict:
-    # The values of the previous release are read the same (#408).
-    kind = (kind_of(kind) or kind) if kind else None
-    status = OLD_STATUSES.get(status, status) if status else None
-
     selector = {"type": "issue"}
     if kind:
         selector[KIND] = kind
@@ -243,7 +226,7 @@ def _list_issues_internal(
                 CLOSED_AT: doc.get(CLOSED_AT),
                 "public": doc.get("public", False),
             }
-            for doc in (rename_issue(d) or d for d in res.json().get("docs", []))
+            for doc in res.json().get("docs", [])
         ]
 
         filters_desc = [f"{k}={v}" for k, v in ((KIND, kind), ("status", status)) if v]
