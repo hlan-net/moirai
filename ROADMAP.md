@@ -38,7 +38,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the latest release and the full history.
 
 The production instance is close to what its owner uses every day, so the next goal is **v1.0.0**. Here 1.0 means that the REST API, the MCP tools and the stored data model are stable, and that the instance can be used daily without surprises. The work order:
 
-1. **v0.13.0**: release what is on `main` now, together with the userspace check of the MCP tools (#399).
+1. **v0.13.0**: release what is on `main` now: the userspace check of the MCP tools (#399) and the first part of the 1.0 cleanup (#423–#426).
 2. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches.
 3. **After 1.0**: trends, more MCP tools, sharing, then visible agents and the foundation work below.
 4. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
@@ -47,7 +47,7 @@ The production instance is close to what its owner uses every day, so the next g
 
 ## 🚀 Next up: v0.13.0
 
-**Focus:** Release the work since v0.12.1 and close the userspace gap of the MCP tools before the instance is used more widely.
+**Focus:** Release the work since v0.12.1, close the userspace gap of the MCP tools before the instance is used more widely, and ship the parts of the 1.0 cleanup that are done. The upgrade steps are collected at the top of the CHANGELOG entry.
 
 | Issue | What | Status |
 |---|---|---|
@@ -57,8 +57,10 @@ The production instance is close to what its owner uses every day, so the next g
 | #391 | **The side column scrolls as one area** | On `main` |
 | #378 | **Event groups**: articles about one event from several publishers become an Issue, with a flag and its sources on the Stream page. Released **switched off** (`EVENT_EMBEDDING_ENABLED`) | On `main`, off by default |
 | #408 | **Plain names for the Issue fields** (`title`, `members`, `kind`, `created_at`, `closed_at`, `closed`). The old names are still accepted for this one release | On `main` |
-| #399 | **MCP tools check the userspace**: a tool refuses a userspace the caller may not use, by the rule the REST API already has (`can_access_userspace`: everyone may use the deployment's userspace, others only their owner and admins). The same check for `/api/agents` (all methods), and `POST /api/issues` stores the deployment's userspace instead of the user's own | Open |
-| — | **CHANGELOG** brought up to date (the event groups section predates the flag and the new names) with upgrade notes | Open |
+| #399 | **MCP tools check the userspace**: a tool refuses a userspace the caller may not use, by the rule the REST API already has (`can_access_userspace`: everyone may use the deployment's userspace, others only their owner and admins). The same check for `/api/agents` (all methods), and `POST /api/issues` stores the deployment's userspace instead of the user's own | On `main` |
+| #423–#426 | **First part of the 1.0 cleanup** (#427): dead files and unused requirements, transition code (`namespace`, string responses, `llm_config` of a userspace), every interface marked stable or experimental, the Event and Trend alias tools and the old MCP Issue tool names removed | On `main` |
+| — | **CHANGELOG** brought up to date, with the upgrade steps collected | On `main` |
+| — | **Before the deploy**: back up `userspaces`, check `llm.purposes` and `defaultUserspace` in the production values | Open |
 
 ---
 
