@@ -128,7 +128,7 @@ def _article_doc(member_id: str) -> dict:
 ISSUE_CONTEXT = {"type": "issue", "entity_id": "event-1"}
 
 
-def _read(issue, *, context=ISSUE_CONTEXT, allowed=True, docs=None):
+def _read(issue, *, context=ISSUE_CONTEXT, docs=None):
     with (
         patch("api.chat_routes.fetch_from_couchdb", return_value=issue) as fetch,
         patch(
@@ -137,19 +137,17 @@ def _read(issue, *, context=ISSUE_CONTEXT, allowed=True, docs=None):
                 _article_doc(i) for i in ids if docs is None or i in docs
             ],
         ) as by_ids,
-        patch("api.chat_routes.can_access_userspace", return_value=allowed) as access,
     ):
-        event = chat_routes._event_articles(context, "u1", "user")
-    return event, fetch, by_ids, access
+        event = chat_routes._event_articles(context)
+    return event, fetch, by_ids
 
 
 def test_the_articles_are_read_earliest_first_and_capped() -> None:
     members = [_member(n, f"p{n % 3}.example", 1 + n % 28) for n in range(30)]
 
-    event, fetch, by_ids, access = _read(_event_issue(members))
+    event, fetch, by_ids = _read(_event_issue(members))
 
     fetch.assert_called_once_with("issues", "event-1")
-    access.assert_called_once_with(USERSPACE, "u1", "user")
     (call,) = by_ids.call_args_list
     assert call.args[0] == "articles"
     assert len(call.args[1]) == chat_routes.EVENT_CONTEXT_ARTICLES == 20
@@ -169,19 +167,20 @@ def test_an_article_that_expired_is_left_out() -> None:
 
 
 def test_nothing_is_read_for_an_issue_somebody_made() -> None:
-    event, _, by_ids, _ = _read(_event_issue([_member(1, "a.example", 1)], origin=None))
+    event, _, by_ids = _read(_event_issue([_member(1, "a.example", 1)], origin=None))
 
     assert event is None
     by_ids.assert_not_called()
 
 
-def test_nothing_is_read_for_an_issue_the_user_may_not_read() -> None:
-    event, _, by_ids, _ = _read(
-        _event_issue([_member(1, "a.example", 1)]), allowed=False
-    )
-
-    assert event is None
-    by_ids.assert_not_called()
+def test_the_articles_are_read_whatever_the_stored_userspace() -> None:
+    """One shared space (#438): an Event stored under any userspace, or none."""
+    for userspace in ("33333333-3333-4333-8333-333333333333", None):
+        event, _, by_ids = _read(
+            _event_issue([_member(1, "a.example", 1)], userspace=userspace)
+        )
+        assert event["total"] == 1
+        by_ids.assert_called_once()
 
 
 def test_nothing_is_read_for_another_context_or_a_strange_id() -> None:
@@ -191,7 +190,7 @@ def test_nothing_is_read_for_another_context_or_a_strange_id() -> None:
         {"type": "issue"},
         None,
     ):
-        event, fetch, _, _ = _read(_event_issue([]), context=context)
+        event, fetch, _ = _read(_event_issue([]), context=context)
         assert event is None
         fetch.assert_not_called()
 
@@ -271,8 +270,7 @@ def test_the_chat_route_gives_the_agent_the_event_it_read() -> None:
         )
 
     assert res.status_code == 200
-    articles.assert_called_once()
-    assert articles.call_args.args[1:] == ("u1", "user")
+    articles.assert_called_once_with({"type": "issue", "entity_id": "event-1"})
     assert run.call_args.args[-1] is read
 
 
@@ -291,11 +289,10 @@ def test_a_failed_article_read_raises_instead_of_giving_no_articles() -> None:
             "api.chat_routes.fetch_from_couchdb",
             return_value=_event_issue([_member(1, "a.example", 1)]),
         ),
-        patch("api.chat_routes.can_access_userspace", return_value=True),
         patch("api.chat_routes.fetch_docs_by_ids", side_effect=fail),
         pytest.raises(requests.exceptions.ConnectionError),
     ):
-        chat_routes._event_articles(ISSUE_CONTEXT, "u1", "user")
+        chat_routes._event_articles(ISSUE_CONTEXT)
 
     assert calls == [True]
 
