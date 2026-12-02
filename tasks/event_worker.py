@@ -64,6 +64,14 @@ SEQ_RETRY_SECONDS = 10
 SEQ_DOC = "event_groups_last_seq"
 
 
+class ModelUnavailable(Exception):
+    """This round could not embed its articles because the model is not loaded.
+
+    Raised only by the round that tried, so another failure is not taken for
+    this one: the model's failed state lasts until a load succeeds.
+    """
+
+
 def _published(doc: Mapping) -> Optional[datetime]:
     value = doc.get("published")
     if not isinstance(value, str) or not value:
@@ -191,7 +199,11 @@ def _new_articles(
     if weights is None:
         return None
     articles = []
+    tried = False
     for doc, published in fresh:
+        if article_text(doc.get("title"), doc.get("summary")) == ". ":
+            continue
+        tried = True
         embedding = embed_article(doc.get("title"), doc.get("summary"))
         if embedding is None:
             continue
@@ -207,8 +219,13 @@ def _new_articles(
             )
         )
     if not articles:
-        # Not one could be embedded: the model is not there. Try again later
-        # instead of passing the articles over.
+        if tried and model_failed():
+            raise ModelUnavailable(f"{len(fresh)} article(s) of {userspace}")
+        if not tried:
+            # No text to compare by: nothing to group, nothing to wait for.
+            return []
+        # Not one could be embedded, though the model is there. Try again
+        # later instead of passing the articles over.
         return None
     return articles
 
@@ -402,19 +419,16 @@ class EventGroupWorker(threading.Thread):
         docs = [c["doc"] for c in data.get("results", []) if c.get("doc")]
         try:
             done = group_articles(docs)
+        except ModelUnavailable as exc:
+            # No batch can be grouped without the model, so passing this one
+            # over would only lose it. It stays until a load succeeds.
+            logger.warning("EventGroupWorker: no embedding model, waiting: %s", exc)
+            time.sleep(RETRY_SECONDS)
+            return
         except Exception:
             logger.exception("EventGroupWorker: grouping failed")
             done = False
         if not done:
-            if model_failed():
-                # No batch can be grouped without the model, so passing this
-                # one over would only lose it. It stays until a load succeeds.
-                logger.warning(
-                    "EventGroupWorker: no embedding model, %s change(s) wait",
-                    len(docs),
-                )
-                time.sleep(RETRY_SECONDS)
-                return
             self.attempts += 1
             if self.attempts < MAX_ATTEMPTS:
                 time.sleep(RETRY_SECONDS)

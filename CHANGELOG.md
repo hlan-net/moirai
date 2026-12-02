@@ -28,7 +28,7 @@ This release carries the work since v0.12.1 and the first part of the cleanup be
 Three places read CouchDB or the model and went on as if there were nothing when the read had failed. Found in a review of `main` before this release.
 
 - **Cleanup deleted articles held by Issues.** When the Issues could not be read (an HTTP error, a timeout), the daily cleanup went on with no Issues, and every article older than `ARTICLE_EXPIRATION_DAYS` was deleted, those of an Issue too. It now stops and deletes nothing in that run. In every release so far.
-- **Event groups: a batch was passed over while the model could not be loaded.** A batch was given up after twenty attempts (about 570 s), before a failed load of the model is tried again (600 s). It now waits until the model loads; a batch that fails for another reason is still passed over.
+- **Event groups: a batch was passed over while the model could not be loaded.** A batch was given up after twenty attempts (about 570 s), before a failed load of the model is tried again (600 s). It now waits until the model loads, when that round could not embed its articles because the model was not loaded; a batch that fails for another reason is still passed over, and one whose articles have no text is not waited on.
 - **Event groups: a restart could skip articles.** The worker started from "now" whenever its place in the changes feed could not be read. Only a place that was never saved means that now; any other failure is tried again.
 
 ### 1.0 cleanup: which interfaces are stable, and the alias tools go (#425)

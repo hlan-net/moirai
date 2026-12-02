@@ -243,6 +243,37 @@ def test_without_the_model_the_batch_is_tried_again(world) -> None:
     assert world.redis.sorted == {}
 
 
+def test_a_model_that_failed_to_load_makes_the_round_wait(world) -> None:
+    world.embeddings.clear()
+
+    with (
+        patch("tasks.event_worker.model_failed", return_value=True),
+        pytest.raises(event_worker.ModelUnavailable),
+    ):
+        _arrive(world, _doc("a", "yle.fi", 3))
+    assert world.redis.sorted == {}
+
+
+def test_redis_away_is_not_taken_for_the_model_though_it_failed_before(
+    world,
+) -> None:
+    with (
+        patch("tasks.event_store.get_redis_client", return_value=None),
+        patch("tasks.event_worker.model_failed", return_value=True),
+    ):
+        assert _arrive(world, _doc("a", "yle.fi", 3)) is False
+
+
+def test_articles_without_text_are_passed_over_without_the_model(world) -> None:
+    """Nothing to embed is nothing to group: no wait, and no call that could
+    let the model be tried again."""
+    doc = _doc("a", "yle.fi", 3, title="", summary="")
+
+    with patch("tasks.event_worker.model_failed", return_value=True):
+        assert _arrive(world, doc) is True
+    world.model.assert_not_called()
+
+
 def test_without_redis_the_batch_is_tried_again(world) -> None:
     with patch("tasks.event_store.get_redis_client", return_value=None):
         assert _arrive(world, _doc("a", "yle.fi", 3)) is False
@@ -580,8 +611,10 @@ def test_a_batch_waits_for_as_long_as_the_model_cannot_be_loaded() -> None:
     with (
         patch("tasks.event_worker.requests.get", return_value=_feed([{"doc": {}}])),
         patch.object(worker, "_save_seq") as save,
-        patch("tasks.event_worker.group_articles", return_value=False),
-        patch("tasks.event_worker.model_failed", return_value=True),
+        patch(
+            "tasks.event_worker.group_articles",
+            side_effect=event_worker.ModelUnavailable("1 article(s)"),
+        ),
         patch("tasks.event_worker.time.sleep") as sleep,
     ):
         for _ in range(event_worker.MAX_ATTEMPTS * 3):
@@ -593,6 +626,24 @@ def test_a_batch_waits_for_as_long_as_the_model_cannot_be_loaded() -> None:
     assert waiting == ("now", 0)
     sleep.assert_called_with(event_worker.RETRY_SECONDS)
     assert worker.last_seq == "7-x"
+    save.assert_called_once_with("7-x")
+
+
+def test_another_failure_is_passed_over_though_the_model_failed_before() -> None:
+    """The model's failed state lasts; it must not keep a batch that failed
+    for another reason (Redis away, say) from being passed over."""
+    worker = event_worker.EventGroupWorker()
+
+    with (
+        patch("tasks.event_worker.requests.get", return_value=_feed([{"doc": {}}])),
+        patch.object(worker, "_save_seq") as save,
+        patch("tasks.event_worker.group_articles", return_value=False),
+        patch("tasks.event_worker.model_failed", return_value=True),
+        patch("tasks.event_worker.time.sleep"),
+    ):
+        for _ in range(event_worker.MAX_ATTEMPTS):
+            worker.process_changes()
+
     save.assert_called_once_with("7-x")
 
 
