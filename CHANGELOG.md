@@ -9,6 +9,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 ### Fixed: the Stream page was refused after a few hours (429)
 `GET /api/stream.rss` had no rate limit of its own, so the defaults applied: 50 requests an hour and 200 a day per user or address. The Stream page asks for the stream every two minutes while it is open and again on every section change, so one open tab was answered `429 Too Many Requests` within hours, and a reload then showed an empty stream. The route now has its own limit, 30 a minute, which replaces the defaults. The page's own request is served from the cache.
 
+### Stream: the dots of a row are one size
+An annotation dot (priority, sentiment) and a trend's dot were 8 px, an automatic Event's numbered flag 16 px, so a row with both did not line up. In a row every dot is now 16 px, as large as the flag; a flag with a two-digit number still widens into a pill. The dots in the hover popover stay small.
+
 ### One shared space: the userspace goes (#438)
 Moirai is one shared space; 1.0 removes the userspace and keeps users and roles. It replaces the backfill planned in #429. In steps:
 
