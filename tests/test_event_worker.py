@@ -245,12 +245,14 @@ def test_without_the_model_the_batch_is_tried_again(world) -> None:
 
 def test_a_model_that_failed_to_load_makes_the_round_wait(world) -> None:
     world.embeddings.clear()
+    doc = _doc("a", "yle.fi", 3)
+    world.articles[doc["_id"]] = doc
 
     with (
         patch("tasks.event_worker.model_failed", return_value=True),
         pytest.raises(event_worker.ModelUnavailable),
     ):
-        _arrive(world, _doc("a", "yle.fi", 3))
+        event_worker.group_articles([doc], NOW)
     assert world.redis.sorted == {}
 
 
