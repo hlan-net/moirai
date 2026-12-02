@@ -268,8 +268,8 @@ def run_cleanup():
     # article would be deleted: a run that cannot read them deletes nothing.
     try:
         stored = get_all_docs("issues")
-    except ReadFailed as e:
-        logger.error("Cleanup: Issues not read (%s). Nothing deleted this run.", e)
+    except ReadFailed:
+        logger.exception("Cleanup: Issues not read. Nothing deleted this run.")
         return
     issues = [rename_issue(doc) or doc for doc in stored]
     linked_issue_ids = _collect_linked_issue_ids(issues)
