@@ -10,15 +10,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 This release carries the work since v0.12.1 and the first part of the cleanup before 1.0 (#423–#426). Several interfaces change without a transition period; the entries below have the details.
 
 **Before the deploy**
-- **Back up the `userspaces` database.** At start-up every userspace document loses its `llm_config` block, API keys included (#424). It cannot be undone.
+- **Back up the `userspaces` database.** Every userspace document loses its `llm_config` block, API keys included (#424). It cannot be undone. It happens in `tasks.init.run()`, which the worker runs when it starts and the scheduler at each run, so in a normal deploy within minutes; `python init_db.py` (the API's and MCP server's bootstrap) does not do it.
 - **LLM purposes.** A purpose that came from a userspace's `llm_config` now comes from the model catalog or the environment default. List `annotation`, `chat`, `event_synthesis` and `social_export` in Helm `llm.purposes`, or check that `llm.provider` / `llm.model` serve them (#424).
-- **`defaultUserspace`.** With more than one userspace document and no `DEFAULT_USERSPACE`, no default resolves: users may then use only their own userspaces, and an MCP tool called without a userspace fails (#399, #429). Set `defaultUserspace` in the values if the deployment has more than one.
+- **`defaultUserspace`.** With more than one userspace document and no `DEFAULT_USERSPACE`, no default resolves: users may then use only their own userspaces, and an MCP tool called without a userspace fails (#399). Set `defaultUserspace` in the values (Docker Compose: `DEFAULT_USERSPACE`) if the deployment has more than one. It does not repair data stored without a userspace: feeds added through `POST /api/feeds`, conversations, and articles stored while no default resolved stay as they are. That is #429, after this release.
 - **`mcpServer.command`.** A values file that runs `/app/create_dbs.sh` has to run `python init_db.py` instead (#423).
 
 **What callers have to change**
 - MCP: the Event and Trend tools, `forge_issue`, `measure_issue`, `seal_issue`, `migrate_agent_configs_userspace` and the `longevity` parameter are removed; use the Issue tools with `kind` (#424, #425). A tool refuses a userspace the caller may not use, and the user tools need an admin (#399).
-- REST: `/api/agents` answers 403 for a userspace the caller may not use; the Issue lists show only the caller's userspaces (#399). `POST` and `PATCH /api/userspaces` ignore `llm_config`, and the userspace routes no longer return it (#424). The old Issue names (`?longevity=`, `status=eternal`, `name` and `longevity` on create, `DELETE /api/issues/<id>/premises`) are still accepted in this release and go in 1.0 (#408).
-- Event groups stay off unless `eventGroups.enabled` is set (#378).
+- REST: `/api/agents` answers 403 for a userspace the caller may not use; the Issue lists show the Issues of the caller's userspaces and those stored without a userspace (#399). `POST` and `PATCH /api/userspaces` ignore `llm_config`, and the userspace routes no longer return it (#424). The old Issue names (`?longevity=`, `status=eternal`, `name` and `longevity` on create, `DELETE /api/issues/<id>/premises`) are still accepted in this release and go in 1.0 (#408).
+- Event groups stay off unless switched on: Helm `eventGroups.enabled=true`, Docker Compose `EVENT_EMBEDDING_ENABLED=true` (#378).
 
 **After the deploy**
 - Check that no Issue carries an old field name (the start-up renames them, #408) and that the About page shows v0.13.0.
