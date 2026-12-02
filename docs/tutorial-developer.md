@@ -205,7 +205,7 @@ Feeds (RSS feeds)
           └─ Trends (patterns across events)
 ```
 
-An instance is one shared space (#438): no document carries a userspace, and access is by role (admin, logged-in user, public read).
+An instance is one shared space (#438): nothing new is written with a userspace, and access is by role (admin, logged-in user, public read). Documents written by earlier releases may still carry a `userspace` field; it is kept as it is and ignored, so do not rely on it or on its absence.
 
 ### Request Flow: Article → Event → Trend
 
