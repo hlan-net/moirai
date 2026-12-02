@@ -23,14 +23,13 @@ from .db import (
     store_to_couchdb,
     count_docs,
 )
-from .bluesky_ops import bluesky_uri_to_url, generate_bluesky_post_text, post_to_bluesky
-from .userspace_ops import (
-    can_access_userspace,
-    usable_userspaces,
-    get_default_userspace,
-    get_userspace,
-    resolve_llm_config,
+from .bluesky_ops import (
+    bluesky_credentials,
+    bluesky_uri_to_url,
+    generate_bluesky_post_text,
+    post_to_bluesky,
 )
+from .userspace_ops import resolve_llm_config
 from .llm.aisa import aisa_status
 from .llm import catalog as llm_catalog
 from .llm.catalog import PURPOSE_SOCIAL_EXPORT
@@ -797,7 +796,6 @@ def list_issues():
     # the Issues somebody made unless the caller asks for the others too.
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
-    selector = _only_readable_issues(selector)
 
     # A query, not a read of the whole database: the filter runs in CouchDB,
     # and the design documents of the indexes stay out of the answer. The
@@ -825,9 +823,6 @@ def create_issue():
         validated.title, validated.description, members, validated.kind
     )
     issue_doc["public"] = validated.public
-    # The deployment's userspace, where the lists and the Stream look (#399);
-    # the user's own id only when no default can be resolved.
-    issue_doc["userspace"] = get_default_userspace() or g.user_id
 
     doc_id = store_to_couchdb("issues", issue_doc)
     if not doc_id:
@@ -846,55 +841,11 @@ def get_issue(issue_id):
         return response
 
     issue = fetch_from_couchdb("issues", issue_id)
-    # An issue of a userspace the caller may not use is reported as missing.
-    if not issue or not _may_read_issue(issue):
+    if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
     if request.args.get("expand") == "issues":
         issue["nested_issues"] = _nested_issue_summaries(issue)
     return jsonify(issue)
-
-
-def _may_read_issue(issue: dict) -> bool:
-    """Whether the caller may read this issue, by its userspace.
-
-    Issues of the deployment's default userspace are readable by whoever may
-    read at all. An issue of another (legacy) userspace needs a logged-in
-    caller who owns that userspace or is an admin (``can_access_userspace``).
-    """
-    userspace = _extract_userspace(issue)
-    if not userspace or userspace == get_default_userspace():
-        return True
-    success, _ = verify_jwt_in_request()
-    return success and can_access_userspace(
-        userspace, getattr(g, "user_id", None), getattr(g, "user_role", None)
-    )
-
-
-def _only_readable_issues(selector: dict) -> dict:
-    """The selector, narrowed to the Issues the caller may read (#399).
-
-    The rule of ``_may_read_issue``: an Issue of the deployment's userspace,
-    or of no userspace, for whoever may read at all; another userspace for
-    its owner and admins. The lists showed every userspace while a single
-    Issue was already hidden.
-    """
-    success, _ = verify_jwt_in_request()
-    allowed = usable_userspaces(
-        getattr(g, "user_id", None) if success else None,
-        getattr(g, "user_role", None) if success else None,
-    )
-    if allowed is None:
-        return selector
-    # An Issue without a userspace belongs to none (as `_extract_userspace`).
-    readable = {
-        "$or": [
-            {"userspace": {"$in": allowed}},
-            {"userspace": {"$exists": False}},
-        ]
-    }
-    if not selector:
-        return readable
-    return {"$and": [selector, readable]}
 
 
 # Upper bound on the nested issues one GET /api/issues/<id>?expand=issues resolves.
@@ -924,7 +875,7 @@ def _nested_issue_summaries(issue: dict) -> list[dict]:
     summaries = []
     for held_id in held_ids:
         child = children_by_id.get(held_id)
-        if not child or not _may_read_issue(child):
+        if not child:
             continue
         summaries.append(
             {
@@ -1057,24 +1008,12 @@ def share_issue(issue_id: str):
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
-    userspace_id = _extract_userspace(issue)
-    if not userspace_id:
-        return jsonify({"error": "Issue has no userspace"}), 400
-    # The post goes out with the userspace's Bluesky account (#399).
-    if not can_access_userspace(userspace_id, g.user_id, g.user_role):
-        abort(404, description=ERROR_ISSUE_NOT_FOUND)
-
     try:
         ShareIssueRequest(**request.json)
     except (ValidationError, TypeError) as exc:
         return jsonify({"error": str(exc)}), 400
 
-    userspace_doc = get_userspace(userspace_id)
-    if not userspace_doc:
-        return jsonify({"error": "Userspace not found"}), 400
-
-    bluesky_handle = userspace_doc.get("bluesky_handle")
-    bluesky_app_password = userspace_doc.get("bluesky_app_password")
+    bluesky_handle, bluesky_app_password = bluesky_credentials()
     if not bluesky_handle or not bluesky_app_password:
         return jsonify({"error": "Bluesky credentials not configured"}), 400
 
@@ -1584,7 +1523,6 @@ def search_issues_endpoint():
 
     if not _wants_automatic_events():
         selector = without_automatic_events(selector)
-    selector = _only_readable_issues(selector)
 
     issues = query_couchdb("issues", selector=selector, limit=limit)
 

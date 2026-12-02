@@ -27,7 +27,6 @@ from .auth import jwt_required
 from .db_constants import EVENT_GROUP_ORIGIN
 from .issue_fields import article_member
 from .userspace_ops import (
-    can_access_userspace,
     get_default_userspace,
     resolve_llm_config,
 )
@@ -474,14 +473,8 @@ EVENT_CONTEXT_CHARS = 150
 _ISSUE_ID = re.compile(r"^[A-Za-z0-9\-_]+$")
 
 
-def _event_articles(context, user_id, role):
-    """The articles of the Event of an issue context, read from the database.
-
-    Only for an Event of the grouping, which names its articles by id, so
-    they are read in one request. The Issue is read here, not taken from the
-    request, and only one the user may read gives its articles. None when
-    there is nothing to add.
-    """
+def _event_issue(context) -> dict | None:
+    """The Event of the grouping that an issue context names, or None."""
     if not isinstance(context, dict) or context.get("type") != "issue":
         return None
     issue_id = str(context.get("entity_id") or "")
@@ -490,8 +483,29 @@ def _event_articles(context, user_id, role):
     issue = fetch_from_couchdb("issues", issue_id)
     if not isinstance(issue, dict) or issue.get("origin") != EVENT_GROUP_ORIGIN:
         return None
-    userspace = issue.get("userspace") or ""
-    if not userspace or not can_access_userspace(userspace, user_id, role):
+    return issue
+
+
+def _event_line(member: dict, doc: dict) -> dict:
+    """One article of an Event, as the context shows it."""
+    publisher = member.get("publisher")
+    return {
+        "title": doc.get("title") or "",
+        "summary": doc.get("summary") or "",
+        "publisher": publisher if isinstance(publisher, str) else "",
+        "published": member.get("published") or doc.get("published") or "",
+    }
+
+
+def _event_articles(context):
+    """The articles of the Event of an issue context, read from the database.
+
+    Only for an Event of the grouping, which names its articles by id, so
+    they are read in one request. The Issue is read here, not taken from the
+    request. None when there is nothing to add.
+    """
+    issue = _event_issue(context)
+    if issue is None:
         return None
     members = [
         m
@@ -509,23 +523,11 @@ def _event_articles(context, user_id, role):
         )
         if isinstance(doc, dict) and doc.get("_id")
     }
-    articles = []
-    for member in shown:
-        doc = docs.get(member["id"])
-        if doc is None:
-            continue  # expired meanwhile
-        articles.append(
-            {
-                "title": doc.get("title") or "",
-                "summary": doc.get("summary") or "",
-                "publisher": (
-                    member["publisher"]
-                    if isinstance(member.get("publisher"), str)
-                    else ""
-                ),
-                "published": member.get("published") or doc.get("published") or "",
-            }
-        )
+    articles = [
+        _event_line(member, docs[member["id"]])
+        for member in shown
+        if member["id"] in docs  # one that expired meanwhile is left out
+    ]
     return {
         "articles": articles,
         "total": len(members),
@@ -932,7 +934,7 @@ def chat():
     request_started = time.perf_counter()
 
     try:
-        event = _event_articles(context, g.user_id, getattr(g, "user_role", None))
+        event = _event_articles(context)
     except Exception as e:  # the context is an aid; the chat goes on without it
         logger.warning(f"Could not read the articles of the event: {e}")
         event = None

@@ -4,6 +4,16 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## [Unreleased / In Development]
+
+### One shared space: the userspace goes (#438)
+Moirai is one shared space; 1.0 removes the userspace and keeps users and roles. It replaces the backfill planned in #429. In steps:
+
+- **REST API.** Whoever may read at all reads every Issue, in the lists, the search and by id: the check of #399 by userspace is gone, and an Issue is stored without one. `POST /api/issues/<id>/share` posts with the deployment's Bluesky account, from `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, instead of the account on the Issue's userspace document. The conversation about an automatic Event reads its articles whatever the Event's userspace.
+
+**Upgrade notes** (completed with the last step)
+- If Issues are shared to Bluesky: copy `bluesky_handle` and `bluesky_app_password` from the userspace document into a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` and name it in Helm `bluesky.existingSecret` (Docker Compose: the variables of the same names). Without it, sharing answers that no account is set.
+
 ## [v0.13.0] — 2026-12-02
 
 ### Upgrading to v0.13.0

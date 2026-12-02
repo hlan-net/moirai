@@ -7,11 +7,26 @@ publish_to_bluesky MCP tool.
 """
 
 import logging
+import os
 from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 BLUESKY_MAX_CHARS = 300
+
+
+def bluesky_credentials() -> tuple[str, str]:
+    """The deployment's Bluesky account: BLUESKY_HANDLE and BLUESKY_APP_PASSWORD.
+
+    From the environment (a Secret in Helm), as the LLM keys are since #424;
+    they were on the userspace document before #438. Empty when not set.
+    """
+    return (
+        os.environ.get("BLUESKY_HANDLE", "").strip(),
+        os.environ.get("BLUESKY_APP_PASSWORD", "").strip(),
+    )
+
+
 _OLLAMA_DEFAULT_ENDPOINT = "http://host.docker.internal:11434/v1"
 
 
