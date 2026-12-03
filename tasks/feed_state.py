@@ -316,7 +316,7 @@ def apply_fetch_error(
     interval: timedelta = timedelta(seconds=DEFAULT_INTERVAL_SECONDS),
     cap: timedelta = timedelta(0),
     retry_after: timedelta | None = None,
-) -> bool:
+) -> None:
     """Record a failed fetch: the error, and when to try again (#415).
 
     Each failure in a row doubles the wait (1, 2, 4, ... runs) up to the
@@ -339,12 +339,11 @@ def apply_fetch_error(
     # one, a slow one) must not cut a Retry-After or a longer backoff short.
     pending = parse_time(doc.get("next_fetch_at"))
     if pending is not None and pending > now + wait:
-        return True
+        return
     if wait > timedelta(0):
         doc["next_fetch_at"] = _iso(now + wait)
     else:
         doc.pop("next_fetch_at", None)
-    return True
 
 
 def record_fetch_error(
@@ -354,12 +353,13 @@ def record_fetch_error(
     now = datetime.now(timezone.utc)
     interval = _scheduler_interval()
     cap = backoff_cap()
-    return modify_registry(
-        feed_id,
-        lambda doc: apply_fetch_error(
-            doc, error_message, now, interval, cap, retry_after=retry_after
-        ),
-    )
+
+    def change(doc: dict) -> bool:
+        apply_fetch_error(doc, error_message, now, interval, cap, retry_after)
+        # The error and the time of the fetch always change.
+        return True
+
+    return modify_registry(feed_id, change)
 
 
 # How long a scheduler interval read from the config database is reused, so
