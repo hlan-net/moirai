@@ -154,6 +154,29 @@ def apply_fetch_outcome(
     return True
 
 
+def apply_fetch_success(doc: dict, now: datetime) -> bool:
+    """Record a successful fetch (200 or 304): no error, the times (#416)."""
+    doc.pop("last_fetch_error", None)
+    doc["last_fetch_at"] = _iso(now)
+    doc["last_success_at"] = _iso(now)
+    return True
+
+
+def apply_fetch_error(doc: dict, error_message: str, now: datetime) -> bool:
+    """Record a failed fetch: the error and when it happened."""
+    doc["last_fetch_error"] = error_message
+    doc["last_fetch_at"] = _iso(now)
+    return True
+
+
+def record_fetch_error(feed_id: str, error_message: str) -> bool:
+    """Record a failed fetch on the feed's registry document."""
+    now = datetime.now(timezone.utc)
+    return modify_registry(
+        feed_id, lambda doc: apply_fetch_error(doc, error_message, now)
+    )
+
+
 def _scheduler_interval() -> timedelta:
     """The scheduler's interval: the setting in the config database, else
     ``ITERATION_INTERVAL``, else 10 minutes (the chart's CronJob schedule)."""
@@ -164,7 +187,8 @@ def _scheduler_interval() -> timedelta:
             if seconds > 0:
                 return timedelta(seconds=seconds)
     except (requests.exceptions.RequestException, ValueError, TypeError):
-        pass
+        # No setting to read: the environment or the default below applies.
+        logger.debug("Scheduler interval not read from config", exc_info=True)
     try:
         seconds = int(os.environ.get("ITERATION_INTERVAL", "0"))
     except ValueError:
@@ -213,14 +237,20 @@ def record_fetch_outcome(
     new_articles: int,
     newest_published: str | None = None,
     manual: bool = False,
+    fetched: bool = False,
 ) -> bool:
-    """Record a fetch's outcome on the feed's registry document."""
+    """Record a fetch's outcome on the feed's registry document.
+
+    ``fetched``: the fetch itself is recorded as a success in the same write
+    (a 304, which has nothing else to write).
+    """
     now = datetime.now(timezone.utc)
     interval = _scheduler_interval()
     cap = backoff_cap()
-    return modify_registry(
-        feed_id,
-        lambda doc: apply_fetch_outcome(
+
+    def change(doc: dict) -> bool:
+        succeeded = fetched and apply_fetch_success(doc, now)
+        outcome = apply_fetch_outcome(
             doc,
             new_articles,
             now,
@@ -228,14 +258,30 @@ def record_fetch_outcome(
             cap,
             newest_published=newest_published,
             manual=manual,
-        ),
-    )
+        )
+        return succeeded or outcome
+
+    return modify_registry(feed_id, change)
+
+
+def _docs_of(res: requests.Response) -> list[dict] | None:
+    """The ``docs`` of a ``_find`` answer, or None when it is not one."""
+    if res.status_code != 200:
+        return None
+    try:
+        docs = res.json().get("docs")
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(docs, list) or not all(isinstance(d, dict) for d in docs):
+        return None
+    return docs
 
 
 def _newest_article_time(url: str) -> tuple[bool, datetime | None]:
     """The publication time of the newest stored article of a feed address.
 
-    Returns (answered, time): answered is False when CouchDB did not answer.
+    Returns (answered, time): answered is False when CouchDB did not answer,
+    or answered with something that is not a list of documents.
     """
     try:
         res = requests.post(
@@ -251,13 +297,33 @@ def _newest_article_time(url: str) -> tuple[bool, datetime | None]:
     except requests.exceptions.RequestException as e:
         logger.error("Feed health backfill: article query failed: %s", e)
         return False, None
-    if res.status_code != 200:
+    docs = _docs_of(res)
+    if docs is None:
         logger.error(
             "Feed health backfill: articles/_find answered %s", res.status_code
         )
         return False, None
-    docs = res.json().get("docs", [])
     return True, parse_time(docs[0].get("published")) if docs else None
+
+
+def _backfill_feed(feed: dict) -> bool:
+    """Give one feed its ``last_article_at``; whether it was written."""
+    urls = [feed.get("url"), feed.get("original_url")]
+    newest: datetime | None = None
+    for url in dict.fromkeys(u for u in urls if isinstance(u, str) and u):
+        answered, found = _newest_article_time(url)
+        if not answered:
+            return False
+        if found and (newest is None or found > newest):
+            newest = found
+
+    def change(doc: dict) -> bool:
+        if "last_article_at" in doc:
+            return False
+        doc["last_article_at"] = _iso(newest) if newest else None
+        return True
+
+    return modify_registry(feed["_id"], change)
 
 
 def backfill_last_article_at() -> int:
@@ -267,7 +333,9 @@ def backfill_last_article_at() -> int:
     quiet feed from the start rather than after the next new article. A feed
     with no stored article gets ``None``: none within the time articles are
     kept. Only feeds without the field are read, so a later start does
-    nothing. Never raises; returns the number of feeds written.
+    nothing. Never raises: a feed whose query fails or answers something
+    unexpected is left for the next start. Returns the number of feeds
+    written.
     """
     try:
         res = requests.post(
@@ -279,38 +347,23 @@ def backfill_last_article_at() -> int:
             },
             timeout=10,
         )
-        if res.status_code != 200:
-            logger.error(
-                "Feed health backfill: feeds/_find answered %s", res.status_code
-            )
-            return 0
-        feeds = res.json().get("docs", [])
-    except (requests.exceptions.RequestException, ValueError) as e:
+    except requests.exceptions.RequestException as e:
         logger.error("Feed health backfill: feed query failed: %s", e)
+        return 0
+    feeds = _docs_of(res)
+    if feeds is None:
+        logger.error("Feed health backfill: feeds/_find answered %s", res.status_code)
         return 0
 
     written = 0
     for feed in feeds:
-        newest: datetime | None = None
-        complete = True
-        for url in dict.fromkeys(
-            u for u in (feed.get("url"), feed.get("original_url")) if u
-        ):
-            answered, found = _newest_article_time(url)
-            complete = complete and answered
-            if found and (newest is None or found > newest):
-                newest = found
-        if not complete:
+        if not isinstance(feed.get("_id"), str):
             continue
-
-        def change(doc: dict, newest: datetime | None = newest) -> bool:
-            if "last_article_at" in doc:
-                return False
-            doc["last_article_at"] = _iso(newest) if newest else None
-            return True
-
-        if modify_registry(feed["_id"], change):
-            written += 1
+        try:
+            if _backfill_feed(feed):
+                written += 1
+        except Exception:  # noqa: BLE001 - start-up must go on
+            logger.exception("Feed health backfill failed for %s", feed.get("_id"))
     if written:
         logger.info("Feed health backfill: last_article_at for %d feeds", written)
     return written

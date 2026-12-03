@@ -152,6 +152,8 @@ class EnrichmentWorker(threading.Thread):
             content_doc_id,
             new_articles,
             newest_published.isoformat() if newest_published else None,
+            # A body stored by a manual fetch keeps its reset (#414).
+            manual=bool(content_doc.get("manual")),
         )
 
         # Update feed title in registry if it was missing
