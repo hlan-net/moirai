@@ -308,3 +308,76 @@ def test_a_success_clears_the_error_streak_at_once() -> None:
         put.return_value.status_code = 201
         task.clear_fetch_error()
     assert "error_streak" not in put.call_args.kwargs["json"]
+
+
+# --- overlapping fetches ------------------------------------------------------
+
+
+def test_a_later_error_does_not_cut_a_retry_after_short() -> None:
+    doc: dict = {}
+    apply_fetch_error(doc, "HTTP 429", NOW, TEN_MIN, SIX_H, timedelta(hours=2))
+    deadline = doc["next_fetch_at"]
+    # An overlapping fetch fails with a 500 a minute later: ten-minute backoff.
+    apply_fetch_error(doc, "HTTP 500", NOW + timedelta(minutes=1), TEN_MIN, SIX_H)
+    assert doc["next_fetch_at"] == deadline
+    assert doc["last_fetch_error"] == "HTTP 500"
+    # Also with the backoff switched off.
+    apply_fetch_error(
+        doc, "HTTP 500", NOW + timedelta(minutes=2), TEN_MIN, timedelta(0)
+    )
+    assert doc["next_fetch_at"] == deadline
+
+
+def test_a_longer_new_wait_still_replaces_a_shorter_one() -> None:
+    doc = {"next_fetch_at": (NOW + TEN_MIN).isoformat()}
+    apply_fetch_error(doc, "HTTP 503", NOW, TEN_MIN, SIX_H, timedelta(hours=1))
+    assert _next(doc) == timedelta(hours=1) + DUE_SLACK
+
+
+def test_an_outcome_of_an_older_body_keeps_a_newer_failure() -> None:
+    doc: dict = {}
+    fetched = NOW - timedelta(minutes=5)
+    apply_fetch_error(doc, "HTTP 429", NOW, TEN_MIN, SIX_H, timedelta(hours=2))
+    before = dict(doc)
+    apply_fetch_outcome(
+        doc,
+        3,
+        NOW + timedelta(seconds=30),
+        TEN_MIN,
+        SIX_H,
+        newest_published=(NOW - timedelta(hours=1)).isoformat(),
+        fetched_at=fetched,
+    )
+    # Only the health information moves.
+    assert doc["last_article_at"] == (NOW - timedelta(hours=1)).isoformat()
+    assert {k: v for k, v in doc.items() if k != "last_article_at"} == before
+
+
+def test_an_outcome_after_the_failure_is_recorded() -> None:
+    doc: dict = {}
+    apply_fetch_error(doc, "HTTP 500", NOW, TEN_MIN, SIX_H)
+    apply_fetch_outcome(
+        doc, 1, NOW + TEN_MIN, TEN_MIN, SIX_H, fetched_at=NOW + timedelta(minutes=9)
+    )
+    assert "error_streak" not in doc
+    assert "next_fetch_at" not in doc
+
+
+def test_the_worker_passes_the_bodys_fetch_time() -> None:
+    from tasks.enrichment_worker import EnrichmentWorker
+
+    worker = EnrichmentWorker()
+    content = {
+        "_id": "feed-1",
+        "url": "https://a.example/rss",
+        "body": "<rss/>",
+        "fetched_at": NOW.timestamp(),
+    }
+    with (
+        patch.object(worker, "get_feed_category", return_value=None),
+        patch.object(worker.processor, "process_feed", return_value=("", [])),
+        patch.object(worker, "update_feed_title"),
+        patch("tasks.enrichment_worker.record_fetch_outcome") as outcome,
+    ):
+        worker.process_feed_content(content)
+    assert outcome.call_args.kwargs["fetched_at"] == NOW

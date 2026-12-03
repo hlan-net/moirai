@@ -121,6 +121,7 @@ def apply_fetch_outcome(
     cap: timedelta,
     newest_published: str | None = None,
     manual: bool = False,
+    fetched_at: datetime | None = None,
 ) -> bool:
     """Record one fetch's outcome on a registry document; whether it changed.
 
@@ -129,6 +130,11 @@ def apply_fetch_outcome(
     is the publication time of the newest of them. The fetch succeeded, so
     the error streak of #415 ends; the next fetch is never earlier than the
     server's ``max-age`` or ``<ttl>`` (``server_interval_s``) allows.
+
+    ``fetched_at``: when the body was fetched, for an outcome recorded later
+    (the enrichment worker). When a fetch after it has failed, the outcome is
+    stale: only the newest article time is kept, and the newer failure's
+    streak and wait stay.
     """
     before = dict(doc)
     newest = parse_time(newest_published)
@@ -136,6 +142,8 @@ def apply_fetch_outcome(
         known = parse_time(doc.get("last_article_at"))
         if known is None or newest > known:
             doc["last_article_at"] = _iso(newest)
+    if _failed_since(doc, fetched_at):
+        return doc != before
     doc.pop("error_streak", None)
 
     if new_articles > 0:
@@ -148,6 +156,14 @@ def apply_fetch_outcome(
 
     respect_server_interval(doc, now)
     return doc != before
+
+
+def _failed_since(doc: dict, fetched_at: datetime | None) -> bool:
+    """Whether a fetch after ``fetched_at`` has failed."""
+    if fetched_at is None or not doc.get("last_fetch_error"):
+        return False
+    failed_at = parse_time(doc.get("last_fetch_at"))
+    return failed_at is not None and failed_at > fetched_at
 
 
 def _extend_empty_streak(
@@ -319,6 +335,11 @@ def apply_fetch_error(
         # Strictly: the scheduler fetches up to DUE_SLACK before
         # next_fetch_at, so the slack is added to what the server asked.
         wait = max(wait, min(retry_after, MAX_RETRY_AFTER) + DUE_SLACK)
+    # Never earlier than a wait already set: fetches that overlap (a manual
+    # one, a slow one) must not cut a Retry-After or a longer backoff short.
+    pending = parse_time(doc.get("next_fetch_at"))
+    if pending is not None and pending > now + wait:
+        return True
     if wait > timedelta(0):
         doc["next_fetch_at"] = _iso(now + wait)
     else:
@@ -426,6 +447,7 @@ def record_fetch_outcome(
     manual: bool = False,
     fetched: bool = False,
     server_interval_s: float | None = None,
+    fetched_at: datetime | None = None,
 ) -> bool:
     """Record a fetch's outcome on the feed's registry document.
 
@@ -433,7 +455,7 @@ def record_fetch_outcome(
     (a 304, which has nothing else to write). ``server_interval_s``: the
     server's interval named by this answer (#415; see
     ``store_server_interval``); the enrichment worker leaves it out and the
-    stored one applies.
+    stored one applies. ``fetched_at``: see ``apply_fetch_outcome``.
     """
     now = datetime.now(timezone.utc)
     interval = _scheduler_interval()
@@ -450,6 +472,7 @@ def record_fetch_outcome(
             cap,
             newest_published=newest_published,
             manual=manual,
+            fetched_at=fetched_at,
         )
         return succeeded or interval_changed or outcome
 
