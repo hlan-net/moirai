@@ -8,6 +8,7 @@ import requests
 
 from api.db_config import get_couchdb_uri
 from .fetch_feed_task import FetchFeedTask
+from .init import rename_issue_fields
 from .scheduler_log import add_scheduler_log
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,11 @@ def scheduler_loop(initial_interval: int) -> None:
             "Scheduler fetch cycle started.",
             {"interval": str(current_interval)},
         )
+        # An Issue still stored with the old names (#408): one left by a start
+        # whose rename failed, or written by a pod of a release before 0.13
+        # during an update. The index is empty when there is none, so this is
+        # cheap. Never raises.
+        rename_issue_fields()
         result = _process_feeds(feeds_db_url)
         if result.get("error"):
             add_scheduler_log(

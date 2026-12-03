@@ -8,6 +8,8 @@ from api.issue_fields import (
     CLOSED_AT,
     CREATED_AT,
     KIND,
+    ARTICLE,
+    ISSUE,
     KIND_EVENT,
     KINDS,
     MEMBERS,
@@ -32,6 +34,24 @@ INVALID_KIND = "Invalid kind. Use event, trend, or epic."
 
 def _get_issue(issue_id: str) -> Optional[dict]:
     return get_doc("issues", issue_id)
+
+
+def _invalid_member(members: list) -> Optional[str]:
+    """Why a member cannot be stored, or None if all can.
+
+    A member is ``{"type": "article", "id": <link>}`` or ``{"type": "issue",
+    "id": <issue id>}``. Since 1.0 no reader translates another type, so one
+    would be stored but not seen as held (#408).
+    """
+    for member in members:
+        if not isinstance(member, dict) or member.get("type") not in (ARTICLE, ISSUE):
+            return (
+                f"Invalid member {member!r}: the type must be "
+                f"'{ARTICLE}' or '{ISSUE}'."
+            )
+        if not isinstance(member.get("id"), str) or not member["id"]:
+            return f"Invalid member {member!r}: it needs an id."
+    return None
 
 
 def _members_count(doc: dict) -> int:
@@ -65,6 +85,9 @@ def _create_issue_internal(
         return validation_error(INVALID_KIND).to_dict()
 
     members = list(members or [])
+    invalid = _invalid_member(members)
+    if invalid:
+        return validation_error(invalid).to_dict()
     issue_doc = new_issue(title, description, members, kind)
     issue_doc["public"] = public
 
@@ -90,6 +113,10 @@ def _update_issue_internal(
     description: Optional[str] = None,
     add_members: Optional[list[dict]] = None,
 ) -> dict:
+    invalid = _invalid_member(list(add_members or []))
+    if invalid:
+        return validation_error(invalid).to_dict()
+
     existing = _get_issue(issue_id)
     if not existing:
         return not_found_error("issue", issue_id).to_dict()
