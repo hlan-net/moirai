@@ -36,6 +36,16 @@ const feeds = [
     last_fetch_problem: 'unparseable',
   },
   {
+    // Fetched before #416: no last_success_at, a last_fetch_at without an error.
+    _id: 'older',
+    url: 'https://older.example/rss',
+    title: 'Older',
+    category: 'general',
+    added_at: iso(100 * DAY),
+    last_article_at: iso(3 * 60 * 60 * 1000),
+    last_fetch_at: iso(20 * 60 * 1000),
+  },
+  {
     _id: 'new',
     url: 'https://new.example/rss',
     title: 'New',
@@ -74,6 +84,8 @@ test('each feed shows its last article and last fetch, and the marks', async ({ 
   await expect(row(page, 'Broken')).toContainText('Silent 30+ days')
   await expect(row(page, 'Broken')).toContainText('Last fetch was not a feed')
 
+  await expect(row(page, 'Older')).toContainText('Fetched 20 min ago')
+
   // Added yesterday: not silent yet.
   await expect(row(page, 'New').locator('.health-badge')).toHaveCount(0)
 })
@@ -81,9 +93,9 @@ test('each feed shows its last article and last fetch, and the marks', async ({ 
 test('the list sorts by last article, oldest first', async ({ page }) => {
   await openFeeds(page)
   const names = page.locator('.feed-item .feed-name')
-  await expect(names).toHaveText(['Busy', 'Quiet', 'Broken', 'New'])
+  await expect(names).toHaveText(['Busy', 'Quiet', 'Broken', 'Older', 'New'])
 
   await page.getByLabel('Sort feeds').selectOption('last-article')
 
-  await expect(names).toHaveText(['Quiet', 'New', 'Broken', 'Busy'])
+  await expect(names).toHaveText(['Quiet', 'New', 'Broken', 'Older', 'Busy'])
 })

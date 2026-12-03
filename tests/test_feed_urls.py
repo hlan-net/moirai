@@ -136,3 +136,67 @@ def test_the_mcp_tool_refuses_an_address_that_redirects_to_one() -> None:
     assert result["status"] == "error"
     assert result["error_code"] == "DUPLICATE_RESOURCE"
     store.assert_not_called()
+
+
+def test_an_edit_that_loses_to_another_writer_is_redone(admin_client) -> None:
+    """The fetch task or the worker wrote the feed between the read and the
+    write: the edit is applied again on a fresh read, keeping their fields."""
+    import base64
+
+    first = {
+        "_id": "f1",
+        "_rev": "1",
+        "url": "https://a/",
+        "title": "Old",
+        "category": "general",
+        "empty_streak": 3,
+    }
+    fresh = {
+        "_id": "f1",
+        "_rev": "2",
+        "url": "https://a/",
+        "title": "Old",
+        "category": "general",
+        "empty_streak": 4,
+        "last_article_at": "x",
+    }
+    creds = base64.b64encode(
+        f"{os.environ['ADMIN_USERNAME']}:{os.environ['ADMIN_PASSWORD']}".encode()
+    ).decode()
+    with (
+        patch("api.routes.fetch_from_couchdb", side_effect=[dict(first), dict(fresh)]),
+        patch("api.routes.update_couchdb_doc", side_effect=[False, True]) as write,
+        patch("api.routes.invalidate_feed_mappings_cache"),
+    ):
+        res = admin_client.put(
+            "/api/feeds/f1",
+            json={"title": "New"},
+            headers={"Authorization": f"Basic {creds}"},
+        )
+    assert res.status_code == 200
+    written = write.call_args.args[2]
+    assert written["_rev"] == "2"
+    assert written["title"] == "New"
+    assert written["last_article_at"] == "x"
+    # The edit resets the backoff (#414).
+    assert "empty_streak" not in written
+
+
+def test_an_edit_that_keeps_losing_answers_500(admin_client) -> None:
+    import base64
+
+    doc = {"_id": "f1", "_rev": "1", "url": "https://a/", "category": "general"}
+    creds = base64.b64encode(
+        f"{os.environ['ADMIN_USERNAME']}:{os.environ['ADMIN_PASSWORD']}".encode()
+    ).decode()
+    with (
+        patch("api.routes.fetch_from_couchdb", side_effect=lambda *a: dict(doc)),
+        patch("api.routes.update_couchdb_doc", return_value=False) as write,
+    ):
+        res = admin_client.put(
+            "/api/feeds/f1",
+            json={"title": "New"},
+            headers={"Authorization": f"Basic {creds}"},
+        )
+    assert res.status_code == 500
+    assert write.call_count == 3

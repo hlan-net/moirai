@@ -3,7 +3,14 @@ import { onMounted, ref, computed, watch, nextTick } from 'vue'
 import { getHostname, isValidUrl } from '../utils/formatters'
 import { useAuthStore } from '../stores/auth'
 import { authFetch } from '../utils/authFetch'
-import { SILENT_DAYS, ago, byLastArticle, fetchProblem, isSilent } from '../utils/feedHealth'
+import {
+  SILENT_DAYS,
+  ago,
+  byLastArticle,
+  fetchProblem,
+  isSilent,
+  lastSuccess,
+} from '../utils/feedHealth'
 
 interface Feed {
   _id: string
@@ -725,7 +732,7 @@ const bulkImportFeeds = async () => {
             <span :title="feed.last_article_at ?? undefined"
               >Last article {{ ago(feed.last_article_at) }}</span
             >
-            <span :title="feed.last_success_at">· Fetched {{ ago(feed.last_success_at) }}</span>
+            <span :title="lastSuccess(feed)">· Fetched {{ ago(lastSuccess(feed)) }}</span>
             <span v-if="isSilent(feed)" class="health-badge silent"
               >Silent {{ SILENT_DAYS }}+ days</span
             >

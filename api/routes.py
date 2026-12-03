@@ -357,6 +357,38 @@ def update_feed(feed_id):
     except ValidationError as e:
         abort(400, description=str(e))
 
+    # The fetch task and the enrichment worker write the same document (#414,
+    # #416): a write that loses to one of them is redone on a fresh read.
+    for _ in range(FEED_EDIT_ATTEMPTS):
+        previous_url, category_changed = _apply_feed_edit(feed, validated)
+        if update_couchdb_doc("feeds", feed_id, feed):
+            break
+        feed = fetch_from_couchdb("feeds", feed_id)
+        if not feed:
+            abort(404, description=ERROR_FEED_NOT_FOUND)
+    else:
+        abort(500, description="Failed to update feed")
+
+    invalidate_feed_mappings_cache()
+    if category_changed:
+        # Stored articles carry the URL they were fetched from, so a URL
+        # replaced in this same request is re-filed too.
+        backfill_sections.start_feed_refile(
+            list(
+                dict.fromkeys([feed.get("url"), previous_url, feed.get("original_url")])
+            )
+        )
+    return jsonify(feed)
+
+
+FEED_EDIT_ATTEMPTS = 3
+
+
+def _apply_feed_edit(
+    feed: dict, validated: FeedUpdateRequest
+) -> tuple[str | None, bool]:
+    """Apply an edit to a feed document; the URL it had and whether its
+    section changed."""
     if validated.title is not None:
         feed["title"] = validated.title
 
@@ -366,7 +398,7 @@ def update_feed(feed_id):
         feed["url"] = str(validated.new_url)
 
     # Section/category change (#266). New articles pick it up at ingestion;
-    # existing ones are re-filed in the background below, since the worker's
+    # existing ones are re-filed in the background, since the worker's
     # startup backfill never moves feed-decided articles.
     category_changed = False
     if validated.category is not None:
@@ -376,22 +408,7 @@ def update_feed(feed_id):
 
     # An edit of the feed puts it back in the normal cycle (#414).
     clear_backoff(feed)
-
-    if update_couchdb_doc("feeds", feed_id, feed):
-        invalidate_feed_mappings_cache()
-        if category_changed:
-            # Stored articles carry the URL they were fetched from, so a URL
-            # replaced in this same request is re-filed too.
-            backfill_sections.start_feed_refile(
-                list(
-                    dict.fromkeys(
-                        [feed.get("url"), previous_url, feed.get("original_url")]
-                    )
-                )
-            )
-        return jsonify(feed)
-    else:
-        abort(500, description="Failed to update feed")
+    return previous_url, category_changed
 
 
 @api_blueprint.route("/feeds/refresh", methods=["POST"])
