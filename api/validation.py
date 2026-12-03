@@ -407,6 +407,15 @@ class IssueCreateRequest(BaseModel):
         False, description="Whether this issue is visible on the public Mythology page"
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_old_title(cls, data: Any) -> Any:
+        """``name`` was the old title (#408): refused, not silently dropped
+        next to a ``title``. An old ``longevity`` is still ignored."""
+        if isinstance(data, dict) and "name" in data:
+            raise ValueError("name is no longer accepted: use title")
+        return data
+
     @field_validator("title", "description")
     @classmethod
     def sanitize_text(cls, v: str) -> str:

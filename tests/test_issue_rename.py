@@ -208,6 +208,14 @@ def test_the_old_names_are_refused_when_an_issue_is_created() -> None:
         IssueCreateRequest(
             name="Storm", description="d", article_links=["https://a.example/1"]
         )
+    # Not dropped silently next to a valid title either.
+    with pytest.raises(ValidationError, match="use title"):
+        IssueCreateRequest(
+            title="Storm",
+            name="Storm",
+            description="d",
+            article_links=["https://a.example/1"],
+        )
     made = IssueCreateRequest(
         title="Storm",
         description="d",
