@@ -225,8 +225,8 @@ def modify_registry(
                     "Feed %s: registry write answered %s", feed_id, put.status_code
                 )
                 return False
-        except (requests.exceptions.RequestException, ValueError) as e:
-            logger.error("Feed %s: registry update failed: %s", feed_id, e)
+        except (requests.exceptions.RequestException, ValueError):
+            logger.exception("Feed %s: registry update failed", feed_id)
             return False
     logger.error("Feed %s: registry write conflicted %d times", feed_id, attempts)
     return False
@@ -294,8 +294,8 @@ def _newest_article_time(url: str) -> tuple[bool, datetime | None]:
             },
             timeout=10,
         )
-    except requests.exceptions.RequestException as e:
-        logger.error("Feed health backfill: article query failed: %s", e)
+    except requests.exceptions.RequestException:
+        logger.exception("Feed health backfill: article query failed")
         return False, None
     docs = _docs_of(res)
     if docs is None:
@@ -347,8 +347,8 @@ def backfill_last_article_at() -> int:
             },
             timeout=10,
         )
-    except requests.exceptions.RequestException as e:
-        logger.error("Feed health backfill: feed query failed: %s", e)
+    except requests.exceptions.RequestException:
+        logger.exception("Feed health backfill: feed query failed")
         return 0
     feeds = _docs_of(res)
     if feeds is None:

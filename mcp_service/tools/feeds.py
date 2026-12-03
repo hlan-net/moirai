@@ -18,6 +18,9 @@ from ..responses import (
 
 logger = logging.getLogger(__name__)
 
+# CouchDB's Mango query endpoint, relative to a database.
+FIND_PATH = "/_find"
+
 
 @mcp.tool()
 def add_feed(url: str, title: str, category: str = "general") -> dict:
@@ -114,7 +117,7 @@ def list_feeds() -> dict:
         res = db_request(
             "POST",
             "feeds",
-            path="/_find",
+            path=FIND_PATH,
             json_data={"selector": {"_id": {"$gt": None}}, "limit": 10000},
         )
 
@@ -231,14 +234,14 @@ def _feeds_of(url: str) -> list[dict]:
     res = db_request(
         "POST",
         "feeds",
-        path="/_find",
+        path=FIND_PATH,
         json_data={
             "selector": {"$or": [{"url": url}, {"original_url": url}]},
             "limit": 25,
         },
     )
     if res.status_code != 200:
-        raise FeedLookupFailed(f"feeds/_find answered HTTP {res.status_code}")
+        raise FeedLookupFailed(f"feeds{FIND_PATH} answered HTTP {res.status_code}")
     return res.json().get("docs", [])
 
 
@@ -251,7 +254,7 @@ def _registered_elsewhere(url: str) -> bool:
     res = db_request(
         "POST",
         "feeds",
-        path="/_find",
+        path=FIND_PATH,
         json_data={
             "selector": {"_id": {"$gt": None}},
             "fields": ["url", "original_url"],
@@ -259,7 +262,7 @@ def _registered_elsewhere(url: str) -> bool:
         },
     )
     if res.status_code != 200:
-        raise FeedLookupFailed(f"feeds/_find answered HTTP {res.status_code}")
+        raise FeedLookupFailed(f"feeds{FIND_PATH} answered HTTP {res.status_code}")
     feeds = res.json().get("docs", [])
     if find_registered(feeds, [url]):
         return True
