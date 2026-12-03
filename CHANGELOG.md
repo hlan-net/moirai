@@ -9,6 +9,8 @@ Notable design decisions and significant changes to the Moirai project, in rever
 ### Fixed: the Stream page was refused after a few hours (429)
 `GET /api/stream.rss` had no rate limit of its own, so the defaults applied: 50 requests an hour and 200 a day per user or address. The Stream page asks for the stream every two minutes while it is open and again on every section change, so one open tab was answered `429 Too Many Requests` within hours, and a reload then showed an empty stream. The route now has its own limit, 30 a minute, which replaces the defaults. The page's own request is served from the cache.
 
+The default had the same trap for every other route, so it is now **60 requests a minute** with no hourly or daily cap (#444): the routes a page calls on every load (`/api/auth/config`, `/api/auth/me`, `/api/config`, `/api/llm/catalog`, ...) were also refused after a day of reloads. Sign-in and registration (`POST /api/auth/login`, `/register`, `/login/github`, `/login/google`, `/login/entra`) and `POST /api/chat` keep an hourly cap of their own, 10 a minute and 50 an hour; the daily cap is gone from them too. The UI's files served by the API are not limited. When the stream answers 429 the Stream page now says so above the list and waits as long as `Retry-After` asks before it checks again; any other failed refresh is also said on the page instead of only in the console.
+
 ### Stream: the dots of a row are one size
 An annotation dot (priority, sentiment) and a trend's dot were 8 px, an automatic Event's numbered flag 16 px, so a row with both did not line up. In a row every dot is now 16 px, as large as the flag; a flag with a two-digit number still widens into a pill. The dots in the hover popover stay small.
 

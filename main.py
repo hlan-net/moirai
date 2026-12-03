@@ -78,17 +78,20 @@ app.register_blueprint(approval_blueprint, url_prefix="/api")
 
 
 @app.route("/", methods=["GET"])
+@limiter.exempt
 def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
 @app.route("/ui/<path:path>", methods=["GET"])
+@limiter.exempt
 def serve_ui(path):
     return send_from_directory(app.static_folder, path)
 
 
 # Catch-all route for SPA client-side routing
 @app.route("/<path:path>", methods=["GET"])
+@limiter.exempt
 def catch_all(path):
     if path.startswith("api/") or path.startswith("mcp/"):
         return jsonify({"message": "Not Found"}), 404

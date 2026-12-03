@@ -24,6 +24,7 @@ from .db import (
     query_couchdb,
 )
 from .auth import jwt_required
+from .extensions import CHAT_RATE_LIMIT, limiter
 from .db_constants import EVENT_GROUP_ORIGIN
 from .issue_fields import article_member
 from .llm.catalog import resolve_llm_config
@@ -847,6 +848,7 @@ def list_models():
 
 
 @chat_blueprint.route("/chat", methods=["POST"])
+@limiter.limit(CHAT_RATE_LIMIT)
 @jwt_required
 def chat():
     data = request.json

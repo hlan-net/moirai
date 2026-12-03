@@ -16,12 +16,22 @@ class TestChatRoutesHelpers(unittest.TestCase):
                 "api.llm.factory": MagicMock(),
                 "api.db": MagicMock(),
                 "api.auth": MagicMock(),
+                # The rate limit of POST /api/chat; flask_limiter needs the
+                # real flask.
+                "api.extensions": MagicMock(),
                 "httpx": MagicMock(),
                 "bleach": MagicMock(clean=lambda value, strip=True: value),
                 "bs4": MagicMock(),
             },
         )
         self.modules_patcher.start()
+        # Cleanups run last in, first out, and also when setUp fails: the
+        # stubs go first, then api.chat_routes is reloaded against the real
+        # modules. A stubbed flask left in sys.modules breaks every later
+        # test, and so do the mocks the reload below leaves in the module's
+        # namespace: the views the app serves read their globals from it.
+        self.addCleanup(self._reload_against_real_modules)
+        self.addCleanup(self.modules_patcher.stop)
 
         # Now import the module under test inside the test method or setup
         # We need to reload it if it was already imported, or import it fresh
@@ -37,16 +47,13 @@ class TestChatRoutesHelpers(unittest.TestCase):
         importlib.reload(api.chat_routes)
         self.chat_routes = api.chat_routes
 
-    def tearDown(self):
-        self.modules_patcher.stop()
-        # setUp reloaded api.chat_routes with flask, api.db and api.auth
-        # mocked, which left the mocks in the module's namespace: the views
-        # the app serves read their globals from it, so every later test of a
-        # chat route saw a MagicMock for ``request`` and ``g``. Reload once
-        # more against the real modules.
+    @staticmethod
+    def _reload_against_real_modules() -> None:
         import importlib
 
-        importlib.reload(self.chat_routes)
+        import api.chat_routes
+
+        importlib.reload(api.chat_routes)
 
     def test_convert_to_openai_tools(self):
         mcp_tool = SimpleNamespace(
