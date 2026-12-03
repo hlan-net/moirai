@@ -248,13 +248,22 @@ class FetchFeedTask(threading.Thread):
 
         # Fetch and store favicon if not already present or if URL changed
         if not reg_doc.get("favicon_url") or url_changes:
-            cache = favicon if favicon is not None else {}
-            if "url" not in cache:
-                cache["url"] = fetch_favicon_url(final_url)
-            if cache["url"] and reg_doc.get("favicon_url") != cache["url"]:
-                reg_doc["favicon_url"] = cache["url"]
-                changed = True
+            changed = self._apply_favicon(reg_doc, final_url, favicon) or changed
         return changed
+
+    @staticmethod
+    def _apply_favicon(
+        reg_doc: dict, final_url: str, favicon: dict[str, str | None] | None
+    ) -> bool:
+        """Look up the favicon (once across retries, in ``favicon``) and
+        store it; whether it changed."""
+        cache = favicon if favicon is not None else {}
+        if "url" not in cache:
+            cache["url"] = fetch_favicon_url(final_url)
+        if cache["url"] and reg_doc.get("favicon_url") != cache["url"]:
+            reg_doc["favicon_url"] = cache["url"]
+            return True
+        return False
 
     def _apply_parse_problem(self, reg_doc: dict) -> bool:
         """Record, or clear, what was wrong with the body (#416)."""
