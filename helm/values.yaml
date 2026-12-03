@@ -148,6 +148,11 @@ scheduler:
   schedule: "*/10 * * * *"
   # -- Maximum concurrent feed fetches per scheduler run (SCHEDULER_MAX_WORKERS)
   maxWorkers: 4
+  # -- Longest wait, in hours, of a feed that has brought nothing new
+  # (FEED_BACKOFF_MAX_HOURS, #414). After each empty fetch a feed skips twice
+  # as many runs, up to this; a feed silent for 30 days is checked weekly.
+  # Set on the scheduler and the worker. 0 fetches every feed on every run.
+  feedBackoffMaxHours: 6
   resources:
     requests:
       cpu: 100m

@@ -77,6 +77,8 @@ spec:
             value: {{ .Values.environment | quote }}
           - name: ARTICLE_EXPIRATION_DAYS
             value: {{ .Values.api.articleExpirationDays | quote }}
+          - name: FEED_BACKOFF_MAX_HOURS
+            value: {{ .Values.scheduler.feedBackoffMaxHours | quote }}
           - name: OLLAMA_BASE_URL
             value: {{ .Values.ollama.endpoint | quote }}
           - name: DEFAULT_LLM_PROVIDER

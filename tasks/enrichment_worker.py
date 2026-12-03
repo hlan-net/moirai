@@ -5,6 +5,7 @@ import logging
 from typing import Optional
 from api.db_config import get_couchdb_uri
 from .article_processor import ArticleProcessor
+from .feed_state import parse_time, record_fetch_outcome
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +131,28 @@ class EnrichmentWorker(threading.Thread):
             feed_url, body, feed_category
         )
 
-        # Store each article
+        # Store each article; count the new ones for the feed's backoff and
+        # keep the newest publication time for its health (#414, #416).
+        new_articles = 0
+        newest_published = None
         for article in articles:
-            self.processor.store_article(article)
+            if self.processor.store_article(article) is True:
+                new_articles += 1
+                published = parse_time(article.get("published"))
+                if published and (
+                    newest_published is None or published > newest_published
+                ):
+                    newest_published = published
 
-        logger.info(f"Asynchronously processed {len(articles)} articles for {feed_url}")
+        logger.info(
+            f"Asynchronously processed {len(articles)} articles for {feed_url} "
+            f"({new_articles} new)"
+        )
+        record_fetch_outcome(
+            content_doc_id,
+            new_articles,
+            newest_published.isoformat() if newest_published else None,
+        )
 
         # Update feed title in registry if it was missing
         if feed_title:

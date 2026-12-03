@@ -33,6 +33,8 @@ spec:
                 value: {{ .Values.environment | quote }}
               - name: ARTICLE_EXPIRATION_DAYS
                 value: {{ .Values.api.articleExpirationDays | quote }}
+              - name: FEED_BACKOFF_MAX_HOURS
+                value: {{ .Values.scheduler.feedBackoffMaxHours | quote }}
               {{- if .Values.scheduler.maxWorkers }}
               - name: SCHEDULER_MAX_WORKERS
                 value: {{ .Values.scheduler.maxWorkers | quote }}

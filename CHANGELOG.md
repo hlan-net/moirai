@@ -6,6 +6,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Feeds: quiet feeds are asked less often (#414)
+Every feed was requested on every scheduler run, though only about 6 % of the fetches brought a new article. Now a fetch without a new article makes the feed skip the next run, and each further empty fetch doubles the runs skipped (1, 2, 4, …) up to a cap, 6 hours by default. A feed with no new article for 30 days is checked once a week, in the night between Sunday and Monday (UTC). A new article puts the feed back on every run, and so do a manual fetch (Refresh) and an edit of the feed. A 304 and an unchanged body count as empty; a changed body counts by the articles the enrichment worker finds new in it. A failed fetch neither resets nor extends the wait. The registry document keeps `empty_streak`, `empty_since`, `next_fetch_at` and `last_new_article_at`; a feed without them is fetched on the next run. The scheduler log counts the feeds left alone as `not_due`.
+
+**Upgrade notes**
+- The cap is `FEED_BACKOFF_MAX_HOURS` (Helm `scheduler.feedBackoffMaxHours`, set on the scheduler and the worker); `0` fetches every feed on every run, as before. The length of a skipped run is the scheduler interval from the settings, else `ITERATION_INTERVAL`, else 10 minutes, the chart's schedule.
+
+### Feeds: when a feed last brought an article, and which need a look (#416)
+The feed list in Settings shows, for each feed, when it last brought an article (the publication time of the newest article stored from it) and when a fetch last succeeded. A feed with no article for 30 days is marked *Silent*, and one whose last fetch failed, was not a feed or had no entries is marked with the reason. The list can be sorted by last article, oldest first. The registry document gains `last_article_at`, `last_success_at` and `last_fetch_problem` (`unparseable` or `no_entries`). Start-up gives `last_article_at` to the feeds without it from the newest stored article (`null` when there is none within the time articles are kept), with a new index on the articles' `feed_url` and `published`. Adding a feed that is already registered under another spelling of its address (`http` or `https`, `www.`, a trailing slash, the case of the host) or under the address it redirects to is refused with 409, through `POST /api/feeds` and the MCP tool `add_feed`.
+
 ### Fixed: the Stream page was refused after a few hours (429)
 `GET /api/stream.rss` had no rate limit of its own, so the defaults applied: 50 requests an hour and 200 a day per user or address. The Stream page asks for the stream every two minutes while it is open and again on every section change, so one open tab was answered `429 Too Many Requests` within hours, and a reload then showed an empty stream. The route now has its own limit, 30 a minute, which replaces the defaults. The page's own request is served from the cache.
 

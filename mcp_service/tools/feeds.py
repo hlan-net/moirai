@@ -3,6 +3,7 @@ import logging
 import requests
 from datetime import datetime, timezone
 from scripts import backfill_sections
+from api.feed_urls import find_registered, resolve_feed_url
 from ..core import mcp
 from ..db import db_request, store_doc, get_doc, delete_doc, update_doc
 from ..responses import (
@@ -49,8 +50,9 @@ def add_feed(url: str, title: str, category: str = "general") -> dict:
     }
 
     try:
-        # Registered before, by this tool or by the REST API (other ids).
-        if get_doc("feeds", feed_id) or _feeds_of(url):
+        # Registered before, by this tool or by the REST API (other ids), or
+        # under another spelling of the address or one it redirects to (#416).
+        if get_doc("feeds", feed_id) or _feeds_of(url) or _registered_elsewhere(url):
             return error(
                 error_code=MCPErrorCode.DUPLICATE_RESOURCE,
                 message=f"Feed '{title}' is already registered",
@@ -238,6 +240,30 @@ def _feeds_of(url: str) -> list[dict]:
     if res.status_code != 200:
         raise FeedLookupFailed(f"feeds/_find answered HTTP {res.status_code}")
     return res.json().get("docs", [])
+
+
+def _registered_elsewhere(url: str) -> bool:
+    """Whether the feed is registered under another spelling of ``url``, or
+    under the address ``url`` redirects to.
+
+    Raises FeedLookupFailed when the registry cannot be read.
+    """
+    res = db_request(
+        "POST",
+        "feeds",
+        path="/_find",
+        json_data={
+            "selector": {"_id": {"$gt": None}},
+            "fields": ["url", "original_url"],
+            "limit": 10000,
+        },
+    )
+    if res.status_code != 200:
+        raise FeedLookupFailed(f"feeds/_find answered HTTP {res.status_code}")
+    feeds = res.json().get("docs", [])
+    if find_registered(feeds, [url]):
+        return True
+    return find_registered(feeds, [resolve_feed_url(url)]) is not None
 
 
 def _registered_feed_category(url: str) -> str | None:

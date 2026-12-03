@@ -18,6 +18,7 @@ from api.issue_fields import OLD_NAMES_SELECTOR, rename_issue
 from api.passwords import hash_password
 from .annotator import ANNOTATION_DESIGN_DOC, ANNOTATION_VIEWS
 from .cleanup_task import CleanupTask
+from .feed_state import backfill_last_article_at
 from tenacity import retry, stop_after_delay, wait_fixed, retry_if_exception_type
 
 logger = logging.getLogger(__name__)
@@ -366,6 +367,8 @@ def init_db():
     # Create indexes
     create_index("articles", ["published"], "published-index")
     create_index("articles", ["feed_url"], "feed-url-index")
+    # The newest article of a feed, for its health in the feed list (#416).
+    create_index("articles", ["feed_url", "published"], "feed-url-published-index")
     create_index("articles", ["section", "published"], "section-published-index")
     # Article search reads this index instead of the documents (#387).
     create_index(
@@ -418,6 +421,10 @@ def init_db():
     # The old field names of the Issues to the new (#408), before the view
     # that reads the new names is built.
     rename_issue_fields()
+
+    # When each feed last brought an article (#416), for feeds that have
+    # not recorded it yet.
+    backfill_last_article_at()
     # Which Issues hold an article: what the stream asks for every page (#378).
     ensure_design_doc("issues", ISSUE_MEMBERS_DESIGN_DOC, ISSUE_MEMBERS_VIEWS)
 

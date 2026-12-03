@@ -50,5 +50,6 @@ if __name__ == "__main__":
         f"Scheduler cycle complete. "
         f"total={result.get('total', 0)} "
         f"started={result.get('started', 0)} "
-        f"skipped={result.get('skipped', 0)}"
+        f"skipped={result.get('skipped', 0)} "
+        f"not_due={result.get('not_due', 0)}"
     )
