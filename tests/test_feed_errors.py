@@ -14,6 +14,7 @@ from tasks.feed_state import (  # noqa: E402
     MAX_SERVER_INTERVAL,
     apply_fetch_error,
     apply_fetch_outcome,
+    apply_fetch_success,
     clear_backoff,
     is_due,
     parse_retry_after,
@@ -137,6 +138,10 @@ def test_an_edit_clears_the_error_streak() -> None:
         ("no-store", None, timedelta(0)),
         ("max-age=0", None, timedelta(0)),
         ("no-cache", "20", timedelta(minutes=20)),
+        # Directives with a value are still recognised by name.
+        ('no-cache="Set-Cookie", max-age=3600', None, timedelta(0)),
+        ("max-age=3600, No-Store", None, timedelta(0)),
+        ("MAX-AGE=600", None, timedelta(minutes=10)),
         ("max-age=abc", "x", None),
         ("public", None, None),
         (None, None, None),
@@ -381,3 +386,58 @@ def test_the_worker_passes_the_bodys_fetch_time() -> None:
     ):
         worker.process_feed_content(content)
     assert outcome.call_args.kwargs["fetched_at"] == NOW
+
+
+def test_an_outcome_of_an_older_body_keeps_a_newer_success() -> None:
+    doc: dict = {}
+    fetched = NOW - timedelta(minutes=5)
+    # A newer fetch succeeded and set a wait from the server's max-age.
+    apply_fetch_success(doc, NOW)
+    doc["next_fetch_at"] = (NOW + timedelta(hours=1)).isoformat()
+    before = dict(doc)
+    apply_fetch_outcome(doc, 0, NOW + TEN_MIN, TEN_MIN, SIX_H, fetched_at=fetched)
+    assert doc == before
+
+
+def test_an_older_failure_does_not_replace_a_newer_fetch() -> None:
+    doc: dict = {}
+    apply_fetch_error(doc, "HTTP 503", NOW, TEN_MIN, SIX_H)
+    before = dict(doc)
+    # A failure that happened a minute earlier is written last (a 409 retry).
+    assert not apply_fetch_error(
+        doc, "timeout", NOW - timedelta(minutes=1), TEN_MIN, SIX_H
+    )
+    assert doc == before
+
+
+def test_an_older_success_does_not_clear_a_newer_failure() -> None:
+    doc: dict = {}
+    apply_fetch_error(doc, "HTTP 500", NOW, TEN_MIN, SIX_H)
+    before = dict(doc)
+    assert not apply_fetch_success(doc, NOW - timedelta(minutes=1))
+    assert doc == before
+
+
+def test_a_304_written_after_a_newer_fetch_changes_nothing() -> None:
+    from tasks import feed_state
+
+    later = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    doc = {
+        "_id": "f",
+        "last_fetch_at": later,
+        "last_fetch_error": "HTTP 500",
+        "error_streak": 2,
+        "next_fetch_at": later,
+    }
+    before = dict(doc)
+
+    def fake_modify(feed_id, change):
+        assert change(doc) is False
+        return True
+
+    with (
+        patch("tasks.feed_state.modify_registry", side_effect=fake_modify),
+        patch("tasks.feed_state._scheduler_interval", return_value=TEN_MIN),
+    ):
+        feed_state.record_fetch_outcome("f", 0, fetched=True)
+    assert doc == before

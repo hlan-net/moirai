@@ -132,9 +132,9 @@ def apply_fetch_outcome(
     server's ``max-age`` or ``<ttl>`` (``server_interval_s``) allows.
 
     ``fetched_at``: when the body was fetched, for an outcome recorded later
-    (the enrichment worker). When a fetch after it has failed, the outcome is
-    stale: only the newest article time is kept, and the newer failure's
-    streak and wait stay.
+    (the enrichment worker). When a fetch after it is recorded, succeeded or
+    failed, the outcome is stale: only the newest article time is kept, and
+    the newer fetch's streaks and wait stay.
     """
     before = dict(doc)
     newest = parse_time(newest_published)
@@ -142,7 +142,7 @@ def apply_fetch_outcome(
         known = parse_time(doc.get("last_article_at"))
         if known is None or newest > known:
             doc["last_article_at"] = _iso(newest)
-    if _failed_since(doc, fetched_at):
+    if _fetched_since(doc, fetched_at):
         return doc != before
     doc.pop("error_streak", None)
 
@@ -158,12 +158,13 @@ def apply_fetch_outcome(
     return doc != before
 
 
-def _failed_since(doc: dict, fetched_at: datetime | None) -> bool:
-    """Whether a fetch after ``fetched_at`` has failed."""
-    if fetched_at is None or not doc.get("last_fetch_error"):
+def _fetched_since(doc: dict, moment: datetime | None) -> bool:
+    """Whether the registry records a fetch (a success or a failure) later
+    than ``moment``: what is being recorded is older and must not replace it."""
+    if moment is None:
         return False
-    failed_at = parse_time(doc.get("last_fetch_at"))
-    return failed_at is not None and failed_at > fetched_at
+    recorded = parse_time(doc.get("last_fetch_at"))
+    return recorded is not None and recorded > moment
 
 
 def _extend_empty_streak(
@@ -261,14 +262,16 @@ def _max_age(cache_control: str | None) -> timedelta | None:
     ``no-store`` or ``max-age=0``, None when it names none."""
     if not cache_control:
         return None
-    directives = [d.strip().lower() for d in cache_control.split(",")]
+    directives = {}
+    for directive in cache_control.split(","):
+        name, _, raw = directive.partition("=")
+        # A directive may carry a value, also no-cache="Set-Cookie".
+        directives.setdefault(name.strip().lower(), raw.strip().strip('"'))
     if "no-cache" in directives or "no-store" in directives:
         return timedelta(0)
-    for directive in directives:
-        name, _, raw = directive.partition("=")
-        raw = raw.strip().strip('"')
-        if name.strip() == "max-age" and raw.isdigit():
-            return _bounded_seconds(raw, MAX_SERVER_INTERVAL)
+    raw = directives.get("max-age", "")
+    if raw.isdigit():
+        return _bounded_seconds(raw, MAX_SERVER_INTERVAL)
     return None
 
 
@@ -301,7 +304,10 @@ def server_interval(
 
 def apply_fetch_success(doc: dict, now: datetime) -> bool:
     """Record a successful fetch (200 or 304): no error, the times (#416);
-    the error streak ends (#415)."""
+    the error streak ends (#415). A fetch recorded later is left as it is:
+    an older one that finishes last, or retries a write, does not replace it."""
+    if _fetched_since(doc, now):
+        return False
     doc.pop("last_fetch_error", None)
     doc.pop("error_streak", None)
     doc["last_fetch_at"] = _iso(now)
@@ -316,13 +322,18 @@ def apply_fetch_error(
     interval: timedelta = timedelta(seconds=DEFAULT_INTERVAL_SECONDS),
     cap: timedelta = timedelta(0),
     retry_after: timedelta | None = None,
-) -> None:
-    """Record a failed fetch: the error, and when to try again (#415).
+) -> bool:
+    """Record a failed fetch: the error, and when to try again (#415);
+    whether it changed the document.
 
     Each failure in a row doubles the wait (1, 2, 4, ... runs) up to the
     cap; a ``Retry-After`` of a 429 or 503 is honoured strictly, up to a
     day, also when the cap is zero. The empty streak of #414 is left as it is.
+    A fetch recorded later than ``now`` is left as it is: an older failure
+    that finishes last, or retries its write after a 409, is not the latest.
     """
+    if _fetched_since(doc, now):
+        return False
     doc["last_fetch_error"] = error_message
     doc["last_fetch_at"] = _iso(now)
     streak = int(doc.get("error_streak") or 0) + 1
@@ -339,11 +350,12 @@ def apply_fetch_error(
     # one, a slow one) must not cut a Retry-After or a longer backoff short.
     pending = parse_time(doc.get("next_fetch_at"))
     if pending is not None and pending > now + wait:
-        return
+        return True
     if wait > timedelta(0):
         doc["next_fetch_at"] = _iso(now + wait)
     else:
         doc.pop("next_fetch_at", None)
+    return True
 
 
 def record_fetch_error(
@@ -354,12 +366,12 @@ def record_fetch_error(
     interval = _scheduler_interval()
     cap = backoff_cap()
 
-    def change(doc: dict) -> bool:
-        apply_fetch_error(doc, error_message, now, interval, cap, retry_after)
-        # The error and the time of the fetch always change.
-        return True
-
-    return modify_registry(feed_id, change)
+    return modify_registry(
+        feed_id,
+        lambda doc: apply_fetch_error(
+            doc, error_message, now, interval, cap, retry_after
+        ),
+    )
 
 
 # How long a scheduler interval read from the config database is reused, so
@@ -472,7 +484,8 @@ def record_fetch_outcome(
             cap,
             newest_published=newest_published,
             manual=manual,
-            fetched_at=fetched_at,
+            # A fetch recorded here is as old as now: a later one stays.
+            fetched_at=now if fetched else fetched_at,
         )
         return succeeded or interval_changed or outcome
 
