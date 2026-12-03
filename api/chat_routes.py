@@ -26,7 +26,7 @@ from .db import (
 from .auth import jwt_required
 from .db_constants import EVENT_GROUP_ORIGIN
 from .issue_fields import article_member
-from .userspace_ops import resolve_llm_config
+from .llm.catalog import resolve_llm_config
 from .llm.aisa import aisa_default_model, aisa_status, is_aisa_configured
 from .llm.catalog import PURPOSE_CHAT
 

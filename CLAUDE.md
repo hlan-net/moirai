@@ -10,11 +10,9 @@ Moirai is a GenAI-native press review platform built on the Model Context Protoc
 - **Lachesis** → issues (the act of measurement and meaning-making)
 - **Atropos** → agent execution (the decisive action upon the thread)
 
-**Userspace** is the distaff — the tool that holds the raw material (LLM credentials, data isolation) from which the thread is drawn. Everything meaningful happens within a userspace.
+**Issues are the central unit of meaning.** An issue defines its own evaluation cadence: when it should be re-evaluated, what articles are relevant, and how long it remains active. Articles flow into issues; agents act on issues. Rather than routing every article to every agent, each issue owns its own logic and schedule — making the system issue-centric rather than article-centric.
 
-**Issues are the central unit of meaning.** An issue defines its own evaluation cadence: when it should be re-evaluated, what articles are relevant, and how long it remains active. Articles flow into issues; agents act on issues; userspaces provide the capability. Rather than routing every article to every agent, each issue owns its own logic and schedule — making the system issue-centric rather than article-centric.
-
-AI agents use MCP tools to aggregate RSS feeds, synthesize articles into Issues (Events/Trends), and maintain them — all within isolated userspaces (UUID-scoped). The Vue.js UI is the Stream page (the aggregated article flow, by section), Login and Settings (#375). The earlier views (Dashboard, Lifespan, Chat, Agents, Sessions, Mythology) were removed from the frontend; their backend (issues, chat, agents, MCP tools) remains, and functions return as parts of the Stream page.
+AI agents use MCP tools to aggregate RSS feeds, synthesize articles into Issues (Events/Trends), and maintain them, in one shared space (the userspace was removed in #438; users and roles stay). The Vue.js UI is the Stream page (the aggregated article flow, by section), Login and Settings (#375). The earlier views (Dashboard, Lifespan, Chat, Agents, Sessions, Mythology) were removed from the frontend; their backend (issues, chat, agents, MCP tools) remains, and functions return as parts of the Stream page.
 
 ## Architecture
 
@@ -26,7 +24,7 @@ Three main services:
 
 **Data storage:** CouchDB (databases: `feeds`, `articles`, `issues`/events/trends). Redis for caching (TTL 3600s, invalidated on ingestion/deletion).
 
-**Data model:** Userspace (UUID) → Feeds → Articles → Issues (`kind`: event, trend or epic). An Issue has a `title`, a `description` and `members` (`{type: "article", id: <link>}` or `{type: "issue", id: <issue id>}`), a `status` (`active` or `closed`), `created_at` and `closed_at`. The field names are in `api/issue_fields.py`; the previous release wrote mythological names (`logos`, `premises` of type `message`, `longevity`, `born_at`, `passed_at`, status `eternal`), and start-up renames them (`rename_issue_fields()` in `tasks/init.py`, #408). The Issue tools (`create_issue`, `update_issue`, `close_issue`, `list_issues`, `search_issues`) take a `kind`; the Event and Trend alias tools and the old names `forge_issue`, `measure_issue` and `seal_issue` were removed in #425. Which REST routes and MCP tools are stable in 1.0 and which experimental is in `docs/external-api.md`; an experimental MCP tool is registered with `experimental_tool()` from `mcp_service/core.py`, which puts that first in its description. All MCP tools and API queries must filter by userspace. Issues carry a `public` boolean; `GET /api/mythology` serves public issues without authentication (its page was removed from the UI in #375).
+**Data model:** Feeds → Articles → Issues (`kind`: event, trend or epic). An Issue has a `title`, a `description` and `members` (`{type: "article", id: <link>}` or `{type: "issue", id: <issue id>}`), a `status` (`active` or `closed`), `created_at` and `closed_at`. The field names are in `api/issue_fields.py`; the previous release wrote mythological names (`logos`, `premises` of type `message`, `longevity`, `born_at`, `passed_at`, status `eternal`), and start-up renames them (`rename_issue_fields()` in `tasks/init.py`, #408). The Issue tools (`create_issue`, `update_issue`, `close_issue`, `list_issues`, `search_issues`) take a `kind`; the Event and Trend alias tools and the old names `forge_issue`, `measure_issue` and `seal_issue` were removed in #425. Which REST routes and MCP tools are stable in 1.0 and which experimental is in `docs/external-api.md`; an experimental MCP tool is registered with `experimental_tool()` from `mcp_service/core.py`, which puts that first in its description. Nothing is stored or filtered by userspace (#438); documents written by earlier releases may still carry a `userspace` field, which is ignored. Issues carry a `public` boolean; `GET /api/mythology` serves public issues without authentication (its page was removed from the UI in #375).
 
 ## Build & Run Commands
 
@@ -102,8 +100,8 @@ GitHub Actions (`ci.yml`): `test` (conda env + ruff + pytest + Docker build), `u
 
 ### Security & Auth
 - API routes MUST use `@requires_auth` decorator (`api/auth.py`). Public read mode available via `ALLOW_PUBLIC_READ=true`.
-- **Who may use a userspace** (#399): everyone the deployment's default userspace, another one only its owner (a user's own id counts as theirs) and admins (`can_access_userspace()` in `api/userspace_ops.py`; `usable_userspaces()` lists them for a query). REST routes that take or read a userspace check it; lists narrow their selector to those userspaces.
-- MCP tools: take `userspace: str = ""`, resolve it with `resolve_userspace()` (empty → the deployment's default userspace) and check it with `validate_userspace()`, which also refuses a userspace the caller may not use (the caller comes from `AuthMiddleware` through `mcp_service/caller.py`; in-process calls by agents have none and are not restricted). A tool that acts on the whole deployment takes `@admin_required`.
+- **Access is by role** (#438): an admin changes what belongs to the deployment (users, the `/mcp` routes); a logged-in user reads everything and holds their own conversations (`user_id`) and agents (`owner_user_id`); an anonymous reader reads what `ALLOW_PUBLIC_READ` and an Issue's `public` allow.
+- MCP tools take no `userspace` (the SDK drops an argument a tool does not take, so an older client that sends one is not refused). The caller comes from `AuthMiddleware` through `mcp_service/caller.py`; in-process calls by agents have none and are not restricted. A tool that acts on the whole deployment takes `@admin_required`.
 - All text inputs sanitized with `bleach.clean()`. Request validation via Pydantic models in `api/validation.py`.
 - CSRF enabled by default (Flask-WTF); disabled in test mode or via `DISABLE_CSRF=true`.
 
@@ -144,7 +142,7 @@ def _process_changes(self) -> None:
 - State: Pinia stores in `ui/src/stores/`.
 
 ### Adding an MCP Tool
-Define in `mcp_service/tools/` with `@mcp.tool()`. Take an optional `userspace: str = ""`, then `userspace = resolve_userspace(userspace)` and `validate_userspace(userspace)` from `mcp_service/core.py`. MCPServer auto-discovers decorated functions — no registration needed.
+Define in `mcp_service/tools/` with `@mcp.tool()` (or `experimental_tool()` outside the stable 1.0 interface). No `userspace` parameter. MCPServer auto-discovers decorated functions — no registration needed.
 
 ### Adding an API Endpoint
 1. Pydantic model in `api/validation.py` with `bleach.clean()` sanitization.
@@ -154,17 +152,15 @@ Define in `mcp_service/tools/` with `@mcp.tool()`. Take an optional `userspace: 
 The `AgentOrchestrator` runs in the MCP server as a daemon thread:
 - **Leadership:** Uses Redis distributed lock to ensure only one instance (of potentially many) runs agents at a time.
 - **SCHEDULED agents:** Checked every 60s (poll interval). Respects `last_run_at` and `schedule_interval`.
-- **ON_NEW_ARTICLE agents:** Dispatched via `_changes` feed longpoll on `articles` database. Each agent receives only articles from its own `userspace`. Sequence tracking persists across restarts.
+- **ON_NEW_ARTICLE agents:** Dispatched via `_changes` feed longpoll on `articles` database. Each agent receives every new article. Sequence tracking persists across restarts.
 - **Errors:** On exception, agent is marked with `status: ERROR` and logged; `last_run_at` is updated before dispatch so failed runs still count.
-- **LLM config:** Resolved by the orchestrator via `resolve_agent_llm_config()` before dispatch: an agent's `llm_model_config.catalog_entry`, else the model catalog purpose of its logic module (`LOGIC_MODULE_PURPOSES`), else the environment default (`DEFAULT_LLM_PROVIDER`, `MODEL_NAME`). A userspace document carries no LLM configuration. Logic modules receive `llm_config` as a kwarg and must NOT re-resolve it themselves.
+- **LLM config:** Resolved by the orchestrator via `resolve_agent_llm_config()` before dispatch: an agent's `llm_model_config.catalog_entry`, else the model catalog purpose of its logic module (`LOGIC_MODULE_PURPOSES`), else the environment default (`DEFAULT_LLM_PROVIDER`, `MODEL_NAME`). Logic modules receive `llm_config` as a kwarg and must NOT re-resolve it themselves.
 
 ### Agentic Philosophy
 
-**Agent = triggered activity with context.** An agent is defined by what triggers it (schedule or new articles), what context it operates on (an issue, a userspace), and what LLM capability it has access to (from the userspace). The agent is a bridge between an issue's evaluation cadence and the userspace's LLM capability.
+**Agent = triggered activity with context.** An agent is defined by what triggers it (schedule or new articles), what context it operates on (an issue), and what LLM capability it has access to (from the model catalog). The agent is a bridge between an issue's evaluation cadence and the deployment's LLM capability.
 
 **Issue-centric cadence.** Each issue should define its own evaluation rhythm rather than being passively updated whenever any article arrives. The issue knows what it is tracking; the agent attached to it decides when and how to re-evaluate. This keeps logic close to meaning rather than scattering it across article-triggered callbacks.
-
-**Userspace as capability layer.** The userspace provides two things: LLM credentials (provider, model, API keys) and data isolation (all data is scoped by userspace UUID). It is the distaff — it does not itself produce meaning, but it holds the raw material from which meaning is spun.
 
 ### Adding Agent Logic
 Agent orchestration supports two trigger types: `SCHEDULED` (runs on interval) and `ON_NEW_ARTICLE` (runs when articles arrive).
@@ -173,13 +169,12 @@ Agent orchestration supports two trigger types: `SCHEDULED` (runs on interval) a
    - Signature: `def my_logic(agent_config: dict, mcp_client, new_articles: list[dict] = None, llm_config: dict = None, **kwargs) -> None`
    - All functions must accept `**kwargs` to absorb unused keyword arguments
    - Add function name to `ALLOWED_LOGIC_MODULES` in `api/validation.py` (allowlist for security)
-   - Use `mcp_client.call_tool()` to invoke MCP tools (must pass `userspace` from agent_config)
+   - Use `mcp_client.call_tool()` to invoke MCP tools
    - Call `_call_llm(prompt, llm_config)` for LLM calls — do not instantiate providers directly
 
 2. **Configure agent** via admin UI or API:
    - Set `trigger_type` to `SCHEDULED` (with `schedule_interval` like `"1h"`, `"2d"`) or `ON_NEW_ARTICLE`
    - Set `logic_module` to `"tasks.agent_logic.my_logic"`
-   - `userspace` (UUID) is optional; the API fills in the deployment default
    - Optionally pin a model with `llm_model_config: {"catalog_entry": "<name>"}`; otherwise add the module to `LOGIC_MODULE_PURPOSES` in `tasks/agent_orchestrator.py` so the catalog purpose applies
 
 3. **Testing:**
@@ -190,9 +185,11 @@ Agent orchestration supports two trigger types: `SCHEDULED` (runs on interval) a
 
 Required: `COUCHDB_URI`, `COUCHDB_USER`, `COUCHDB_PASSWORD`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `JWT_SECRET_KEY`, `REDIS_PASSWORD`.
 
-Notable optional: `DEFAULT_USERSPACE` (UUID of the single implicit userspace; defaults to the only document in `userspaces`), `ALLOW_PUBLIC_READ`, `ARTICLE_EXPIRATION_DAYS` (default 30), `MODEL_NAME`, `DEFAULT_LLM_PROVIDER` (ollama/openai/gemini/aisa), `METRICS_PORT` (default 9000), `OTEL_TRACES_EXPORTER` (`none` (default), `console` or `otlp`, with `OTEL_EXPORTER_OTLP_ENDPOINT`), `DISABLE_CSRF`, `DISABLE_RATE_LIMIT`.
+Notable optional: `ALLOW_PUBLIC_READ`, `ARTICLE_EXPIRATION_DAYS` (default 30), `MODEL_NAME`, `DEFAULT_LLM_PROVIDER` (ollama/openai/gemini/aisa), `METRICS_PORT` (default 9000), `OTEL_TRACES_EXPORTER` (`none` (default), `console` or `otlp`, with `OTEL_EXPORTER_OTLP_ENDPOINT`), `DISABLE_CSRF`, `DISABLE_RATE_LIMIT`.
 
-Event groups (#378): `EVENT_EMBEDDING_ENABLED` (default off; the switch of the whole feature: when true the worker's `EventGroupWorker` groups new articles, and only then is the embedding model loaded; Helm: `eventGroups.enabled`, which also gives the worker Redis, a model volume and more memory), `EMBEDDING_MODEL_DIR` (default `/data/models`; the model is downloaded there at first use, so it should be a persistent volume), `EMBEDDING_THREADS` (default 2). The rules live in `tasks/event_groups.py`, the embedding in `tasks/event_embedding.py`; their thresholds belong to that model. `tasks/event_store.py` keeps the articles of the last six days for comparison in Redis (not on the article documents), and `tasks/event_issues.py` keeps a group that several publishers report as an Issue (`kind: event`, `origin: "event_group"`, the grouping's own data under `event`); the Issue is how a group is remembered between runs. The lists of Issues (API and MCP tools) leave these out unless asked with `include_automatic`; a new list should narrow its selector with `without_automatic_events()` from `api/db_constants.py`. `tasks/event_worker.py` wires them together: it listens to the `articles` changes feed (place kept in `config/event_groups_last_seq`, starting from "now"), runs one grouping at a time per userspace under a Redis lock, and never writes to an article document.
+Event groups (#378): `EVENT_EMBEDDING_ENABLED` (default off; the switch of the whole feature: when true the worker's `EventGroupWorker` groups new articles, and only then is the embedding model loaded; Helm: `eventGroups.enabled`, which also gives the worker Redis, a model volume and more memory), `EMBEDDING_MODEL_DIR` (default `/data/models`; the model is downloaded there at first use, so it should be a persistent volume), `EMBEDDING_THREADS` (default 2). The rules live in `tasks/event_groups.py`, the embedding in `tasks/event_embedding.py`; their thresholds belong to that model. `tasks/event_store.py` keeps the articles of the last six days for comparison in Redis (not on the article documents), and `tasks/event_issues.py` keeps a group that several publishers report as an Issue (`kind: event`, `origin: "event_group"`, the grouping's own data under `event`); the Issue is how a group is remembered between runs. The lists of Issues (API and MCP tools) leave these out unless asked with `include_automatic`; a new list should narrow its selector with `without_automatic_events()` from `api/db_constants.py`. `tasks/event_worker.py` wires them together: it listens to the `articles` changes feed (place kept in `config/event_groups_last_seq`, starting from "now"), runs one grouping at a time under a Redis lock, and never writes to an article document.
+
+Bluesky (#438): `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, the deployment's account for sharing an Issue (`POST /api/issues/<id>/share`, `publish_to_bluesky`); Helm `bluesky.existingSecret` names a Secret with those keys. Empty leaves sharing off.
 
 AISA (in-cluster OpenAI-compatible proxy, additive to the direct providers): `AISA_BASE_URL`, `AISA_API_KEY` or `AISA_API_KEY_FILE`, `AISA_MODEL`. The standard Secret contract names `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL` are also accepted. Resolution lives in `api/llm/aisa.py`; the Helm chart maps the AISA Secret with `aisa.enabled=true`. See `docs/llm-configuration.md`.
 

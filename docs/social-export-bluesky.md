@@ -26,7 +26,7 @@ Exporting an Issue involves more than just copying a title. Our agent-powered ge
 - Formats mentions and hashtags for optimal engagement.
 
 ### 3. Security & Credentials
-External credentials (app passwords) are stored with encryption-at-rest. The export service operates on a principle of least privilege, only accessing the specific accounts authorized by the userspace.
+The deployment's account comes from the environment: `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, from the Secret named in Helm `bluesky.existingSecret` (Docker Compose: the variables of the same names). Until #438 it was on the userspace document.
 
 ## Functional Components
 
@@ -34,7 +34,7 @@ External credentials (app passwords) are stored with encryption-at-rest. The exp
 A "Share" button on the Issue and Trend detail views opens an export preview. Users can review the generated text, adjust threading, and confirm the post.
 
 ### Automated Digests
-Agents can be configured to perform daily or weekly "Trend Digests," selecting the most significant observations from a userspace and presenting them as a cohesive thread.
+Agents can be configured to perform daily or weekly "Trend Digests," selecting the most significant observations and presenting them as a cohesive thread.
 
 ## Future Multi-Platform Support
 While Bluesky is the initial target due to its open nature (AT Protocol), the architecture is designed to be extensible to other platforms (e.g., Mastodon, LinkedIn) by implementing additional export adapters.

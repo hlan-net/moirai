@@ -403,3 +403,21 @@ def describe_catalog() -> str:
         f"LLM catalog ({source}): {len(catalog.entries)} entries; "
         f"purposes: {purposes or 'none'}"
     )
+
+
+def resolve_llm_config(purpose: Optional[str] = None) -> dict:
+    """Return the LLM config for *purpose*, as an ``llm_config`` dict.
+
+    The first model usable for *purpose* (the catalog's list, or without one
+    the environment default), with the rest under ``fallbacks``. Without a
+    purpose, the environment default. Empty when no model has the capability
+    the purpose needs. Moved here from ``api/userspace_ops.py`` (#438).
+    """
+    if not purpose:
+        return default_entry().to_llm_config()
+    entries = configured_models(purpose)
+    if not entries:
+        return {}
+    config = entries[0].to_llm_config()
+    config["fallbacks"] = [e.to_llm_config() for e in entries[1:]]
+    return config

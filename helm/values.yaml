@@ -255,10 +255,6 @@ llm:
   purposes: {}
   catalogMountPath: "/etc/moirai/llm"
 
-# -- UUID of the deployment's single implicit userspace (DEFAULT_USERSPACE).
-# Leave empty to use the only document in the userspaces database.
-defaultUserspace: ""
-
 # -- The deployment's Bluesky account, for sharing an Issue
 # (POST /api/issues/<id>/share and the MCP tool publish_to_bluesky). Name an
 # existing Secret with the keys BLUESKY_HANDLE and BLUESKY_APP_PASSWORD; empty

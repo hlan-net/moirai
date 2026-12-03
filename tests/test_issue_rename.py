@@ -347,7 +347,7 @@ def test_the_grouping_reads_an_event_not_yet_renamed_with_the_new_names() -> Non
 
     request, uri = _CouchDB(OLD_EVENT).patch()
     with request, uri:
-        (found,) = CouchIssues().find(USERSPACE, init.datetime.datetime(2026, 11, 1))
+        (found,) = CouchIssues().find(init.datetime.datetime(2026, 11, 1))
 
     assert found["title"] == found["event"]["title"] == "Storm"
     assert is_untouched(found)

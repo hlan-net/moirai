@@ -38,7 +38,7 @@ Moving beyond reactive "one-shot" interactions, we implement a robust execution 
 ### 5. Persistent Agent Memory
 To avoid "re-learning" context every session, we provide memory at multiple tiers:
 - **Short-Term Memory:** Session-specific state (partial plans, unresolved items).
-- **Long-Term Memory:** Userspace-specific preferences, recurring entities, and successful synthesis strategies.
+- **Long-Term Memory:** Preferences, recurring entities, and successful synthesis strategies.
 
 ## Performance Optimization
-For complex synthesis tasks involving multiple data sources, we implement **Tool Dependency Graphs**. This allows for parallel execution of independent tool calls (e.g., searching multiple userspaces simultaneously), significantly reducing overall latency.
+For complex synthesis tasks involving multiple data sources, we implement **Tool Dependency Graphs**. This allows for parallel execution of independent tool calls (e.g., searching several sources simultaneously), significantly reducing overall latency.

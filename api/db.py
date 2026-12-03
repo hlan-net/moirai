@@ -58,7 +58,6 @@ ALLOWED_DBS = {
     "chat_history",
     "users",
     "agent_configs",
-    "userspaces",
 }
 
 # Databases too large to read whole with document bodies: a full read of
@@ -264,63 +263,6 @@ def update_couchdb_doc_safe(
             return False
 
     logger.error("update_couchdb_doc_safe: exhausted %d retries", max_retries)
-    return False
-
-
-def remove_couchdb_doc_fields_safe(
-    db_name: str,
-    doc_id: str,
-    fields: tuple[str, ...],
-    max_retries: int = 3,
-) -> bool:
-    """Remove fields from a document, conflict-safe.
-
-    Like ``update_couchdb_doc_safe``, but drops keys instead of merging them:
-    each attempt fetches the latest revision, removes ``fields`` from it and
-    writes it back, retrying on HTTP 409. A concurrent change to other fields
-    is kept. Returns ``True`` if the fields are gone (also when they were
-    already absent), ``False`` otherwise.
-    """
-    if db_name not in ALLOWED_DBS:
-        abort(400, description=ERROR_INVALID_DB_NAME)
-
-    safe_db_name = urllib.parse.quote(db_name, safe="")
-    safe_doc_id = urllib.parse.quote(doc_id, safe="")
-
-    for attempt in range(1, max_retries + 1):
-        current = fetch_from_couchdb(db_name, doc_id)
-        if not isinstance(current, dict):
-            logger.error("remove_couchdb_doc_fields_safe: doc not found")
-            return False
-        if not any(field in current for field in fields):
-            return True
-
-        trimmed = {k: v for k, v in current.items() if k not in fields}
-        try:
-            response = _request(
-                "PUT",
-                f"{get_couchdb_uri()}{safe_db_name}/{safe_doc_id}",
-                json=trimmed,
-            )
-        except requests.exceptions.RequestException:
-            logger.error("remove_couchdb_doc_fields_safe: request error", exc_info=True)
-            return False
-        if response.status_code in (200, 201):
-            return True
-        if response.status_code != 409:
-            logger.error(
-                "remove_couchdb_doc_fields_safe: unexpected status %d",
-                response.status_code,
-            )
-            return False
-        logger.warning(
-            "remove_couchdb_doc_fields_safe: 409 conflict (attempt %d/%d), retrying",
-            attempt,
-            max_retries,
-        )
-        time.sleep(0.05 * attempt)
-
-    logger.error("remove_couchdb_doc_fields_safe: exhausted %d retries", max_retries)
     return False
 
 

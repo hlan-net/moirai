@@ -73,7 +73,7 @@ def article_member(link: str) -> dict:
 
 
 def new_issue(title: Any, description: Any, members: list, kind: str) -> dict:
-    """A new, open Issue; the caller adds its userspace and anything else."""
+    """A new, open Issue; the caller adds anything else."""
     return {
         "type": "issue",
         TITLE: title,

@@ -440,37 +440,6 @@ class IssueCreateRequest(BaseModel):
         return v
 
 
-class UserspaceCreateRequest(BaseModel):
-    """Validation for creating a new userspace."""
-
-    name: str = Field(..., min_length=1, max_length=100)
-    preferences: Optional[Dict[str, Any]] = Field(default_factory=dict)
-
-    @field_validator("name")
-    @classmethod
-    def sanitize_name(cls, v: str) -> str:
-        return _sanitize_text(v)
-
-
-class UserspaceUpdateRequest(BaseModel):
-    """Partial update for a userspace — all fields optional."""
-
-    name: Optional[str] = Field(None, min_length=1, max_length=100)
-    preferences: Optional[Dict[str, Any]] = None
-    bluesky_handle: Optional[str] = Field(None, max_length=100)
-    bluesky_app_password: Optional[str] = Field(None, max_length=200)
-
-    @field_validator("name")
-    @classmethod
-    def sanitize_name(cls, v: Optional[str]) -> Optional[str]:
-        return _sanitize_optional_text(v)
-
-    @field_validator("bluesky_handle")
-    @classmethod
-    def sanitize_bluesky_handle(cls, v: Optional[str]) -> Optional[str]:
-        return _sanitize_optional_text(v)
-
-
 class SocialPlatform(str, Enum):
     BLUESKY = "bluesky"
 
@@ -479,17 +448,6 @@ class ShareIssueRequest(BaseModel):
     """Validation for sharing an issue to a social platform."""
 
     platform: SocialPlatform
-
-
-def validate_userspace_param(userspace: str) -> str:
-    """Validate userspace query parameter"""
-    if not userspace:
-        return userspace
-    try:
-        uuid.UUID(userspace)
-        return userspace
-    except ValueError:
-        raise ValueError("Invalid userspace GUID format")
 
 
 def sanitize_html_content(html: str, max_length: int = 10000) -> str:

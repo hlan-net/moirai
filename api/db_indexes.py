@@ -76,18 +76,8 @@ def create_articles_indexes() -> int:
     indexes = [
         {"index": {"fields": ["published"]}, "name": "idx_published", "type": "json"},
         {
-            "index": {"fields": ["userspace", "published"]},
-            "name": "idx_userspace_published",
-            "type": "json",
-        },
-        {
             "index": {"fields": ["feed_url", "published"]},
             "name": "idx_feed_url_published",
-            "type": "json",
-        },
-        {
-            "index": {"fields": ["userspace", "feed_url", "published"]},
-            "name": "idx_userspace_feed_published",
             "type": "json",
         },
         {
@@ -136,11 +126,6 @@ def create_issues_indexes() -> int:
 
     indexes = [
         {"index": {"fields": ["kind"]}, "name": "idx_kind", "type": "json"},
-        {
-            "index": {"fields": ["userspace", "kind"]},
-            "name": "idx_userspace_kind",
-            "type": "json",
-        },
         {"index": {"fields": ["feed_urls"]}, "name": "idx_feed_urls", "type": "json"},
     ]
 
@@ -162,7 +147,6 @@ def create_feeds_indexes() -> int:
     logger.info("Creating indexes for feeds collection...")
 
     indexes = [
-        {"index": {"fields": ["userspace"]}, "name": "idx_userspace", "type": "json"},
         {"index": {"fields": ["url"]}, "name": "idx_url", "type": "json"},
     ]
 

@@ -134,7 +134,6 @@ spec:
           - name: PYTHONUNBUFFERED
             value: "1"
           {{- include "moirai.llmEnv" . | nindent 10 }}
-          {{- include "moirai.userspaceEnv" . | nindent 10 }}
           {{- include "moirai.redisEnv" . | nindent 10 }}
           {{- if .Values.eventGroups.enabled }}
           {{- if not .Values.redis.enabled }}

@@ -57,26 +57,19 @@ This document outlines planned security improvements for the Moirai press review
 
 ---
 
-### 1.3 Userspace Access Control
+### 1.3 Data Access
 **Priority: MEDIUM**
 
 **Current State:**
-- A userspace has an owner. Everyone may use the deployment's default userspace, another one only its owner and admins (`can_access_userspace`, #399)
-- The REST API checks it for agents, sessions, approvals and Issues, and the MCP tools check it for the caller of the request
-- No roles beyond user and admin, and no assignment of users to several userspaces
+- One shared space per instance: the userspace was removed in 1.0 (#438), so nothing keeps data of one group of users apart from another's
+- Access is by role: an admin changes what is deployment-wide; a logged-in user reads, and owns their own conversations and agents; public read follows `ALLOW_PUBLIC_READ` and an Issue's `public`
+- No roles beyond user and admin
 
 **Proposed Enhancement:**
-- Implement userspace ownership model
-- Users assigned to one or more userspaces
-- Admins can access all userspaces
-- Editors/Viewers restricted to assigned userspaces
-- Server-side userspace filtering on all queries
-- Userspace access validation on all write operations
+- Editor and viewer roles (see 1.2) instead of separate spaces; a team that needs its own data runs its own instance
 
 **Benefits:**
-- Data isolation between teams/projects
-- Multi-tenant security
-- Prevent unauthorized cross-userspace access
+- Write access limited to the people who need it, without a tenancy model
 
 ---
 
@@ -305,24 +298,23 @@ This document outlines planned security improvements for the Moirai press review
 
 ## 5. MCP Server Security
 
-### 5.1 MCP Userspace Isolation
+### 5.1 MCP Access
 **Priority: HIGH**
 
 **Current State:**
 - Every request except `/health` needs a JWT or the admin's Basic credentials (`AuthMiddleware`)
-- A tool refuses a userspace the caller may not use, and the user tools need an admin (#399)
+- No tool takes a userspace (#438); the user tools need an admin (#399)
 - The SSE endpoint on port 8090 is a ClusterIP service, not reachable from outside the cluster
-- No rights per tool: any user may call every tool on a userspace they may use
+- No rights per tool: any authenticated user may call every other tool
 
 **Proposed Enhancement:**
 - Rights per tool (reading, writing, deleting) before the server is opened to clients outside the cluster
-- Implement userspace quota limits (max feeds, events, trends per userspace)
+- Quota limits (max feeds, events, trends)
 - Add audit logging for all MCP tool invocations
-- Rate limit MCP tool calls per userspace
+- Rate limit MCP tool calls per user
 
 **Benefits:**
 - Prevent unauthorized MCP access
-- Userspace data isolation
 - Resource consumption control
 - Audit trail for agent actions
 

@@ -14,8 +14,6 @@ from tasks.event_groups import WordWeights, normalise
 from tests.test_event_issues import FakeDb
 from tests.test_event_store import FakeRedis
 
-SPACE = "11111111-1111-4111-8111-111111111111"
-OTHER = "22222222-2222-4222-8222-222222222222"
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
 
 
@@ -36,7 +34,6 @@ def _doc(doc_id: str, host: str, hours_ago: float = 1.0, title="Storm", **fields
         "link": f"https://www.{host}/{doc_id}",
         "feed_url": f"https://www.{host}/rss",
         "published": (NOW - timedelta(hours=hours_ago)).isoformat(),
-        "userspace": SPACE,
         **fields,
     }
 
@@ -46,10 +43,10 @@ class Couch(FakeDb):
 
     find_fails = False
 
-    def find(self, userspace: str, since: datetime) -> list[dict]:
+    def find(self, since: datetime) -> list[dict]:
         if self.find_fails:
             raise RuntimeError("CouchDB is away")
-        return [d for d in self.issues() if d["userspace"] == userspace]
+        return self.issues()
 
 
 @pytest.fixture
@@ -73,7 +70,6 @@ def world():
             "tasks.event_worker.query_couchdb",
             side_effect=lambda db, **query: list(articles.values()),
         ) as pages,
-        patch("tasks.event_worker.get_default_userspace", return_value=SPACE),
         patch("tasks.event_issues.CouchIssues", return_value=couch),
     ):
         world = MagicMock()
@@ -99,7 +95,7 @@ def test_two_publishers_on_one_event_become_an_issue(world) -> None:
     assert _arrive(world, _doc("b", "bbc.co.uk", 1)) is True
 
     (issue,) = world.couch.issues()
-    assert issue["userspace"] == SPACE
+    assert "userspace" not in issue
     assert issue["title"] == "Storm"
     publishers = [m["publisher"] for m in issue["event"]["articles"]]
     assert publishers == ["yle.fi", "bbc.co.uk"]
@@ -107,7 +103,7 @@ def test_two_publishers_on_one_event_become_an_issue(world) -> None:
         "https://www.yle.fi/a",
         "https://www.bbc.co.uk/b",
     ]
-    assert event_store.load_waiting(SPACE) == set()
+    assert event_store.load_waiting() == set()
 
 
 def test_articles_of_one_batch_are_grouped_together(world) -> None:
@@ -136,26 +132,6 @@ def test_articles_of_one_publisher_are_not_an_event(world) -> None:
     _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "yle.fi", 2))
 
     assert world.couch.issues() == []
-
-
-def test_userspaces_are_grouped_apart(world) -> None:
-    _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2, userspace=OTHER))
-    assert world.couch.issues() == []
-
-    _arrive(world, _doc("c", "hs.fi", 1, userspace=OTHER))
-
-    (issue,) = world.couch.issues()
-    assert issue["userspace"] == OTHER
-    assert [m["id"] for m in issue["event"]["articles"]] == ["b", "c"]
-
-
-def test_an_article_without_a_userspace_goes_to_the_default_one(world) -> None:
-    a, b = _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2)
-    del a["userspace"]
-
-    _arrive(world, a, b)
-
-    assert len(world.couch.issues()) == 1
 
 
 def test_the_stream_cache_is_invalidated_when_an_issue_is_written(world) -> None:
@@ -230,7 +206,7 @@ def test_an_article_that_cannot_be_embedded_is_left_out(world) -> None:
     )
 
     assert done is True
-    assert event_store.stored_ids(SPACE, ["a", "odd"]) == {"a"}
+    assert event_store.stored_ids(["a", "odd"]) == {"a"}
 
 
 # --- trying again -------------------------------------------------------------
@@ -284,14 +260,14 @@ def test_without_redis_the_batch_is_tried_again(world) -> None:
 
 
 def test_while_another_run_holds_the_lock_the_batch_is_tried_again(world) -> None:
-    world.redis.held.add(f"events:lock:{SPACE}")
+    world.redis.held.add("events:lock")
 
     assert _arrive(world, _doc("a", "yle.fi", 3)) is False
-    assert event_store.stored_ids(SPACE, ["a"]) == set()
+    assert event_store.stored_ids(["a"]) == set()
 
     world.redis.held.clear()
     assert _arrive(world, _doc("a", "yle.fi", 3)) is True
-    assert event_store.stored_ids(SPACE, ["a"]) == {"a"}
+    assert event_store.stored_ids(["a"]) == {"a"}
 
 
 def test_articles_whose_grouping_failed_are_grouped_when_tried_again(world) -> None:
@@ -300,15 +276,15 @@ def test_articles_whose_grouping_failed_are_grouped_when_tried_again(world) -> N
     assert _arrive(world, a, b) is False
     assert world.couch.issues() == []
     # Stored, so no longer new; on the list, so not forgotten.
-    assert event_store.stored_ids(SPACE, ["a", "b"]) == {"a", "b"}
-    assert event_store.load_waiting(SPACE) == {"a", "b"}
+    assert event_store.stored_ids(["a", "b"]) == {"a", "b"}
+    assert event_store.load_waiting() == {"a", "b"}
 
     world.couch.find_fails = False
     assert _arrive(world, a, b) is True  # the same batch, tried again
 
     (issue,) = world.couch.issues()
     assert [m["id"] for m in issue["event"]["articles"]] == ["a", "b"]
-    assert event_store.load_waiting(SPACE) == set()
+    assert event_store.load_waiting() == set()
 
 
 def test_articles_of_a_batch_that_was_passed_over_are_grouped_later(world) -> None:
@@ -360,7 +336,7 @@ def test_a_redis_that_fails_in_the_middle_loses_nothing(world, command) -> None:
 
 
 def test_a_waiting_list_that_cannot_be_read_is_not_written_over(world) -> None:
-    event_store.save_waiting(SPACE, ["earlier"])
+    event_store.save_waiting(["earlier"])
     flaky = Flaky()
     flaky.values, flaky.ttl, flaky.sorted = (
         world.redis.values,
@@ -373,7 +349,7 @@ def test_a_waiting_list_that_cannot_be_read_is_not_written_over(world) -> None:
         # Weights cannot be read either, so they are fitted; then the list fails.
         assert _arrive(world, _doc("a", "yle.fi", 3)) is False
 
-    assert event_store.load_waiting(SPACE) == {"earlier"}
+    assert event_store.load_waiting() == {"earlier"}
 
 
 def test_the_list_that_stays_when_it_cannot_be_shortened_is_the_longer_one(
@@ -382,9 +358,9 @@ def test_the_list_that_stays_when_it_cannot_be_shortened_is_the_longer_one(
     saves = []
     real = event_store.save_waiting
 
-    def save(userspace, ids):
+    def save(ids):
         saves.append(set(ids))
-        return real(userspace, ids) if len(saves) == 1 else False
+        return real(ids) if len(saves) == 1 else False
 
     with patch("tasks.event_store.save_waiting", side_effect=save):
         done = _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2))
@@ -392,23 +368,23 @@ def test_the_list_that_stays_when_it_cannot_be_shortened_is_the_longer_one(
     assert done is True
     assert saves == [{"a", "b"}, set()]
     assert len(world.couch.issues()) == 1
-    assert event_store.load_waiting(SPACE) == {"a", "b"}  # grouped once more, no harm
+    assert event_store.load_waiting() == {"a", "b"}  # grouped once more, no harm
 
     _arrive(world, _doc("x", "hs.fi", 1, title="Vote"))
     assert len(world.couch.issues()) == 1
-    assert event_store.load_waiting(SPACE) == set()
+    assert event_store.load_waiting() == set()
 
 
 def test_a_group_whose_issue_could_not_be_written_waits(world) -> None:
     world.couch.fail = {"create"}
     _arrive(world, _doc("a", "yle.fi", 3), _doc("b", "bbc.co.uk", 2))
-    assert event_store.load_waiting(SPACE) == {"a", "b"}
+    assert event_store.load_waiting() == {"a", "b"}
 
     world.couch.fail = set()
     _arrive(world, _doc("x", "hs.fi", 1, title="Vote"))
 
     assert len(world.couch.issues()) == 1
-    assert event_store.load_waiting(SPACE) == set()
+    assert event_store.load_waiting() == set()
 
 
 # --- word weights -------------------------------------------------------------
@@ -419,7 +395,7 @@ def test_weights_are_fitted_once_and_then_read_from_the_store(world) -> None:
     _arrive(world, _doc("b", "bbc.co.uk", 2))
 
     assert world.pages.call_count == 1
-    weights, fitted_at = event_store.load_weights(SPACE)
+    weights, fitted_at = event_store.load_weights()
     assert fitted_at == NOW
     assert weights.document_count == 1  # "a" was the only article then
     assert "a" in world.articles
@@ -427,12 +403,12 @@ def test_weights_are_fitted_once_and_then_read_from_the_store(world) -> None:
 
 def test_weights_from_many_articles_are_kept_for_a_day(world) -> None:
     many = WordWeights(event_worker.WEIGHTS_FEW_ARTICLES, {"storm": 3})
-    event_store.save_weights(SPACE, many, NOW)
+    event_store.save_weights(many, NOW)
     almost = NOW + event_worker.WEIGHTS_MAX_AGE - timedelta(minutes=1)
 
-    kept = event_worker.current_weights(SPACE, almost)
+    kept = event_worker.current_weights(almost)
     world.articles["a"] = _doc("a", "yle.fi", 3)
-    fitted = event_worker.current_weights(SPACE, almost + timedelta(minutes=2))
+    fitted = event_worker.current_weights(almost + timedelta(minutes=2))
 
     assert kept.document_count == event_worker.WEIGHTS_FEW_ARTICLES
     assert fitted.document_count == 1
@@ -446,7 +422,7 @@ def test_weights_from_few_articles_are_fitted_again_within_the_hour(world) -> No
     _arrive(world, _doc("b", "bbc.co.uk", -1), now=soon)
 
     assert world.pages.call_count == 2
-    assert event_store.load_weights(SPACE)[0].document_count == 2
+    assert event_store.load_weights()[0].document_count == 2
 
 
 def test_weights_are_fitted_again_when_a_day_old(world) -> None:
@@ -456,7 +432,7 @@ def test_weights_are_fitted_again_when_a_day_old(world) -> None:
     _arrive(world, _doc("b", "bbc.co.uk", -25), now=later)
 
     assert world.pages.call_count == 2
-    assert event_store.load_weights(SPACE)[0].document_count == 2
+    assert event_store.load_weights()[0].document_count == 2
 
 
 def test_weights_are_fitted_from_a_bounded_read_of_the_search_index(world) -> None:
@@ -481,10 +457,10 @@ def test_a_failed_read_gives_no_new_weights(world) -> None:
 
 def test_old_weights_are_used_when_a_new_fit_cannot_be_made(world) -> None:
     old = WordWeights.fit(["storm closes port"])
-    event_store.save_weights(SPACE, old, NOW - timedelta(days=3))
+    event_store.save_weights(old, NOW - timedelta(days=3))
     world.pages.side_effect = lambda db, **query: []
 
-    weights = event_worker.current_weights(SPACE, NOW)
+    weights = event_worker.current_weights(NOW)
 
     assert weights.to_dict() == old.to_dict()
 
@@ -527,10 +503,14 @@ def test_the_worker_ends_at_once_when_event_groups_are_off(monkeypatch) -> None:
     monkeypatch.delenv("EVENT_EMBEDDING_ENABLED", raising=False)
     worker = event_worker.EventGroupWorker()
 
-    with patch("tasks.event_worker.requests") as http:
+    with (
+        patch("tasks.event_worker.requests") as http,
+        patch("tasks.event_worker.event_store.drop_old_windows") as drop,
+    ):
         worker.run()
 
     http.get.assert_not_called()
+    drop.assert_called_once()  # the old windows go even with event groups off
 
 
 def test_a_round_groups_the_changes_and_moves_on() -> None:

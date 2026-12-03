@@ -29,7 +29,7 @@ from .bluesky_ops import (
     generate_bluesky_post_text,
     post_to_bluesky,
 )
-from .userspace_ops import resolve_llm_config
+from .llm.catalog import resolve_llm_config
 from .llm.aisa import aisa_status
 from .llm import catalog as llm_catalog
 from .llm.catalog import PURPOSE_SOCIAL_EXPORT
@@ -205,10 +205,6 @@ def get_component_versions() -> dict[str, str]:
         versions["redis"] = "unknown"
 
     return versions
-
-
-def _extract_userspace(doc: dict[str, Any]) -> str | None:
-    return doc.get("userspace")
 
 
 def get_public_read_setting():
@@ -1228,21 +1224,6 @@ def list_scheduler_logs():
         if limit_value > 0:
             logs = logs[-limit_value:]
     return jsonify({"logs": logs})
-
-
-@api_blueprint.route("/userspaces", methods=["GET"])
-@admin_required
-def list_userspaces():
-    userspaces = set()
-    for doc in fetch_from_couchdb("issues") or []:
-        value = _extract_userspace(doc)
-        if value:
-            userspaces.add(value)
-    for doc in fetch_from_couchdb("feeds") or []:
-        value = _extract_userspace(doc)
-        if value:
-            userspaces.add(value)
-    return jsonify(sorted(userspaces))
 
 
 # --- Stats ---

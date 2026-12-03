@@ -14,7 +14,7 @@ from api.bluesky_ops import (
 )
 from api.db import fetch_from_couchdb, query_couchdb, update_couchdb_doc_safe
 from api.llm.catalog import PURPOSE_SOCIAL_EXPORT
-from api.userspace_ops import resolve_llm_config
+from api.llm.catalog import resolve_llm_config
 from mcp_service.core import mcp
 
 from ..responses import (

@@ -56,11 +56,11 @@ spec:
                           sys.exit(1)
 
                       # Smoke test: list_feeds
-                      res = await session.call_tool("list_feeds", {"userspace": "helm-test"})
+                      res = await session.call_tool("list_feeds", {})
                       print(f"list_feeds: {res.content[0].text[:200]}")
 
                       # Smoke test: list_issues
-                      res = await session.call_tool("list_issues", {"userspace": "helm-test"})
+                      res = await session.call_tool("list_issues", {})
                       print(f"list_issues: {res.content[0].text[:200]}")
 
                       print("ALL TESTS PASSED")

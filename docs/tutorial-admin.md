@@ -258,7 +258,6 @@ The UI has no agent page: it was removed with the other views in v0.12.0. The ag
 {
   "_id": "my-custom-agent",
   "name": "Daily Tech Digest",
-  "userspace": "default-workspace-uuid",
   "trigger_type": "SCHEDULED",
   "schedule_interval": "24h",
   "logic_module": "tasks.agent_logic.create_event_from_articles",

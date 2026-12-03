@@ -9,7 +9,7 @@ Each use of an LLM has a **purpose** (`annotation`, `chat`, `event_synthesis`, `
 1. **The model catalog** (`LLM_CATALOG_FILE`, in Helm `llm.catalog` / `llm.purposes`), when it lists the purpose. See [Model catalog](#model-catalog) below.
 2. **The environment default**: `DEFAULT_LLM_PROVIDER`, `MODEL_NAME`, `OLLAMA_BASE_URL` and the provider keys (in Helm `llm.provider` / `llm.model`). For `annotation` the `ANNOTATION_*` variables come first.
 
-A userspace document carries no LLM configuration. Up to 0.13 its `llm_config` block was a third layer between these two; it is no longer read, so list every purpose a deployment uses in the catalog, or rely on the environment default.
+Nothing else carries LLM configuration. Up to 0.13 a userspace document's `llm_config` block was a third layer between these two; userspaces are gone since #438, so list every purpose a deployment uses in the catalog, or rely on the environment default.
 
 The provider settings below in Settings (User Settings) are kept in the browser and the user's settings. The side column conversation does not use them.
 
@@ -155,7 +155,6 @@ inside the worker pod:
 python -m scripts.reannotate_outdated --dry-run                   # count only, seconds
 python -m scripts.reannotate_outdated --dry-run --list --limit 50 # also list ids
 python -m scripts.reannotate_outdated --days 3 --limit 500        # last 3 days
-python -m scripts.reannotate_outdated --userspace <uuid>          # one userspace
 python -m scripts.reannotate_outdated --limit 5000 --concurrency 2
 ```
 

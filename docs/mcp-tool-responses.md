@@ -45,20 +45,20 @@ from ..responses import (
 
 # Success: the payload under data, a short message for people
 return success(
-    data={"feed_id": doc_id, "title": title, "userspace": userspace},
+    data={"feed_id": doc_id, "title": title},
     message=f"Feed '{title}' added successfully",
 ).to_dict()
 
 # Bad input
-return validation_error("Invalid userspace UUID").to_dict()
+return validation_error("Query cannot be empty").to_dict()
 
-# Missing, or not the caller's
+# Missing
 return not_found_error("feed", feed_id).to_dict()
 
 # Already there
 return error(
     error_code=MCPErrorCode.DUPLICATE_RESOURCE,
-    message=f"Feed already exists in userspace {userspace}",
+    message=f"Feed '{title}' is already registered",
     retryable=False,
     next_action=NextAction.NONE,
 ).to_dict()
@@ -84,10 +84,9 @@ Use these for consistent error classification:
 | Error Code | Retryable | Next Action | Use Case |
 |------------|-----------|-------------|----------|
 | `VALIDATION_ERROR` | No | REPLAN | Invalid parameters, bad input |
-| `INVALID_USERSPACE` | No | REPLAN | Userspace UUID validation failed |
 | `PERMISSION_DENIED` | No | ESCALATE | Authorization failure |
-| `FEED_NOT_FOUND` | No | REPLAN | Feed doesn't exist in userspace |
-| `ISSUE_NOT_FOUND` | No | REPLAN | Issue doesn't exist in userspace |
+| `FEED_NOT_FOUND` | No | REPLAN | Feed doesn't exist |
+| `ISSUE_NOT_FOUND` | No | REPLAN | Issue doesn't exist |
 | `DUPLICATE_RESOURCE` | No | NONE | Resource already exists |
 | `CONFLICT_REVISION` | Yes | RETRY | CouchDB revision conflict |
 | `TRANSIENT_NETWORK` | Yes | RETRY | Network timeout, connection error |
@@ -110,8 +109,7 @@ return success(
             {"id": "...", "title": "...", "url": "..."},
             ...
         ],
-        "count": 42,
-        "userspace": userspace
+        "count": 42
     },
     message=f"Found {count} feed(s)"
 ).to_dict()
@@ -159,7 +157,7 @@ return success(
         "feed_id": feed_id,
         "deleted": True
     },
-    message=f"Feed {feed_id} deleted from userspace"
+    message=f"Feed {feed_id} deleted"
 ).to_dict()
 ```
 
