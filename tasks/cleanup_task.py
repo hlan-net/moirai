@@ -262,16 +262,25 @@ def run_cleanup():
 
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    # Read with the new names (#408) even if written by a pod of the previous
-    # release since the last rename: what an Issue holds keeps its articles.
-    # Without the Issues nothing is known to be held by one, and every old
-    # article would be deleted: a run that cannot read them deletes nothing.
+    # What an Issue holds keeps its articles. Without the Issues nothing is
+    # known to be held by one, and every old article would be deleted: a run
+    # that cannot read them deletes nothing.
     try:
-        stored = get_all_docs("issues")
+        issues = get_all_docs("issues")
     except ReadFailed:
         logger.exception("Cleanup: Issues not read. Nothing deleted this run.")
         return
-    issues = [rename_issue(doc) or doc for doc in stored]
+    # An Issue still stored with the old names (#408) keeps its articles under
+    # `premises`, which is not read here: wait until it has been renamed.
+    old = [doc.get("_id") for doc in issues if rename_issue(doc)]
+    if old:
+        logger.error(
+            "Cleanup: %d Issues still have the old field names (%s). "
+            "Nothing deleted this run.",
+            len(old),
+            ", ".join(map(str, old[:5])),
+        )
+        return
     linked_issue_ids = _collect_linked_issue_ids(issues)
 
     logger.info(

@@ -12,7 +12,7 @@ import bleach
 import validators
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
-from api.issue_fields import KIND_EVENT, KINDS, kind_of
+from api.issue_fields import KIND_EVENT, KINDS
 
 
 # Enums for AgentConfig
@@ -409,16 +409,11 @@ class IssueCreateRequest(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def accept_old_names(cls, data: Any) -> Any:
-        """``name`` and ``longevity`` as the previous release took them (#408)."""
-        if not isinstance(data, dict):
-            return data
-        data = dict(data)
-        if "name" in data:
-            data.setdefault("title", data.pop("name"))
-        if "longevity" in data:
-            data.setdefault("kind", kind_of(data["longevity"]) or data["longevity"])
-            data.pop("longevity")
+    def refuse_old_title(cls, data: Any) -> Any:
+        """``name`` was the old title (#408): refused, not silently dropped
+        next to a ``title``. An old ``longevity`` is still ignored."""
+        if isinstance(data, dict) and "name" in data:
+            raise ValueError("name is no longer accepted: use title")
         return data
 
     @field_validator("title", "description")

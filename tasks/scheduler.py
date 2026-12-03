@@ -154,9 +154,10 @@ def scheduler_loop(initial_interval: int) -> None:
             "Scheduler fetch cycle started.",
             {"interval": str(current_interval)},
         )
-        # An Issue written with the old field names by a pod of the previous
-        # release since the last round (#408); the CronJob gets the same
-        # from init.run() at every start. Never raises.
+        # An Issue still stored with the old names (#408): one left by a start
+        # whose rename failed, or written by a pod of a release before 0.13
+        # during an update. The index is empty when there is none, so this is
+        # cheap. Never raises.
         rename_issue_fields()
         result = _process_feeds(feeds_db_url)
         if result.get("error"):

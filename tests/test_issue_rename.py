@@ -16,7 +16,7 @@ os.environ.setdefault(
 )
 
 from api.issue_fields import OLD_NAMES_SELECTOR, kind_of, rename_issue  # noqa: E402
-from tasks import cleanup_task, init  # noqa: E402
+from tasks import init  # noqa: E402
 
 OLD = {
     "_id": "i1",
@@ -186,223 +186,57 @@ def test_start_up_goes_on_when_the_rename_fails() -> None:
         assert init.rename_issue_fields() == 0
 
 
-# --- the cleanup ------------------------------------------------------------------
+# --- 1.0: only the plain names are read or accepted -----------------------------
 
 
-def test_the_cleanup_keeps_the_articles_of_an_issue_not_yet_renamed() -> None:
-    """Written by a pod of the previous release since the last rename."""
-    old = {**OLD, "status": "active"}
+def test_an_issue_is_read_as_it_is_stored() -> None:
+    """No rename on read (#408): start-up has renamed every Issue."""
+    from api import db
 
-    with (
-        patch.object(cleanup_task, "get_all_docs", return_value=[old]),
-        patch.object(cleanup_task, "iter_doc_pages", return_value=iter([])),
-        patch.object(cleanup_task, "_process_issues") as process,
-        patch.object(cleanup_task, "get_article_expiration_days", return_value=30),
-    ):
-        process.return_value = (0, 1, set())
-        cleanup_task.run_cleanup()
-
-    issues = process.call_args.args[0]
-    assert issues[0]["kind"] == "trend"
-    assert cleanup_task._collect_article_links(issues[0]) == {
-        "https://a.example/1",
-        "https://a.example/2",
-    }
+    stored = {**OLD, "_id": "i1"}
+    with patch.object(db, "_request") as request:
+        request.return_value.status_code = 200
+        request.return_value.json.return_value = stored
+        assert db.fetch_from_couchdb("issues", "i1") == stored
 
 
-# --- an Issue not yet renamed, changed meanwhile (#408) --------------------------
+def test_the_old_names_are_refused_when_an_issue_is_created() -> None:
+    from api.validation import IssueCreateRequest
+    from pydantic import ValidationError
 
-USERSPACE = "00000000-0000-0000-0000-000000000000"
-
-
-def _tools_with(stored: dict):
-    from mcp_service.tools import issues
-
-    return (
-        patch.object(issues, "get_doc", return_value=dict(stored)),
-        patch.object(issues, "update_doc", return_value=("i1", None)),
-    )
-
-
-def test_an_update_keeps_the_members_of_an_issue_not_yet_renamed() -> None:
-    from mcp_service.tools.issues import _update_issue_internal
-
-    stored = {**OLD, "userspace": USERSPACE, "status": "active"}
-    get, update = _tools_with(stored)
-    with get, update as written:
-        result = _update_issue_internal(
-            "i1",
-            add_members=[{"type": "article", "id": "https://a.example/3"}],
+    with pytest.raises(ValidationError):
+        IssueCreateRequest(
+            name="Storm", description="d", article_links=["https://a.example/1"]
         )
-
-    assert result["status"] == "success"
-    assert result["data"]["members_count"] == 4
-    assert [m["id"] for m in written.call_args.args[2]["members"]] == [
-        "https://a.example/1",
-        "https://a.example/2",
-        "ev-1",
-        "https://a.example/3",
-    ]
-
-
-def test_an_issue_sealed_before_the_rename_is_not_closed_again() -> None:
-    from mcp_service.tools.issues import _close_issue_internal
-
-    stored = {**OLD, "userspace": USERSPACE}  # eternal, passed_at set
-    get, update = _tools_with(stored)
-    with get, update as written:
-        result = _close_issue_internal("i1")
-
-    assert result["status"] == "success"
-    assert result["data"]["closed_at"] == OLD["passed_at"]
-    written.assert_not_called()
-
-
-def test_the_api_removes_a_member_of_an_issue_not_yet_renamed() -> None:
-    import os
-
-    os.environ.setdefault(
-        "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
+    # Not dropped silently next to a valid title either.
+    with pytest.raises(ValidationError, match="use title"):
+        IssueCreateRequest(
+            title="Storm",
+            name="Storm",
+            description="d",
+            article_links=["https://a.example/1"],
+        )
+    made = IssueCreateRequest(
+        title="Storm",
+        description="d",
+        article_links=["https://a.example/1"],
+        longevity="temporal",
     )
-    from flask import g
+    assert made.kind == "event"  # longevity is not read any more
 
+
+def test_the_old_path_for_removing_a_member_is_gone() -> None:
     from main import app
 
-    def as_admin():
-        g.user_id = "admin-1"
-        g.user_role = "admin"
-        return True, ""
-
-    request, uri = _CouchDB(OLD).patch()
-    with (
-        request,
-        uri,
-        patch("api.auth.verify_request_auth", side_effect=as_admin),
-        patch("api.routes.update_couchdb_doc", return_value=True) as write,
-    ):
-        res = app.test_client().delete(
-            "/api/issues/i1/premises", json={"id": "https://a.example/1"}
-        )
-
-    assert res.status_code == 200
-    doc = write.call_args.args[2]
-    assert "premises" not in doc and "logos" not in doc
-    assert [m["id"] for m in doc["members"]] == ["https://a.example/2", "ev-1"]
-
-
-# --- the readers that see an Issue not yet renamed (#408) ------------------------
-
-
-class _CouchDB:
-    """CouchDB below ``api.db``, holding Issues as stored: what a reader sees."""
-
-    def __init__(self, *docs: dict) -> None:
-        self.docs = {d["_id"]: dict(d) for d in docs}
-        self.finds: list[dict] = []
-
-    def __call__(self, method, url, json=None, **kwargs):
-        response = MagicMock(status_code=200)
-        if url.endswith("/_find"):
-            self.finds.append(json)
-            response.json.return_value = {"docs": list(self.docs.values())}
-        elif url.endswith("/_all_docs"):
-            rows = [{"doc": dict(d)} for d in self.docs.values()]
-            response.json.return_value = {"rows": rows}
-        else:
-            doc = self.docs.get(url.rsplit("/", 1)[1])
-            response.status_code = 200 if doc else 404
-            response.json.return_value = dict(doc) if doc else {}
-        return response
-
-    def patch(self):
-        return (
-            patch("api.db._request", side_effect=self),
-            patch("api.db.get_couchdb_uri", return_value="http://db/"),
-        )
-
-
-OLD_EVENT = {
-    "_id": "ev-1",
-    "_rev": "3-a",
-    "type": "issue",
-    "userspace": USERSPACE,
-    "origin": "event_group",
-    "logos": "Storm",
-    "description": "",
-    "premises": [{"type": "message", "id": "https://a.example/1"}],
-    "longevity": "transient",
-    "status": "active",
-    "public": False,
-    "born_at": "2026-11-29T00:00:00+00:00",
-    "event": {
-        "logos": "Storm",
-        "articles": [{"id": "a1", "link": "https://a.example/1"}],
-        "last_published": "2026-11-29T08:00:00+00:00",
-    },
-}
-
-
-def test_the_grouping_reads_an_event_not_yet_renamed_with_the_new_names() -> None:
-    from tasks.event_issues import CouchIssues, is_untouched
-
-    request, uri = _CouchDB(OLD_EVENT).patch()
-    with request, uri:
-        (found,) = CouchIssues().find(init.datetime.datetime(2026, 11, 1))
-
-    assert found["title"] == found["event"]["title"] == "Storm"
-    assert is_untouched(found)
-
-
-def test_the_grouping_keeps_the_title_of_an_event_not_yet_renamed() -> None:
-    """Its update writes the Event back whole, with the new names."""
-    from tasks.event_issues import CouchIssues
-
-    def add_one(latest: dict) -> dict:
-        members = latest["members"] + [{"type": "article", "id": "https://b.x/2"}]
-        return {"members": members, "event": {**latest["event"]}}
-
-    request, uri = _CouchDB(OLD_EVENT).patch()
-    with (
-        request,
-        uri,
-        patch("tasks.event_issues.update_couchdb_doc", return_value=True) as write,
-    ):
-        assert CouchIssues().update("ev-1", add_one)
-
-    doc = write.call_args.args[2]
-    assert doc["_rev"] == "3-a"
-    assert doc["title"] == doc["event"]["title"] == "Storm"
-    assert [m["id"] for m in doc["members"]] == ["https://a.example/1", "https://b.x/2"]
-    assert not {"logos", "premises", "longevity", "born_at"} & set(doc)
-    assert "logos" not in doc["event"]
-
-
-def test_the_issue_list_answers_with_the_new_names() -> None:
-    import os
-
-    os.environ.setdefault(
-        "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
-    )
-    from main import app
-
-    request, uri = _CouchDB(OLD).patch()
-    with (
-        request,
-        uri,
-        patch("api.routes.check_public_read_access", return_value=True),
-    ):
-        listed = app.test_client().get("/api/issues").get_json()
-
-    (issue,) = listed
-    assert (issue["title"], issue["kind"], issue["status"]) == (
-        "Storm",
-        "trend",
-        "closed",
-    )
-    assert "logos" not in issue
+    paths = {rule.rule for rule in app.url_map.iter_rules()}
+    assert "/api/issues/<issue_id>/members" in paths
+    assert "/api/issues/<issue_id>/premises" not in paths
 
 
 def test_each_round_of_the_scheduler_loop_renames() -> None:
+    """A start whose rename failed, or a pod of a release before 0.13 that
+    writes during the update, leaves an Issue with old names: the next round
+    renames it."""
     from tasks import scheduler
 
     class Stop(Exception):
@@ -422,42 +256,58 @@ def test_each_round_of_the_scheduler_loop_renames() -> None:
     rename.assert_called_once_with()
 
 
-def test_the_mythology_page_answers_with_the_new_names() -> None:
-    from main import app
+def test_the_cleanup_deletes_nothing_while_an_issue_has_old_names() -> None:
+    """Its articles are under ``premises``, which the cleanup does not read:
+    they would look unheld and be deleted."""
+    from tasks import cleanup_task
 
-    db = _CouchDB(OLD)
-    request, uri = db.patch()
-    with request, uri, patch("api.routes.count_docs", return_value=1):
-        body = app.test_client().get("/api/mythology").get_json()
+    with (
+        patch.object(cleanup_task, "get_all_docs", return_value=[{**OLD}]),
+        patch.object(cleanup_task, "iter_doc_pages") as pages,
+        patch.object(cleanup_task, "delete_doc") as delete,
+    ):
+        cleanup_task.run_cleanup()
 
-    (find,) = db.finds
-    asked = find["fields"]
-    assert {"logos", "premises", "longevity", "born_at"} <= set(asked)
-    (issue,) = body["public_issues"]
-    assert (issue["title"], issue["kind"], issue["status"]) == (
-        "Storm",
-        "trend",
-        "closed",
-    )
-    assert issue["members_count"] == 3
-    assert issue["created_at"] == OLD["born_at"]
+    pages.assert_not_called()
+    delete.assert_not_called()
 
 
-def test_only_the_issues_database_is_read_with_the_new_names() -> None:
-    from api import db as api_db
+@pytest.mark.parametrize(
+    "member",
+    [
+        {"type": "message", "id": "https://a.example/1"},
+        {"type": "link", "id": "https://a.example/1"},
+        {"type": "article"},
+        "https://a.example/1",
+    ],
+    ids=["message", "link", "no-id", "not-a-dict"],
+)
+def test_the_mcp_issue_tools_refuse_a_member_of_another_type(member) -> None:
+    from mcp_service.tools import issues
 
-    article = {"_id": "a1", "title": "T", "logos": "not an Issue field here"}
-    couch = _CouchDB(OLD, article)
-    request, uri = couch.patch()
-    with request, uri:
-        issue = api_db.fetch_from_couchdb("issues", "i1")
-        (by_id,) = [
-            d for d in api_db.fetch_docs_by_ids("issues", ["i1"]) if d["_id"] == "i1"
-        ]
-        read_article = api_db.fetch_from_couchdb("articles", "a1")
-        api_db.query_couchdb("articles", {}, fields=["title"])
+    with (
+        patch.object(issues, "store_doc") as store,
+        patch.object(issues, "get_doc") as get,
+        patch.object(issues, "update_doc") as update,
+    ):
+        made = issues._create_issue_internal("Storm", "d", [member])
+        updated = issues._update_issue_internal("i1", add_members=[member])
 
-    assert issue["title"] == "Storm" and "logos" not in issue
-    assert read_article == article
-    assert couch.finds[-1]["fields"] == ["title"]  # not widened for articles
-    assert by_id["kind"] == "trend"
+    assert made["error_code"] == updated["error_code"] == "VALIDATION_ERROR"
+    store.assert_not_called()
+    get.assert_not_called()
+    update.assert_not_called()
+
+
+def test_the_mcp_issue_tools_take_articles_and_issues() -> None:
+    from mcp_service.tools import issues
+
+    members = [
+        {"type": "article", "id": "https://a.example/1"},
+        {"type": "issue", "id": "ev-1"},
+    ]
+    with patch.object(issues, "store_doc", return_value="i1") as store:
+        made = issues._create_issue_internal("Storm", "d", members)
+
+    assert made["data"]["members_count"] == 2
+    assert store.call_args.args[1]["members"] == members

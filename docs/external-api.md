@@ -22,7 +22,6 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Experimental | `POST /api/auth/login/google`, `POST /api/auth/login/entra` (not working end to end) |
 | Experimental | Writing Issues: `POST /api/issues`, `PATCH`, `DELETE /api/issues/<id>`, `DELETE /api/issues/<id>/members`, `POST /api/issues/<id>/share`; and `GET /api/issues`, `GET /api/issues/search` |
 | Experimental | `GET /api/articles`, `GET /api/articles/recent`, `DELETE /api/articles/<id>`, `POST /api/feeds/refresh/<url>`, `GET /api/stats`, `GET`, `DELETE /api/chat/history/<id>`, `GET /api/chat/history/<id>/export` |
-| Experimental | `DELETE /api/issues/<id>/premises`, the previous name of `/members`; it goes before 1.0 with the other old Issue names (#408) |
 
 ### MCP tools (port 8090)
 
