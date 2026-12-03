@@ -146,7 +146,7 @@ def apply_fetch_outcome(
     else:
         _extend_empty_streak(doc, now, interval, cap)
 
-    _respect_server_interval(doc, now)
+    respect_server_interval(doc, now)
     return doc != before
 
 
@@ -172,18 +172,29 @@ def _extend_empty_streak(
     doc["next_fetch_at"] = _iso(next_fetch)
 
 
-def _respect_server_interval(doc: dict, now: datetime) -> None:
-    """Move next_fetch_at to no earlier than the server's own interval."""
+def respect_server_interval(doc: dict, now: datetime) -> bool:
+    """Move next_fetch_at to no earlier than the server's own interval;
+    whether it moved.
+
+    The scheduler fetches up to DUE_SLACK before next_fetch_at, so a feed
+    may be asked up to a minute before its max-age or <ttl> has passed. That
+    tolerance is kept on purpose: without it a feed whose max-age equals the
+    scheduler interval (600 s, say) would be fetched every other run.
+    Retry-After, which a server sends when it refuses, is kept strictly
+    (see apply_fetch_error).
+    """
     try:
         seconds = float(doc.get("server_interval_s") or 0)
     except (TypeError, ValueError):
         seconds = 0.0
     if not 0 < seconds < float("inf"):
-        return
+        return False
     floor = now + min(timedelta(seconds=min(seconds, 1e9)), MAX_SERVER_INTERVAL)
     current = parse_time(doc.get("next_fetch_at"))
     if current is None or current < floor:
         doc["next_fetch_at"] = _iso(floor)
+        return True
+    return False
 
 
 def store_server_interval(doc: dict, seconds: float | None) -> bool:
@@ -293,8 +304,8 @@ def apply_fetch_error(
     """Record a failed fetch: the error, and when to try again (#415).
 
     Each failure in a row doubles the wait (1, 2, 4, ... runs) up to the
-    cap; a ``Retry-After`` of a 429 or 503 is honoured, up to a day, also
-    when the cap is zero. The empty streak of #414 is left as it is.
+    cap; a ``Retry-After`` of a 429 or 503 is honoured strictly, up to a
+    day, also when the cap is zero. The empty streak of #414 is left as it is.
     """
     doc["last_fetch_error"] = error_message
     doc["last_fetch_at"] = _iso(now)
@@ -305,7 +316,9 @@ def apply_fetch_error(
     if cap > timedelta(0):
         wait = min(cap, interval * 2 ** min(streak - 1, 30))
     if retry_after is not None:
-        wait = max(wait, min(retry_after, MAX_RETRY_AFTER))
+        # Strictly: the scheduler fetches up to DUE_SLACK before
+        # next_fetch_at, so the slack is added to what the server asked.
+        wait = max(wait, min(retry_after, MAX_RETRY_AFTER) + DUE_SLACK)
     if wait > timedelta(0):
         doc["next_fetch_at"] = _iso(now + wait)
     else:

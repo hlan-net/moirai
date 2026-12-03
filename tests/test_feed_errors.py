@@ -10,10 +10,12 @@ import pytest  # noqa: E402
 
 from tasks.feed_state import (  # noqa: E402
     MAX_RETRY_AFTER,
+    DUE_SLACK,
     MAX_SERVER_INTERVAL,
     apply_fetch_error,
     apply_fetch_outcome,
     clear_backoff,
+    is_due,
     parse_retry_after,
     parse_time,
     server_interval,
@@ -56,20 +58,30 @@ def test_parse_retry_after(value, wait) -> None:
 def test_a_429_is_not_followed_by_a_request_before_retry_after() -> None:
     doc: dict = {}
     apply_fetch_error(doc, "HTTP 429", NOW, TEN_MIN, SIX_H, timedelta(hours=2))
-    assert _next(doc) == timedelta(hours=2)
+    # The scheduler's slack is added, so no run fetches before the time.
+    assert _next(doc) == timedelta(hours=2) + DUE_SLACK
     assert doc["last_fetch_error"] == "HTTP 429"
+
+
+@pytest.mark.parametrize("seconds", [5, 30, 120, 3600])
+def test_no_run_is_due_before_retry_after(seconds) -> None:
+    doc: dict = {}
+    wait = timedelta(seconds=seconds)
+    apply_fetch_error(doc, "HTTP 503", NOW, TEN_MIN, timedelta(0), wait)
+    assert not is_due(doc, NOW + wait - timedelta(microseconds=1))
+    assert is_due(doc, NOW + wait)
 
 
 def test_retry_after_is_bounded_to_a_day() -> None:
     doc: dict = {}
     apply_fetch_error(doc, "HTTP 503", NOW, TEN_MIN, SIX_H, timedelta(days=30))
-    assert _next(doc) == MAX_RETRY_AFTER
+    assert _next(doc) == MAX_RETRY_AFTER + DUE_SLACK
 
 
 def test_retry_after_is_honoured_even_with_the_backoff_off() -> None:
     doc: dict = {}
     apply_fetch_error(doc, "HTTP 429", NOW, TEN_MIN, timedelta(0), timedelta(hours=1))
-    assert _next(doc) == timedelta(hours=1)
+    assert _next(doc) == timedelta(hours=1) + DUE_SLACK
 
 
 # --- the error streak -----------------------------------------------------------
@@ -213,6 +225,18 @@ def test_a_200_stores_the_servers_interval() -> None:
     doc = {"_id": "feed-1", "favicon_url": "x"}
     assert task._apply_registry_update(doc, "", "https://a.example/rss", False)
     assert doc["server_interval_s"] == 45 * 60
+
+
+def test_a_changed_body_gets_the_floor_at_once() -> None:
+    """The worker records a changed body's outcome later, or never if it
+    fails: the fetch's own registry write already holds the next fetch."""
+    task = _task()
+    task.server_interval_s = 1800.0
+    doc = {"_id": "feed-1", "favicon_url": "x"}
+    before = datetime.now(timezone.utc)
+    assert task._apply_registry_update(doc, "", "https://a.example/rss", False)
+    wait = parse_time(doc["next_fetch_at"]) - before
+    assert timedelta(minutes=29) < wait <= timedelta(minutes=31)
 
 
 def test_a_200_that_names_no_interval_clears_the_stored_one() -> None:

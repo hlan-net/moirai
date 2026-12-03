@@ -16,6 +16,7 @@ from .feed_state import (
     parse_retry_after,
     record_fetch_error,
     record_fetch_outcome,
+    respect_server_interval,
     server_interval,
     store_server_interval,
 )
@@ -228,8 +229,13 @@ class FetchFeedTask(threading.Thread):
         """
         url_changes = is_redirect and reg_doc.get("url") != final_url
         changed = self._apply_parse_problem(reg_doc)
-        # The server's own interval, from this answer (#415).
+        # The server's own interval, from this answer (#415), and at once the
+        # floor it puts on the next fetch: a changed body's outcome comes
+        # later from the enrichment worker, or not at all if that fails.
         changed = store_server_interval(reg_doc, self.server_interval_s) or changed
+        changed = (
+            respect_server_interval(reg_doc, datetime.now(timezone.utc)) or changed
+        )
         for field, value in (
             ("title", feed_title),
             ("url", final_url if is_redirect else None),
