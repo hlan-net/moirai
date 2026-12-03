@@ -420,10 +420,19 @@ Enabled by default. Disable only for testing:
 DISABLE_CSRF=false  # Keep as false in production
 ```
 
-### 4. Limit Rate Limiting
+### 4. Keep Rate Limiting On
 ```env
 DISABLE_RATE_LIMIT=false  # Keep as false in production
 ```
+
+A route without a limit of its own allows 60 requests a minute; sign-in and
+chat allow 10 a minute and 50 an hour. A signed-in user is counted by their
+token, anyone else by their address: the first address in `X-Forwarded-For`,
+else `X-Real-IP`, else the connection's. Behind a load balancer or ingress
+that does not pass the client's address on (k3s ServiceLB masquerades it, for
+example), every anonymous reader has the same address and they share one
+count. Pass the address on (`externalTrafficPolicy: Local`, or the proxy
+protocol of the ingress) if the Stream page is public.
 
 ### 5. Restrict Public Read
 ```env

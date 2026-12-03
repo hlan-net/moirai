@@ -10,6 +10,7 @@ import {
   type IssueRef,
 } from '../utils/article'
 import { authFetch } from '../utils/authFetch'
+import { retryAfterMs } from '../utils/retryAfter'
 import { useTheme } from '../composables/useTheme'
 import { useAuthStore } from '../stores/auth'
 import StreamViewMenu from './StreamViewMenu.vue'
@@ -83,6 +84,10 @@ const newStreamArticles = computed(() => (searchQuery.value ? 0 : newArticleCoun
 const { resolveTheme, setTheme } = useTheme()
 
 let refreshInterval: number | null = null
+// A refresh that failed is said on the page, not only in the console (#444).
+// After a 429 the background check waits as long as Retry-After asks.
+const streamError = ref('')
+let pollPausedUntil = 0
 
 const RSS_LIMIT = 200
 const RSS_REFRESH_MS = 120000
@@ -308,12 +313,25 @@ const fetchStream = async (isManual = false) => {
   fetchingUpdates.value = true
   try {
     const response = await authFetch(streamUrl.value)
+    if (response.status === 429) {
+      if (!isCurrent()) return
+      const wait = retryAfterMs(response.headers.get('Retry-After')) ?? RSS_REFRESH_MS
+      pollPausedUntil = Date.now() + wait
+      const at = new Date(pollPausedUntil).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+      streamError.value = `The stream could not be refreshed: too many requests. Next try at ${at}.`
+      return
+    }
     if (!response.ok) {
       throw new Error(`Failed to fetch RSS: ${response.status}`)
     }
     const xmlText = await response.text()
     if (!isCurrent()) return
     const parsed = parseRssFeed(xmlText)
+    streamError.value = ''
+    pollPausedUntil = 0
 
     if (streamArticles.value.length === 0 || isManual) {
       // Initial load or manual refresh: replace entirely
@@ -329,7 +347,10 @@ const fetchStream = async (isManual = false) => {
       }
     }
   } catch (error) {
-    if (isCurrent()) console.error('Error fetching RSS stream:', error)
+    if (isCurrent()) {
+      console.error('Error fetching RSS stream:', error)
+      streamError.value = 'The stream could not be refreshed. It is tried again in two minutes.'
+    }
   } finally {
     if (isCurrent()) {
       fetchingUpdates.value = false
@@ -544,7 +565,10 @@ onMounted(async () => {
     // The background check and its badge pause while search results are shown.
     if (searchQuery.value) return
     // Skip a tick while a fetch is in flight rather than supersede it.
-    if (!fetchingUpdates.value) void fetchStream(false)
+    if (fetchingUpdates.value) return
+    // After a 429, wait as long as the server asked.
+    if (Date.now() < pollPausedUntil) return
+    void fetchStream(false)
   }, RSS_REFRESH_MS)
 })
 
@@ -705,6 +729,9 @@ const toggleTheme = () => {
         </div>
       </header>
 
+      <div v-if="streamError && !searchQuery" class="stream-notice" role="status">
+        {{ streamError }}
+      </div>
       <div v-if="viewLoading" class="loading">
         {{ searchQuery ? 'Searching...' : 'Loading stream...' }}
       </div>
@@ -1627,6 +1654,17 @@ const toggleTheme = () => {
   border: 0;
   border-top: 1px solid var(--border-color);
   margin: 20px 0;
+}
+
+.stream-notice {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-left: 4px solid #e0a800;
+  border-radius: 4px;
+  background: var(--card-bg);
+  color: var(--text-color);
+  font-size: 0.9rem;
 }
 
 .loading,

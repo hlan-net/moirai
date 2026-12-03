@@ -71,9 +71,19 @@ def _rate_limit_key() -> str:
     return f"ip:{get_remote_address()}"
 
 
+# The limit of a route without one of its own. Per minute only: a daily or
+# hourly cap is reached by normal use of a page left open (#444). A route that
+# needs a tighter bound (sign-in, chat) names its own.
+DEFAULT_RATE_LIMIT = "60 per minute"
+# Sign-in and registration keep the hourly cap of the old default, against
+# guessing passwords.
+AUTH_RATE_LIMIT = "10 per minute;50 per hour"
+# A chat message calls the LLM; the hourly cap of the old default stays.
+CHAT_RATE_LIMIT = "10 per minute;50 per hour"
+
 limiter = Limiter(
     key_func=_rate_limit_key,
-    default_limits=["200 per day", "50 per hour"],
+    default_limits=[DEFAULT_RATE_LIMIT],
     headers_enabled=True,
     storage_uri=_get_rate_limit_storage_uri(),
     strategy="fixed-window",
