@@ -454,7 +454,9 @@ def test_a_304_records_success_and_outcome_in_one_write() -> None:
     res.headers = {}
     with patch("tasks.fetch_feed_task.record_fetch_outcome") as outcome:
         task.handle_response(res)
-    outcome.assert_called_once_with("feed-1", 0, manual=False, fetched=True)
+    outcome.assert_called_once_with(
+        "feed-1", 0, manual=False, fetched=True, server_interval_s=None
+    )
 
 
 def test_the_registry_update_retries_a_conflict_with_another_writer() -> None:

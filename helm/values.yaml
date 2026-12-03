@@ -151,7 +151,9 @@ scheduler:
   # -- Longest wait, in hours, of a feed that has brought nothing new
   # (FEED_BACKOFF_MAX_HOURS, #414). After each empty fetch a feed skips twice
   # as many runs, up to this; a feed silent for 30 days is checked weekly.
-  # Set on the scheduler and the worker. 0 fetches every feed on every run.
+  # The same cap holds a feed whose fetches fail (#415). Set on the scheduler
+  # and the worker. 0 fetches every feed on every run (a server's Retry-After
+  # is still honoured).
   feedBackoffMaxHours: 6
   resources:
     requests:

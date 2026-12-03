@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
 import secrets
@@ -13,8 +13,11 @@ from .favicon_fetcher import fetch_favicon_url
 from .feed_state import (
     apply_fetch_success,
     modify_registry,
+    parse_retry_after,
     record_fetch_error,
     record_fetch_outcome,
+    server_interval,
+    store_server_interval,
 )
 
 logger = logging.getLogger(__name__)
@@ -42,6 +45,11 @@ class FetchFeedTask(threading.Thread):
         # What a 200 answer held, when it was not a feed with entries (#416):
         # "unparseable" or "no_entries"; None for a feed with entries.
         self.parse_problem: str | None = None
+        # The feed's <ttl>, in minutes, from the last body parsed, and the
+        # server's interval named by a 200 answer: None before one, 0.0 when
+        # the answer asks for no wait or names none (#415).
+        self.ttl: object = None
+        self.server_interval_s: float | None = None
         self.feed_id = feed_id
         self.url = url  # The current URL of the feed
         self.original_url = original_url  # The unchanging original URL
@@ -79,8 +87,17 @@ class FetchFeedTask(threading.Thread):
     def handle_response(self, response: requests.Response) -> None:
         if response.status_code == 304:
             logger.info(f"Feed not modified (HTTP 304): {self.url}")
+            # A 304 carries no body, so no <ttl>: the stored interval stays
+            # unless this answer's Cache-Control names one (or asks for none).
+            wait = server_interval(self._header(response, "Cache-Control"))
             # The success and the outcome in one conflict-safe write.
-            record_fetch_outcome(self.feed_id, 0, manual=self.manual, fetched=True)
+            record_fetch_outcome(
+                self.feed_id,
+                0,
+                manual=self.manual,
+                fetched=True,
+                server_interval_s=None if wait is None else wait.total_seconds(),
+            )
             return
 
         if response.status_code != 200:
@@ -88,7 +105,12 @@ class FetchFeedTask(threading.Thread):
             logger.error(
                 f"Failed to fetch: {self.url} with status code: {response.status_code}"
             )
-            self.record_fetch_error(error_msg)
+            retry_after = None
+            if response.status_code in (429, 503):
+                retry_after = parse_retry_after(
+                    self._header(response, "Retry-After"), datetime.now(timezone.utc)
+                )
+            self.record_fetch_error(error_msg, retry_after=retry_after)
             return
 
         logger.info(f"Successfully fetched: {self.url}")
@@ -107,6 +129,10 @@ class FetchFeedTask(threading.Thread):
         etag = response_headers.get("ETag")
         last_modified = response_headers.get("Last-Modified")
 
+        # The body's <ttl> is known now; nothing named means no wait.
+        wait = server_interval(self._header(response, "Cache-Control"), self.ttl)
+        self.server_interval_s = wait.total_seconds() if wait else 0.0
+
         # Pass feed_id directly
         self._update_registry(
             self.feed_id,
@@ -124,6 +150,15 @@ class FetchFeedTask(threading.Thread):
         if stored == CONTENT_UNCHANGED or self.manual:
             record_fetch_outcome(self.feed_id, 0, manual=self.manual)
 
+    @staticmethod
+    def _header(response: requests.Response, name: str) -> str | None:
+        headers = getattr(response, "headers", None) or {}
+        try:
+            value = headers.get(name)
+        except AttributeError:
+            return None
+        return value if isinstance(value, str) else None
+
     def process_articles(self, content: str) -> str:
         """Extract the feed title, and note whether the body is a feed at all."""
         try:
@@ -132,6 +167,7 @@ class FetchFeedTask(threading.Thread):
             logger.error(f"Error parsing feed for title: {e}")
             self.parse_problem = "unparseable"
             return ""
+        self.ttl = feed.feed.get("ttl")
         if feed.entries:
             self.parse_problem = None
         elif feed.get("bozo") and not feed.feed:
@@ -192,6 +228,8 @@ class FetchFeedTask(threading.Thread):
         """
         url_changes = is_redirect and reg_doc.get("url") != final_url
         changed = self._apply_parse_problem(reg_doc)
+        # The server's own interval, from this answer (#415).
+        changed = store_server_interval(reg_doc, self.server_interval_s) or changed
         for field, value in (
             ("title", feed_title),
             ("url", final_url if is_redirect else None),
@@ -279,9 +317,13 @@ class FetchFeedTask(threading.Thread):
             logger.error(f"Error updating content: {e}")
         return CONTENT_FAILED
 
-    def record_fetch_error(self, error_message: str) -> None:
-        """Record a fetch error in the feed registry (conflict-safe)."""
-        if record_fetch_error(self.feed_id, error_message):
+    def record_fetch_error(
+        self, error_message: str, retry_after: timedelta | None = None
+    ) -> None:
+        """Record a fetch error in the feed registry (conflict-safe), and
+        when to try again (#415): later after each failure in a row, and no
+        earlier than a 429's or 503's Retry-After."""
+        if record_fetch_error(self.feed_id, error_message, retry_after=retry_after):
             logger.info(f"Recorded fetch error for {self.feed_id}: {error_message}")
 
     def clear_fetch_error(self) -> None:
