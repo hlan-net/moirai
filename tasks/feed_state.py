@@ -181,20 +181,23 @@ def record_fetch_error(feed_id: str, error_message: str) -> bool:
 # How long a scheduler interval read from the config database is reused, so
 # that recording each feed's outcome does not read it again.
 INTERVAL_CACHE_SECONDS = 300.0
-_interval_cache: tuple[float, timedelta] | None = None
+# The last read: "at" (time.monotonic()) and "interval".
+_INTERVAL_CACHE: dict[str, float | timedelta] = {}
 
 
 def _scheduler_interval() -> timedelta:
     """The scheduler's interval, read at most every INTERVAL_CACHE_SECONDS."""
-    global _interval_cache
     now = time.monotonic()
+    read_at = _INTERVAL_CACHE.get("at")
+    cached = _INTERVAL_CACHE.get("interval")
     if (
-        _interval_cache is not None
-        and now - _interval_cache[0] < INTERVAL_CACHE_SECONDS
+        isinstance(read_at, float)
+        and isinstance(cached, timedelta)
+        and now - read_at < INTERVAL_CACHE_SECONDS
     ):
-        return _interval_cache[1]
+        return cached
     interval = _read_scheduler_interval()
-    _interval_cache = (now, interval)
+    _INTERVAL_CACHE.update(at=now, interval=interval)
     return interval
 
 

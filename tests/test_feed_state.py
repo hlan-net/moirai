@@ -609,7 +609,7 @@ def test_the_scheduler_interval_is_read_once_per_cache_period() -> None:
     from tasks import feed_state
 
     with (
-        patch.object(feed_state, "_interval_cache", None),
+        patch.dict(feed_state._INTERVAL_CACHE, clear=True),
         patch.object(
             feed_state, "_read_scheduler_interval", return_value=TEN_MIN
         ) as read,
