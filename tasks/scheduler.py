@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import logging
 import os
 import threading
@@ -7,6 +8,7 @@ import time
 import requests
 
 from api.db_config import get_couchdb_uri
+from .feed_state import is_due
 from .fetch_feed_task import FetchFeedTask
 from .init import rename_issue_fields
 from .scheduler_log import add_scheduler_log
@@ -67,6 +69,9 @@ def _process_feeds(feeds_db_url: str) -> dict:
         total = len(feeds)
         tasks: list[tuple[str, str, str, str | None, str | None]] = []
         skipped = 0
+        # Feeds whose next_fetch_at is still ahead (#414): left for a later run.
+        not_due = 0
+        now = datetime.now(timezone.utc)
 
         for feed_item in feeds:
             doc = feed_item.get("doc")
@@ -74,6 +79,9 @@ def _process_feeds(feeds_db_url: str) -> dict:
                 skipped += 1
                 continue
             if doc and doc.get("_id") and doc.get("url"):
+                if not is_due(doc, now):
+                    not_due += 1
+                    continue
                 original_url = doc.get("original_url") or doc.get("url")
                 tasks.append(
                     (
@@ -105,7 +113,12 @@ def _process_feeds(feeds_db_url: str) -> dict:
                     except Exception as e:
                         logger.error(f"Scheduler: Feed task failed: {e}")
 
-        return {"total": total, "started": len(tasks), "skipped": skipped}
+        return {
+            "total": total,
+            "started": len(tasks),
+            "skipped": skipped,
+            "not_due": not_due,
+        }
 
     except requests.exceptions.RequestException as e:
         logger.error(f"Scheduler: Error fetching feeds from CouchDB: {e}")
@@ -122,7 +135,13 @@ def _process_feeds(feeds_db_url: str) -> dict:
             {"error": str(e)},
         )
 
-    return {"total": 0, "started": 0, "skipped": 0, "error": "fetch_failed"}
+    return {
+        "total": 0,
+        "started": 0,
+        "skipped": 0,
+        "not_due": 0,
+        "error": "fetch_failed",
+    }
 
 
 def scheduler_loop(initial_interval: int) -> None:
@@ -174,6 +193,7 @@ def scheduler_loop(initial_interval: int) -> None:
                     "total": str(result.get("total", 0)),
                     "started": str(result.get("started", 0)),
                     "skipped": str(result.get("skipped", 0)),
+                    "not_due": str(result.get("not_due", 0)),
                 },
             )
         time.sleep(current_interval)

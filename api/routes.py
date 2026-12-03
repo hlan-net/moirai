@@ -9,6 +9,8 @@ from typing import Any
 from datetime import datetime, timezone
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
 from api.extensions import limiter, get_redis_client
+from tasks.feed_state import clear_backoff
+from api.feed_urls import find_registered, resolve_feed_url
 from tasks.fetch_feed_task import FetchFeedTask
 from tasks.favicon_fetcher import fetch_favicon_url
 from tasks.scheduler_log import get_scheduler_logs
@@ -273,10 +275,22 @@ def create_feed():
 
     feed_url = str(validated.url)
 
-    # Check if feed with this URL already exists
-    existing_feed = query_couchdb("feeds", selector={"original_url": feed_url}, limit=1)
-    if existing_feed:
-        abort(409, description="Feed with this URL already exists.")
+    # The same feed under another spelling of its address, or an address that
+    # redirects to a registered one, is refused like the same address (#416).
+    feeds = fetch_from_couchdb("feeds")
+    if feeds is None:
+        abort(503, description="Could not check whether the feed is registered.")
+    registered = find_registered(feeds, [feed_url]) or find_registered(
+        feeds, [resolve_feed_url(feed_url)]
+    )
+    if registered:
+        abort(
+            409,
+            description=(
+                "Feed with this URL already exists: "
+                f"{registered.get('title') or registered.get('url')}."
+            ),
+        )
 
     # Generate a GUID for the feed_id
     feed_id = str(uuid.uuid4())
@@ -343,6 +357,38 @@ def update_feed(feed_id):
     except ValidationError as e:
         abort(400, description=str(e))
 
+    # The fetch task and the enrichment worker write the same document (#414,
+    # #416): a write that loses to one of them is redone on a fresh read.
+    for _ in range(FEED_EDIT_ATTEMPTS):
+        previous_url, category_changed = _apply_feed_edit(feed, validated)
+        if update_couchdb_doc("feeds", feed_id, feed):
+            break
+        feed = fetch_from_couchdb("feeds", feed_id)
+        if not feed:
+            abort(404, description=ERROR_FEED_NOT_FOUND)
+    else:
+        abort(500, description="Failed to update feed")
+
+    invalidate_feed_mappings_cache()
+    if category_changed:
+        # Stored articles carry the URL they were fetched from, so a URL
+        # replaced in this same request is re-filed too.
+        backfill_sections.start_feed_refile(
+            list(
+                dict.fromkeys([feed.get("url"), previous_url, feed.get("original_url")])
+            )
+        )
+    return jsonify(feed)
+
+
+FEED_EDIT_ATTEMPTS = 3
+
+
+def _apply_feed_edit(
+    feed: dict, validated: FeedUpdateRequest
+) -> tuple[str | None, bool]:
+    """Apply an edit to a feed document; the URL it had and whether its
+    section changed."""
     if validated.title is not None:
         feed["title"] = validated.title
 
@@ -352,7 +398,7 @@ def update_feed(feed_id):
         feed["url"] = str(validated.new_url)
 
     # Section/category change (#266). New articles pick it up at ingestion;
-    # existing ones are re-filed in the background below, since the worker's
+    # existing ones are re-filed in the background, since the worker's
     # startup backfill never moves feed-decided articles.
     category_changed = False
     if validated.category is not None:
@@ -360,21 +406,9 @@ def update_feed(feed_id):
         category_changed = new_category != feed.get("category")
         feed["category"] = new_category
 
-    if update_couchdb_doc("feeds", feed_id, feed):
-        invalidate_feed_mappings_cache()
-        if category_changed:
-            # Stored articles carry the URL they were fetched from, so a URL
-            # replaced in this same request is re-filed too.
-            backfill_sections.start_feed_refile(
-                list(
-                    dict.fromkeys(
-                        [feed.get("url"), previous_url, feed.get("original_url")]
-                    )
-                )
-            )
-        return jsonify(feed)
-    else:
-        abort(500, description="Failed to update feed")
+    # An edit of the feed puts it back in the normal cycle (#414).
+    clear_backoff(feed)
+    return previous_url, category_changed
 
 
 @api_blueprint.route("/feeds/refresh", methods=["POST"])
@@ -392,7 +426,7 @@ def refresh_feeds():
         original_url = feed.get("original_url")
         if feed_id and url and original_url:
             # Run in background thread (FetchFeedTask inherits from threading.Thread)
-            task = FetchFeedTask(feed_id, url, original_url)
+            task = FetchFeedTask(feed_id, url, original_url, manual=True)
             task.start()
             count += 1
 
@@ -421,7 +455,7 @@ def refresh_single_feed(feed_url):
     original_url = feed.get("original_url")
 
     # Run in background thread
-    task = FetchFeedTask(feed_id, current_url, original_url)
+    task = FetchFeedTask(feed_id, current_url, original_url, manual=True)
     task.start()
 
     return jsonify({"status": "started", "url": feed_url})

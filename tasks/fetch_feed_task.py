@@ -10,8 +10,19 @@ import requests
 
 from api.db_config import get_couchdb_uri
 from .favicon_fetcher import fetch_favicon_url
+from .feed_state import (
+    apply_fetch_success,
+    modify_registry,
+    record_fetch_error,
+    record_fetch_outcome,
+)
 
 logger = logging.getLogger(__name__)
+
+# What _store_content did with a 200 answer's body.
+CONTENT_STORED = "stored"
+CONTENT_UNCHANGED = "unchanged"
+CONTENT_FAILED = "failed"
 
 
 class FetchFeedTask(threading.Thread):
@@ -23,8 +34,14 @@ class FetchFeedTask(threading.Thread):
         delay_ignored: int = 0,
         etag: str | None = None,
         last_modified: str | None = None,
+        manual: bool = False,
     ) -> None:
         threading.Thread.__init__(self)
+        # A fetch asked for by hand resets the feed's backoff (#414).
+        self.manual = manual
+        # What a 200 answer held, when it was not a feed with entries (#416):
+        # "unparseable" or "no_entries"; None for a feed with entries.
+        self.parse_problem: str | None = None
         self.feed_id = feed_id
         self.url = url  # The current URL of the feed
         self.original_url = original_url  # The unchanging original URL
@@ -62,7 +79,8 @@ class FetchFeedTask(threading.Thread):
     def handle_response(self, response: requests.Response) -> None:
         if response.status_code == 304:
             logger.info(f"Feed not modified (HTTP 304): {self.url}")
-            self.clear_fetch_error()
+            # The success and the outcome in one conflict-safe write.
+            record_fetch_outcome(self.feed_id, 0, manual=self.manual, fetched=True)
             return
 
         if response.status_code != 200:
@@ -98,16 +116,29 @@ class FetchFeedTask(threading.Thread):
             etag=etag,
             last_modified=last_modified,
         )
-        self._store_content(self.feed_id, response, final_url, is_redirect)
+        stored = self._store_content(self.feed_id, response, final_url, is_redirect)
+        # A changed body is read by the enrichment worker, which knows how many
+        # of its articles are new and records the outcome (#414). An unchanged
+        # one brings nothing new; a manual fetch resets the backoff either way.
+        # When the body could not be stored nothing is known: no outcome.
+        if stored == CONTENT_UNCHANGED or self.manual:
+            record_fetch_outcome(self.feed_id, 0, manual=self.manual)
 
     def process_articles(self, content: str) -> str:
-        """Extract feed title using feedparser."""
+        """Extract the feed title, and note whether the body is a feed at all."""
         try:
             feed = feedparser.parse(content)
-            return feed.feed.get("title", "")
         except Exception as e:
             logger.error(f"Error parsing feed for title: {e}")
+            self.parse_problem = "unparseable"
             return ""
+        if feed.entries:
+            self.parse_problem = None
+        elif feed.get("bozo") and not feed.feed:
+            self.parse_problem = "unparseable"
+        else:
+            self.parse_problem = "no_entries"
+        return feed.feed.get("title", "")
 
     def _update_registry(
         self,
@@ -118,68 +149,77 @@ class FetchFeedTask(threading.Thread):
         etag: str | None = None,
         last_modified: str | None = None,
     ) -> None:
-        """Update feed registry with title, resolved URL and favicon."""
-        try:
-            res = requests.get(f"{self.registry_url}/{feed_id}", timeout=10)
-            if res.status_code == 200:
-                self._update_existing_registry(
-                    feed_id,
-                    res.json(),
-                    feed_title,
-                    final_url,
-                    is_redirect,
-                    etag=etag,
-                    last_modified=last_modified,
-                )
-            else:
-                logger.error(
-                    f"Error: Feed {feed_id} not found in registry. Cannot update."
-                )
-        except Exception as e:
-            logger.error(f"Error checking registry for {feed_id}: {e}")
+        """Update feed registry with title, resolved URL and favicon.
 
-    def _update_existing_registry(
+        Conflict-safe (``modify_registry``): a write that loses to another,
+        such as the enrichment worker's outcome, is tried again on a fresh
+        read instead of being lost or overwriting the other.
+        """
+        favicon: dict[str, str | None] = {}
+
+        def change(reg_doc: dict) -> bool:
+            changed = self._apply_registry_update(
+                reg_doc,
+                feed_title,
+                final_url,
+                is_redirect,
+                etag=etag,
+                last_modified=last_modified,
+                favicon=favicon,
+            )
+            if changed:
+                logger.info(
+                    f"Updating registry for {reg_doc.get('original_url', feed_id)} "
+                    f"(Title: {feed_title}, URL: {final_url})"
+                )
+            return changed
+
+        modify_registry(feed_id, change)
+
+    def _apply_registry_update(
         self,
-        feed_id: str,
         reg_doc: dict,
         feed_title: str,
         final_url: str,
         is_redirect: bool,
         etag: str | None = None,
         last_modified: str | None = None,
-    ) -> None:
-        needs_update = False
-        if feed_title and reg_doc.get("title") != feed_title:
-            reg_doc["title"] = feed_title
-            needs_update = True
+        favicon: dict[str, str | None] | None = None,
+    ) -> bool:
+        """Apply what a 200 answer says about the feed; whether it changed.
 
-        if is_redirect and reg_doc.get("url") != final_url:
-            reg_doc["url"] = final_url
-            needs_update = True
-
-        if etag and reg_doc.get("etag") != etag:
-            reg_doc["etag"] = etag
-            needs_update = True
-
-        if last_modified and reg_doc.get("last_modified") != last_modified:
-            reg_doc["last_modified"] = last_modified
-            needs_update = True
+        ``favicon`` caches the favicon lookup across retries of the write.
+        """
+        url_changes = is_redirect and reg_doc.get("url") != final_url
+        changed = self._apply_parse_problem(reg_doc)
+        for field, value in (
+            ("title", feed_title),
+            ("url", final_url if is_redirect else None),
+            ("etag", etag),
+            ("last_modified", last_modified),
+        ):
+            if value and reg_doc.get(field) != value:
+                reg_doc[field] = value
+                changed = True
 
         # Fetch and store favicon if not already present or if URL changed
-        if not reg_doc.get("favicon_url") or (
-            is_redirect and reg_doc.get("url") != final_url
-        ):
-            favicon_url = fetch_favicon_url(final_url)
-            if favicon_url and reg_doc.get("favicon_url") != favicon_url:
-                reg_doc["favicon_url"] = favicon_url
-                needs_update = True
+        if not reg_doc.get("favicon_url") or url_changes:
+            cache = favicon if favicon is not None else {}
+            if "url" not in cache:
+                cache["url"] = fetch_favicon_url(final_url)
+            if cache["url"] and reg_doc.get("favicon_url") != cache["url"]:
+                reg_doc["favicon_url"] = cache["url"]
+                changed = True
+        return changed
 
-        if needs_update:
-            logger.info(
-                f"Updating registry for {reg_doc.get('original_url', feed_id)} "
-                f"(Title: {feed_title}, URL: {final_url})"
-            )
-            requests.put(f"{self.registry_url}/{feed_id}", json=reg_doc, timeout=10)
+    def _apply_parse_problem(self, reg_doc: dict) -> bool:
+        """Record, or clear, what was wrong with the body (#416)."""
+        if self.parse_problem:
+            if reg_doc.get("last_fetch_problem") == self.parse_problem:
+                return False
+            reg_doc["last_fetch_problem"] = self.parse_problem
+            return True
+        return reg_doc.pop("last_fetch_problem", None) is not None
 
     def _store_content(
         self,
@@ -187,8 +227,14 @@ class FetchFeedTask(threading.Thread):
         response: requests.Response,
         final_url: str,
         is_redirect: bool,
-    ) -> None:
-        """Store the latest feed content if it has changed."""
+    ) -> str:
+        """Store the latest feed content if it has changed.
+
+        Returns ``CONTENT_STORED`` (a changed body, which the enrichment
+        worker will read), ``CONTENT_UNCHANGED`` (the stored body has the same
+        hash) or ``CONTENT_FAILED`` (``feed_content`` could not be read or
+        written: nothing is known about the body).
+        """
         body_hash = hashlib.sha256(response.text.encode("utf-8")).hexdigest()
         doc = {
             "url": final_url,  # Store final resolved URL
@@ -197,6 +243,9 @@ class FetchFeedTask(threading.Thread):
             "body": response.text,
             "body_hash": body_hash,
             "fetched_at": time.time(),
+            # The enrichment worker records the outcome of a changed body; a
+            # manual fetch resets the backoff there too (#414).
+            "manual": self.manual,
         }
 
         try:
@@ -214,48 +263,30 @@ class FetchFeedTask(threading.Thread):
                     logger.info(
                         f"No content changes for {self.url}. Content up to date."
                     )
-                    return
+                    return CONTENT_UNCHANGED
                 doc["_rev"] = current_doc["_rev"]
+            elif res.status_code != 404:
+                logger.error(f"Failed to read content: HTTP {res.status_code}")
+                return CONTENT_FAILED
 
             # Update latest content
             res = requests.put(f"{self.content_url}/{feed_id}", json=doc, timeout=10)
             if res.status_code in (200, 201):
                 logger.info(f"Stored latest content for {self.url}")
-            else:
-                logger.error(f"Failed to store content: {res.text}")
+                return CONTENT_STORED
+            logger.error(f"Failed to store content: {res.text}")
         except Exception as e:
             logger.error(f"Error updating content: {e}")
+        return CONTENT_FAILED
 
     def record_fetch_error(self, error_message: str) -> None:
-        """Record a fetch error in the feed registry."""
-        feed_id = self.feed_id
-        try:
-            res = requests.get(f"{self.registry_url}/{feed_id}", timeout=10)
-            if res.status_code == 200:
-                reg_doc = res.json()
-                reg_doc["last_fetch_error"] = error_message
-                reg_doc["last_fetch_at"] = datetime.now(timezone.utc).isoformat()
-                requests.put(f"{self.registry_url}/{feed_id}", json=reg_doc, timeout=10)
-                logger.info(
-                    f"Recorded fetch error for "
-                    f"{reg_doc.get('original_url', feed_id)}: {error_message}"
-                )
-        except Exception as e:
-            logger.error(f"Failed to record fetch error for {feed_id}: {e}")
+        """Record a fetch error in the feed registry (conflict-safe)."""
+        if record_fetch_error(self.feed_id, error_message):
+            logger.info(f"Recorded fetch error for {self.feed_id}: {error_message}")
 
     def clear_fetch_error(self) -> None:
-        """Clear any previous fetch error in the feed registry."""
-        feed_id = self.feed_id
-        try:
-            res = requests.get(f"{self.registry_url}/{feed_id}", timeout=10)
-            if res.status_code == 200:
-                reg_doc = res.json()
-                if "last_fetch_error" in reg_doc:
-                    del reg_doc["last_fetch_error"]
-                reg_doc["last_fetch_at"] = datetime.now(timezone.utc).isoformat()
-                requests.put(f"{self.registry_url}/{feed_id}", json=reg_doc, timeout=10)
-                logger.info(
-                    f"Cleared fetch error for {reg_doc.get('original_url', feed_id)}"
-                )
-        except Exception as e:
-            logger.error(f"Failed to clear fetch error for {feed_id}: {e}")
+        """Record a successful fetch: clear the error, set the times
+        (conflict-safe)."""
+        now = datetime.now(timezone.utc)
+        if modify_registry(self.feed_id, lambda doc: apply_fetch_success(doc, now)):
+            logger.info(f"Cleared fetch error for {self.feed_id}")

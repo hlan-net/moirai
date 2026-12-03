@@ -3,6 +3,14 @@ import { onMounted, ref, computed, watch, nextTick } from 'vue'
 import { getHostname, isValidUrl } from '../utils/formatters'
 import { useAuthStore } from '../stores/auth'
 import { authFetch } from '../utils/authFetch'
+import {
+  SILENT_DAYS,
+  ago,
+  byLastArticle,
+  fetchProblem,
+  isSilent,
+  lastSuccess,
+} from '../utils/feedHealth'
 
 interface Feed {
   _id: string
@@ -12,6 +20,10 @@ interface Feed {
   favicon_url?: string
   last_fetch_error?: string
   last_fetch_at?: string
+  added_at?: string
+  last_article_at?: string | null
+  last_success_at?: string
+  last_fetch_problem?: string
 }
 
 const feeds = ref<Feed[]>([])
@@ -25,6 +37,9 @@ const bulkImporting = ref(false)
 const bulkImportResults = ref<any>(null)
 const notification = ref<{ message: string; type: 'error' | 'success' | 'warning' } | null>(null)
 const searchQuery = ref('')
+// The list in the order the API gives it, or by last article, oldest first,
+// to find the feeds that have gone quiet (#416).
+const sortMode = ref<'default' | 'last-article'>('default')
 const bulkDeleteMode = ref(false)
 const selectedFeedIds = ref<Set<string>>(new Set())
 
@@ -58,6 +73,11 @@ const urlCount = computed(() => {
 
 // Computed: Filtered feeds based on search query
 const filteredFeeds = computed(() => {
+  const matching = matchingFeeds.value
+  return sortMode.value === 'last-article' ? [...matching].sort(byLastArticle) : matching
+})
+
+const matchingFeeds = computed(() => {
   if (!searchQuery.value.trim()) return feeds.value
 
   const query = searchQuery.value.toLowerCase()
@@ -605,6 +625,10 @@ const bulkImportFeeds = async () => {
       >
         ×
       </button>
+      <select v-model="sortMode" class="sort-select" aria-label="Sort feeds">
+        <option value="default">As added</option>
+        <option value="last-article">Last article, oldest first</option>
+      </select>
     </div>
 
     <!-- Bulk Delete Controls -->
@@ -704,6 +728,18 @@ const bulkImportFeeds = async () => {
             </option>
           </select>
           <span v-else-if="feed.category" class="category-tag">{{ feed.category }}</span>
+          <div class="feed-health">
+            <span :title="feed.last_article_at ?? undefined"
+              >Last article {{ ago(feed.last_article_at) }}</span
+            >
+            <span :title="lastSuccess(feed)">· Fetched {{ ago(lastSuccess(feed)) }}</span>
+            <span v-if="isSilent(feed)" class="health-badge silent"
+              >Silent {{ SILENT_DAYS }}+ days</span
+            >
+            <span v-if="fetchProblem(feed)" class="health-badge broken">{{
+              fetchProblem(feed)
+            }}</span>
+          </div>
         </div>
         <div class="feed-actions" @click.stop @keydown.stop>
           <div
@@ -1014,6 +1050,39 @@ h2 {
   color: #cc0000;
   background: rgba(204, 0, 0, 0.1);
 }
+.feed-health {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
+
+.health-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid currentColor;
+  opacity: 1;
+}
+
+.health-badge.silent {
+  color: var(--text-color);
+}
+
+.health-badge.broken {
+  color: #ff9800;
+}
+
+.sort-select {
+  margin-left: 8px;
+  padding: 6px 8px;
+  background: var(--input-bg);
+  color: var(--input-text);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+
 .warning-icon {
   color: #ff9800;
   cursor: help;

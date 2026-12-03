@@ -5,6 +5,10 @@ import logging
 from typing import Optional
 from api.db_config import get_couchdb_uri
 from .article_processor import ArticleProcessor
+from .feed_state import modify_registry, parse_time, record_fetch_outcome
+
+# Titles a feed has before its own is known.
+PLACEHOLDER_TITLES = ("", "Pending Enrichment...", "Unknown Feed")
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +134,30 @@ class EnrichmentWorker(threading.Thread):
             feed_url, body, feed_category
         )
 
-        # Store each article
+        # Store each article; count the new ones for the feed's backoff and
+        # keep the newest publication time for its health (#414, #416).
+        new_articles = 0
+        newest_published = None
         for article in articles:
-            self.processor.store_article(article)
+            if self.processor.store_article(article) is True:
+                new_articles += 1
+                published = parse_time(article.get("published"))
+                if published and (
+                    newest_published is None or published > newest_published
+                ):
+                    newest_published = published
 
-        logger.info(f"Asynchronously processed {len(articles)} articles for {feed_url}")
+        logger.info(
+            f"Asynchronously processed {len(articles)} articles for {feed_url} "
+            f"({new_articles} new)"
+        )
+        record_fetch_outcome(
+            content_doc_id,
+            new_articles,
+            newest_published.isoformat() if newest_published else None,
+            # A body stored by a manual fetch keeps its reset (#414).
+            manual=bool(content_doc.get("manual")),
+        )
 
         # Update feed title in registry if it was missing
         if feed_title:
@@ -158,48 +181,32 @@ class EnrichmentWorker(threading.Thread):
             )
         return None
 
-    def update_feed_title(self, registry_doc_id, feed_title):
-        """Update the feed title in the registry if it is currently 'Pending Enrichment...' or empty.
+    def update_feed_title(self, registry_doc_id: str, feed_title: str) -> None:
+        """Set the feed's title in the registry when it has none yet
+        ('Pending Enrichment...', 'Unknown Feed' or empty).
+
+        Conflict-safe (``modify_registry``): a write that loses to the fetch
+        task or another outcome is redone on a fresh read, never lost or
+        written over theirs.
 
         Args:
             registry_doc_id: The document ID from the feed_content document's _id field.
                             This corresponds to the hash of the original feed URL.
             feed_title: The title to set in the registry
         """
-        registry_url = f"{self.couchdb_url}{self.registry_name}"
-        try:
-            res = requests.get(f"{registry_url}/{registry_doc_id}", timeout=10)
-            if res.status_code == 200:
-                reg_doc = res.json()
-                current_title = reg_doc.get("title", "")
 
-                if (
-                    not current_title
-                    or current_title == "Pending Enrichment..."
-                    or current_title == "Unknown Feed"
-                ):
-                    reg_doc["title"] = feed_title
-                    update_res = requests.put(
-                        f"{registry_url}/{registry_doc_id}",
-                        json=reg_doc,
-                        timeout=10,
-                    )
-                    if update_res.status_code in (200, 201):
-                        logger.info(
-                            f"Updated registry title for {registry_doc_id} -> {feed_title}"
-                        )
-                    else:
-                        logger.error(
-                            f"Failed to update registry title: {update_res.status_code} {update_res.text}"
-                        )
-            elif res.status_code != 404:
-                logger.error(
-                    f"EnrichmentWorker: unexpected registry status {res.status_code} for {registry_doc_id}"
-                )
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Failed to update registry title: {e}")
-        except ValueError as e:
-            logger.error(f"Failed to parse registry response: {e}")
+        set_title: list[bool] = []
+
+        def change(reg_doc: dict) -> bool:
+            set_title.clear()
+            if reg_doc.get("title", "") not in PLACEHOLDER_TITLES:
+                return False
+            reg_doc["title"] = feed_title
+            set_title.append(True)
+            return True
+
+        if modify_registry(registry_doc_id, change) and set_title:
+            logger.info(f"Updated registry title for {registry_doc_id} -> {feed_title}")
 
 
 # Global instance

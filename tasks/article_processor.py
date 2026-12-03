@@ -127,8 +127,11 @@ class ArticleProcessor:
             logger.error(f"Error parsing feed {feed_url}: {err}")
             return "Unknown Feed", []
 
-    def store_article(self, article):
-        """Stores the article in CouchDB if it doesn't already exist."""
+    def store_article(self, article: dict) -> bool:
+        """Stores the article in CouchDB if it doesn't already exist.
+
+        Returns whether the article was new and was stored.
+        """
         hash_payload = {
             "title": article["title"],
             "link": article["link"],
@@ -149,13 +152,14 @@ class ArticleProcessor:
         try:
             response = requests.head(f"{self.couchdb_url}/{article_hash}", timeout=10)
             if response.status_code == 200:
-                return
+                return False
 
             response = requests.post(self.couchdb_url, json=article, timeout=10)
             if response.status_code not in (200, 201):
                 logger.error(
                     f"Failed to store article {article_hash}: {response.status_code} {response.text}"
                 )
+                return False
             else:
                 # Invalidate cache on new article
                 try:
@@ -164,7 +168,9 @@ class ArticleProcessor:
                         redis_client.delete(*STREAM_CACHE_KEYS)
                 except Exception as e:
                     logger.error(f"Redis invalidation error: {e}")
+                return True
         except requests.exceptions.RequestException as err:
             logger.error(f"Error storing article {article_hash}: {err}")
         except Exception as err:
             logger.error(f"Unexpected error storing article {article_hash}: {err}")
+        return False

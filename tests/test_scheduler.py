@@ -66,7 +66,7 @@ def test_process_feeds_bounds_concurrency_and_skips_design_docs(monkeypatch):
     ):
         result = _process_feeds("http://couchdb/feeds/_all_docs?include_docs=true")
 
-    assert result == {"total": 8, "started": 6, "skipped": 2}
+    assert result == {"total": 8, "started": 6, "skipped": 2, "not_due": 0}
     assert peak <= 2
     assert sorted(seen_etags) == [f'"etag-{i}"' for i in range(6)]
     # Only the malformed non-design doc logs a feed_skipped warning
@@ -86,14 +86,16 @@ def test_fetch_feed_task_conditional_get_and_304():
     with (
         patch("tasks.fetch_feed_task.requests.put") as mock_put,
         patch("tasks.fetch_feed_task.requests.get", return_value=resp_304) as mock_get,
-        patch.object(task, "clear_fetch_error") as mock_clear,
         patch.object(task, "process_articles") as mock_parse,
+        patch("tasks.fetch_feed_task.record_fetch_outcome") as mock_outcome,
     ):
         task.fetch_url()
+
+    # A 304 brings nothing new (#414); the success goes in the same write.
+    mock_outcome.assert_called_once_with("feed-1", 0, manual=False, fetched=True)
 
     assert mock_put.call_count == 2
     headers = mock_get.call_args.kwargs["headers"]
     assert headers["If-None-Match"] == '"v1"'
     assert headers["If-Modified-Since"] == "Mon, 26 Oct 2026 12:00:00 GMT"
-    mock_clear.assert_called_once()
     mock_parse.assert_not_called()
