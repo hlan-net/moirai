@@ -729,9 +729,9 @@ const toggleTheme = () => {
         </div>
       </header>
 
-      <div v-if="streamError && !searchQuery" class="stream-notice" role="status">
+      <output v-if="streamError && !searchQuery" class="stream-notice">
         {{ streamError }}
-      </div>
+      </output>
       <div v-if="viewLoading" class="loading">
         {{ searchQuery ? 'Searching...' : 'Loading stream...' }}
       </div>
@@ -1657,6 +1657,7 @@ const toggleTheme = () => {
 }
 
 .stream-notice {
+  display: block;
   margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--border-color);
