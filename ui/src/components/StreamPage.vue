@@ -1310,8 +1310,17 @@ const toggleTheme = () => {
 
 .compact-tags {
   display: flex;
+  align-items: center;
   gap: 4px;
   margin-left: auto;
+}
+
+/* In a row every dot is as large as an Event's numbered pill, so a row's dots
+   line up whatever they are; the popover keeps the small ones. */
+.compact-tags .dot-tag {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
 }
 
 .dot-tag {
@@ -1367,7 +1376,7 @@ const toggleTheme = () => {
   position: relative;
 }
 
-/* A hit area larger than the 8px dot. */
+/* A hit area larger than the dot. */
 .dot-btn::after {
   content: '';
   position: absolute;
