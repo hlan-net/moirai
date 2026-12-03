@@ -42,22 +42,11 @@ def _get_rate_limit_storage_uri() -> str:
     return "memory://"
 
 
-def _rate_limit_key() -> str:
-    """Build a stable limiter key with auth-aware fallbacks.
+def _client_address_key() -> str:
+    """The limiter key of the client's address.
 
-    Priority:
-    1) Bearer token hash (distinguishes users behind shared proxies)
-    2) X-Forwarded-For first hop
-    3) X-Real-IP
-    4) Remote address fallback
+    Priority: X-Forwarded-For first hop, X-Real-IP, the remote address.
     """
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:].strip()
-        if token:
-            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
-            return f"token:{token_hash[:16]}"
-
     x_forwarded_for = request.headers.get("X-Forwarded-For", "")
     if x_forwarded_for:
         forwarded_ip = x_forwarded_for.split(",")[0].strip()
@@ -71,13 +60,32 @@ def _rate_limit_key() -> str:
     return f"ip:{get_remote_address()}"
 
 
+def _rate_limit_key() -> str:
+    """Build a stable limiter key with auth-aware fallbacks.
+
+    Priority:
+    1) Bearer token hash (distinguishes users behind shared proxies)
+    2) the client's address (``_client_address_key``)
+    """
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        if token:
+            token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+            return f"token:{token_hash[:16]}"
+    return _client_address_key()
+
+
 # The limit of a route without one of its own. Per minute only: a daily or
 # hourly cap is reached by normal use of a page left open (#444). A route that
 # needs a tighter bound (sign-in, chat) names its own.
 DEFAULT_RATE_LIMIT = "60 per minute"
 # Sign-in and registration keep the hourly cap of the old default, against
-# guessing passwords.
+# guessing passwords. Counted by address (AUTH_RATE_LIMIT_KEY): these routes
+# do not check a bearer token, so a new made-up one on each request would
+# otherwise get a fresh count.
 AUTH_RATE_LIMIT = "10 per minute;50 per hour"
+AUTH_RATE_LIMIT_KEY = _client_address_key
 # A chat message calls the LLM; the hourly cap of the old default stays.
 CHAT_RATE_LIMIT = "10 per minute;50 per hour"
 

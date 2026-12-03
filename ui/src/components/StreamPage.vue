@@ -349,7 +349,7 @@ const fetchStream = async (isManual = false) => {
   } catch (error) {
     if (isCurrent()) {
       console.error('Error fetching RSS stream:', error)
-      streamError.value = 'The stream could not be refreshed. It is tried again in two minutes.'
+      streamError.value = 'The stream could not be refreshed. It will be retried in two minutes.'
     }
   } finally {
     if (isCurrent()) {

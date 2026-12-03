@@ -99,6 +99,26 @@ def test_sign_in_keeps_its_own_tighter_limit(limited_client) -> None:
     assert answers[10] == 429
 
 
+def test_a_new_bearer_value_on_each_try_does_not_get_a_fresh_count(
+    limited_client,
+) -> None:
+    """Sign-in does not check a bearer token, so it is counted by address."""
+    with patch("api.auth.get_user_by_email", return_value=None):
+        answers = [
+            limited_client.post(
+                "/api/auth/login",
+                json={"email": "nobody@example.com", "password": "x"},
+                headers={
+                    "X-Forwarded-For": "198.51.100.26",
+                    "Authorization": f"Bearer made-up-{i}",
+                },
+            ).status_code
+            for i in range(11)
+        ]
+    assert answers[:10] == [401] * 10
+    assert answers[10] == 429
+
+
 def test_chat_keeps_its_own_tighter_limit(limited_client) -> None:
     assert "hour" in CHAT_RATE_LIMIT
     headers = {"X-Forwarded-For": "198.51.100.24"}

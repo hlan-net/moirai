@@ -4,7 +4,7 @@ import datetime
 import logging
 from functools import wraps
 from flask import Blueprint, request, jsonify, g
-from api.extensions import AUTH_RATE_LIMIT, limiter
+from api.extensions import AUTH_RATE_LIMIT, AUTH_RATE_LIMIT_KEY, limiter
 from api.passwords import hash_password, verify_password
 from api.db import (
     get_user_by_email,
@@ -138,7 +138,7 @@ def _get_or_create_github_user(email, github_id):
 
 
 @auth_blueprint.route("/login/github", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT)
+@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def github_login():
     code = request.json.get("code")
     if not code:
@@ -265,7 +265,7 @@ def admin_required(f):
 
 
 @auth_blueprint.route("/register", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT)
+@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def register():
     data = request.json
     email = data.get("email")
@@ -294,7 +294,7 @@ def register():
 
 
 @auth_blueprint.route("/login", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT)
+@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def login():
     data = request.json
     email = data.get("email")
@@ -320,7 +320,7 @@ def login():
 
 
 @auth_blueprint.route("/login/google", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT)
+@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def google_login():
     token = request.json.get("token")
     if not token:
@@ -380,7 +380,7 @@ def google_login():
 
 
 @auth_blueprint.route("/login/entra", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT)
+@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def entra_login():
     # Frontend should handle the redirect flow and get the access token/id token
     # Here we expect the ID Token to verify identity
