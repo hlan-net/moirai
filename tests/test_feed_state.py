@@ -572,3 +572,51 @@ def test_record_fetch_outcome_with_fetched_writes_the_success_too() -> None:
     assert "last_fetch_error" not in doc
     assert doc["last_success_at"] == doc["last_fetch_at"]
     assert doc["empty_streak"] == 1
+
+
+@pytest.mark.parametrize(
+    "title, written",
+    [
+        ("", True),
+        ("Pending Enrichment...", True),
+        ("Unknown Feed", True),
+        ("Mine", False),
+    ],
+)
+def test_the_worker_sets_a_missing_title_conflict_safely(title, written) -> None:
+    from tasks.enrichment_worker import EnrichmentWorker
+
+    first = {"_id": "f", "_rev": "1", "title": title}
+    fresh = {"_id": "f", "_rev": "2", "title": title, "empty_streak": 2}
+    reads = [MagicMock(status_code=200), MagicMock(status_code=200)]
+    reads[0].json.return_value = first
+    reads[1].json.return_value = fresh
+    puts = [MagicMock(status_code=409), MagicMock(status_code=201)]
+    with (
+        patch("tasks.feed_state.requests.get", side_effect=reads),
+        patch("tasks.feed_state.requests.put", side_effect=puts) as put,
+    ):
+        EnrichmentWorker().update_feed_title("f", "Real Title")
+    if written:
+        # The lost write is redone on the fresh read, keeping its fields.
+        assert put.call_count == 2
+        assert put.call_args.kwargs["json"] == {**fresh, "title": "Real Title"}
+    else:
+        put.assert_not_called()
+
+
+def test_the_scheduler_interval_is_read_once_per_cache_period() -> None:
+    from tasks import feed_state
+
+    with (
+        patch.object(feed_state, "_interval_cache", None),
+        patch.object(
+            feed_state, "_read_scheduler_interval", return_value=TEN_MIN
+        ) as read,
+        patch("tasks.feed_state.time.monotonic", side_effect=[0.0, 10.0, 301.0]),
+    ):
+        assert feed_state._scheduler_interval() == TEN_MIN
+        assert feed_state._scheduler_interval() == TEN_MIN
+        assert read.call_count == 1
+        feed_state._scheduler_interval()
+        assert read.call_count == 2
