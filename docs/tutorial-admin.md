@@ -1,429 +1,262 @@
-# Moirai Admin Guide: Deployment & Management
+# Moirai Admin Guide
 
-Welcome to the Moirai admin guide! This document covers deploying, configuring, and maintaining Moirai for your organization.
+How to install Moirai, add its users and feeds, and keep it running. The Helm chart's values are described in [`helm/README.md`](../helm/README.md); the LLM settings in [`llm-configuration.md`](./llm-configuration.md).
 
 ---
 
 ## Part 1: Deployment
 
-### Prerequisites
+Moirai runs in one of two ways:
 
-- **Docker & Docker Compose** (recommended) OR Linux/macOS with Python 3.12
-- **CouchDB 3.2+** (persistent database)
-- **Redis 6.0+** (caching & distributed locks)
-- **3-4 GB RAM, 20 GB disk** minimum
+- **Kubernetes with the Helm chart**: the way to run it for good. The scheduler runs as a CronJob, the services restart on their own, and the database is on a persistent volume.
+- **docker-compose on one machine**: to try it out or to develop it. The compose file mounts the checkout into the containers and has no scheduler.
 
-### Option A: Docker Compose (Recommended)
+Both need CouchDB and Redis; both setups bring their own.
 
-Fastest path to production.
+### Option A: Kubernetes (Helm)
 
-#### 1. Clone the Repository
+Follow [`helm/README.md`](../helm/README.md): it lists what the chart installs, the values you must set (admin user, JWT secret, CouchDB and Redis passwords, storage class, host name) and the rest by area. In short:
+
 ```bash
-git clone https://github.com/your-org/moirai.git
+helm install moirai oci://ghcr.io/hlan-net/charts/moirai \
+  -n moirai --create-namespace -f my-values.yaml
+```
+
+Pin `api.image.tag` and `ui.image.tag` to a release; the default `main` is the latest build of the main branch. The install notes print the address of the UI.
+
+### Option B: docker-compose
+
+Needs Docker with Compose, and Node.js with Yarn to build the UI once (the Node major in `ui/.nvmrc`).
+
+#### 1. Settings
+
+```bash
+git clone https://github.com/hlan-net/moirai.git
 cd moirai
+cp .env.example .env
 ```
 
-#### 2. Set Environment Variables
-Create `.env` file:
-```env
-# CouchDB
-COUCHDB_URI=http://couchdb:5984/
-COUCHDB_USER=admin
-COUCHDB_PASSWORD=secure_password_here
+Set at least these in `.env`:
 
-# Admin Credentials
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=change_this_to_something_secure
+| Variable | What |
+|---|---|
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | The admin user created at start-up |
+| `JWT_SECRET_KEY` | Signs the login tokens: `python3 -c "import secrets; print(secrets.token_hex(32))"` |
+| `COUCHDB_PASSWORD` | The database's admin password (the user is `admin`) |
+| `REDIS_PASSWORD` | Redis's password |
+| `OLLAMA_BASE_URL`, `MODEL_NAME`, `DEFAULT_LLM_PROVIDER` | The LLM; optional at first |
 
-# Security
-JWT_SECRET_KEY=generate_with: python -c "import secrets; print(secrets.token_hex(32))"
-REDIS_PASSWORD=another_secure_password
+The compose file sets `ALLOW_PUBLIC_READ=true`: the stream can be read without signing in.
 
-# Optional: LLM Configuration
-DEFAULT_LLM_PROVIDER=ollama  # or: openai, gemini
-MODEL_NAME=llama2  # or: gpt-4, gemini-pro
-OLLAMA_BASE_URL=http://ollama:11434
+#### 2. Build the UI and start
 
-# Optional: Allow Public Read
-ALLOW_PUBLIC_READ=false
+nginx serves the UI from `ui/dist` of the checkout:
 
-# Optional: Article Retention
-ARTICLE_EXPIRATION_DAYS=30
-
-# Optional: OpenTelemetry spans (none, console or otlp; default none)
-OTEL_TRACES_EXPORTER=none
-# OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318  # for otlp
-```
-
-#### 3. Start the Stack
 ```bash
-docker compose up -d
-```
-
-This starts:
-- 🔵 **Moirai UI and API** on `http://localhost:8088` (nginx serves the UI and forwards `/api`)
-- 🟢 **MCP Server** on `http://localhost:8090` (internal)
-- 🟡 **CouchDB** on `http://localhost:5984` (with admin UI)
-- 🟠 **Redis** on `http://localhost:6379` (internal)
-- 📊 **Prometheus** on `http://localhost:9000` (metrics)
-
-#### 4. Initialize Databases
-```bash
-docker compose exec api python -c "from api.db import init_dbs; init_dbs()"
-```
-
-#### 5. Verify Installation
-```bash
-# Check all services are running
+(cd ui && corepack enable && yarn install && yarn build)
+docker compose up -d --build
 docker compose ps
-
-# Access the UI
-open http://localhost:8088
-# Login with username: admin, password: (from .env)
-
-# Check CouchDB admin
-open http://localhost:5984/_utils
-# Login with admin credentials from .env
 ```
 
-### Option B: Local Development
+| Service | Address |
+|---|---|
+| UI and API (nginx) | `http://localhost:8088` |
+| MCP server | `http://localhost:8090/sse`, metrics at `http://localhost:9000/metrics` |
+| CouchDB | `http://localhost:5984/_utils` (user `admin`, `COUCHDB_PASSWORD`) |
+| MCP Inspector | `http://localhost:6274` |
+| Redis | `localhost:6379` |
 
-For development on a single machine.
+The databases and their indexes are created when the services start; there is no separate step.
 
-#### 1. Install Dependencies
+#### 3. Fetch the feeds
+
+The compose file has no scheduler. Each run of it fetches the feeds that are due and then exits:
+
 ```bash
-# Using mamba (recommended)
-mamba env create -f environment.yml
-mamba activate moirai
-
-# OR using pip
-pip install -r requirements.txt
+docker compose run --rm api python run_scheduler.py
 ```
 
-#### 2. Set Up External Services
-```bash
-# Start CouchDB (macOS with Homebrew)
-brew install couchdb
-brew services start couchdb
+Run it from cron to keep the stream current, for example every 10 minutes:
 
-# Start Redis
-brew install redis
-brew services start redis
-
-# Start Ollama (for LLM, optional)
-# Download from https://ollama.ai
-ollama pull llama2
-ollama serve
+```cron
+*/10 * * * * cd /path/to/moirai && docker compose run --rm api python run_scheduler.py >> /tmp/moirai-scheduler.log 2>&1
 ```
 
-#### 3. Set Environment Variables
-```bash
-export COUCHDB_URI=http://localhost:5984/
-export COUCHDB_USER=admin
-export COUCHDB_PASSWORD=password
-export ADMIN_USERNAME=admin
-export ADMIN_PASSWORD=password
-export JWT_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
-export REDIS_PASSWORD=redis_password
-export DEFAULT_LLM_PROVIDER=ollama
-export MODEL_NAME=llama2
-export OLLAMA_BASE_URL=http://localhost:11434
-```
+Set `ITERATION_INTERVAL` in `.env` to the same interval in seconds (600): a feed that brings nothing new is fetched less often, counted in these runs.
 
-#### 4. Initialize Databases
-```bash
-python -c "from api.db import init_dbs; init_dbs()"
-```
+#### 4. Sign in
 
-#### 5. Start Services (3 Terminal Windows)
-```bash
-# Terminal 1: Flask API
-python main.py
+Open `http://localhost:8088` and sign in with the email `<ADMIN_USERNAME>@localhost.local` (for example `admin@localhost.local`) and `ADMIN_PASSWORD`.
 
-# Terminal 2: MCP Server
-python mcp_server.py
+### Running without containers
 
-# Terminal 3: Worker & Scheduler
-python run_worker.py
-```
-
-#### 6. Start UI (separate terminal)
-```bash
-cd ui
-yarn install
-yarn dev
-```
-
-Access at `http://localhost:5173`
+For development, the services can run from a Python environment: see the [Developer Guide](./tutorial-developer.md) and the [README](../README.md#manual-setup-local-dev). They need a CouchDB and a Redis (`docker compose up -d couchdb redis`) and the same variables as above, with `COUCHDB_URI=http://admin:<password>@localhost:5984/`. Start the API (`python main.py`), the MCP server (`python mcp_server.py`), the worker (`python run_worker.py`), and the scheduler (`python run_scheduler.py`) when feeds should be fetched.
 
 ---
 
-## Part 2: User & Feed Management
+## Part 2: Users and Feeds
 
-### Create Admin User
+### Users
+
+There are two roles. An **admin** changes what belongs to the deployment: the users, the feeds' settings shared by all, the scheduler and the `/mcp` routes. A **user** reads everything and keeps their own conversations and agents.
+
+- **The admin** of `ADMIN_USERNAME` and `ADMIN_PASSWORD` is created at start-up (`<ADMIN_USERNAME>@localhost.local`).
+- **Anyone can create a user account** with **Create Account** on the sign-in page (`POST /api/auth/register`), with the role `user`.
+- **An admin manages users** with the MCP tools `list_users`, `add_user`, `update_user_role` and `delete_user` (experimental in 1.0; see [external-api.md](./external-api.md)). An MCP client signs in with the admin's username and password (HTTP Basic) or a bearer token from `/api/auth/login`.
+
+Sign-in with Google, GitHub or Microsoft Entra is available when its client is configured in **Settings**.
+
+### Feeds
+
+#### In the UI
+1. Sign in as the admin and open **Settings → Feeds**.
+2. Add a feed by its address, or **Bulk Import Feeds**: paste addresses one per line, or import an OPML file.
+3. In the list, rename a feed, set its section (General, Sports, Culture, Business), refresh it now or delete it.
+
+Each feed shows when its last article was published and when it was last fetched. A feed without an article for 30 days is marked silent, and a feed whose last fetch failed or brought no feed is marked with the problem.
+
+#### With the API
 ```bash
-docker compose exec api python -c "
-from api.auth import create_admin
-create_admin('username', 'password')
-"
-```
-
-### Create Regular User
-```bash
-docker compose exec api python -c "
-from api.auth import create_user
-create_user('username', 'password', is_admin=False)
-"
-```
-
-### Add RSS Feeds
-
-#### Via the UI (Easiest)
-1. Log in at `http://localhost:8088` as admin
-2. Open **Settings** and its **Feeds** tab
-3. Choose **Bulk Import Feeds** and paste the feed addresses, one per line, or import an OPML file
-4. Rename a feed, set its section, refresh or delete it from the same list
-
-#### Via API (Programmatic)
-```bash
-curl -X POST http://localhost:8088/api/feeds \
-  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+TOKEN=$(curl -s -X POST http://localhost:8088/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{
-    "name": "Tech News",
-    "url": "https://example.com/feed.xml",
-    "category": "Technology"
-  }'
+  -d '{"email": "admin@localhost.local", "password": "<ADMIN_PASSWORD>"}' | jq -r .access_token)
+
+curl -X POST http://localhost:8088/api/feeds \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url": "https://example.com/feed.xml", "title": "Example", "category": "sports"}'
 ```
 
-### Popular Feed Sources
+`title` and `category` are optional. The title comes from the feed. Without a category the feed is `general`, and each article's section is decided from its link and its text ([stream-sections.md](./stream-sections.md)).
 
-#### Technology
-- Hacker News: `https://news.ycombinator.com/rss`
-- TechCrunch: `https://feeds.techcrunch.com/feed/`
-- The Verge: `https://www.theverge.com/rss/index.xml`
-- ArXiv (AI/ML): `http://arxiv.org/rss/cs.AI/recent`
+#### How often feeds are fetched
 
-#### Business & Markets
-- Reuters: `https://feeds.reuters.com/finance/...`
-- CNBC: `https://feeds.cnbc.com/id/100003114/`
-- Bloomberg: `https://feeds.bloomberg.com/markets/...`
+Each scheduler run fetches the feeds that are due:
 
-#### Science
-- Nature: `https://www.nature.com/nature.rss`
-- Science Daily: `https://www.sciencedaily.com/rss/all.xml`
-- MIT News: `https://news.mit.edu/rss/feed`
+- A feed that brings nothing new waits longer after each empty fetch (one run, then two, four, ...) up to `FEED_BACKOFF_MAX_HOURS` (6 by default); a feed silent for 30 days is checked weekly. A new article, an edit of the feed or **Refresh** puts it back on every run.
+- A feed whose fetch fails waits the same way, and a server's `Retry-After` is honoured (up to a day).
+- A server's `Cache-Control: max-age` and a feed's `<ttl>` hold the next fetch back, up to 6 hours.
 
-#### Industry-Specific
-- Search your industry + "RSS feed"
-- Most news sites have `/feed` or `/rss` endpoints
+`FEED_BACKOFF_MAX_HOURS=0` fetches every feed on every run.
 
 ---
 
-## Part 3: Agent Configuration
+## Part 3: Agents
 
-Agents are AI workers that automatically synthesize articles into Events and detect Trends.
+An agent is an LLM task that runs on a schedule or on new articles and works on Issues through the MCP tools. Moirai installs no agents: a user creates their own, and the agent is theirs.
 
-### Types of Agents
+The UI has no agent page (it was removed in 0.12.0); agents are managed with the REST API, signed in:
 
-**SCHEDULED Agents** — Run on a timer
-- ✅ Check for stale events (no new articles in 3 days)
-- ✅ Summarize daily trends
-- ✅ Generate reports
+| Route | What |
+|---|---|
+| `GET /api/agents`, `POST /api/agents` | List, create |
+| `GET`, `PUT`, `DELETE /api/agents/<agent_id>` | Read, change, delete |
 
-**ON_NEW_ARTICLE Agents** — Run when articles arrive
-- ✅ Create events from new articles (groups related articles)
-- ✅ Annotate articles with importance
-- ✅ Tag articles by industry/topic
-
-### Configure Default Agents
-
-Moirai comes with pre-configured agents. To view/edit:
-
-#### 1. Via the API
-The UI has no agent page: it was removed with the other views in v0.12.0. The agent routes remain: `GET`, `POST` on `/api/agents` and `GET`, `PUT`, `DELETE` on `/api/agents/<agent_id>`.
-
-#### 2. Via CouchDB Admin
-1. Open `http://localhost:5984/_utils` (Fauxton UI)
-2. **Select "agent_configs" database**
-3. **View documents** to see existing agents
-4. **Edit agent properties:**
-   - `trigger_type`: `SCHEDULED` or `ON_NEW_ARTICLE`
-   - `schedule_interval`: `"1h"`, `"2d"`, etc.
-   - `status`: `ACTIVE` or `DISABLED`
-   - `llm_model_config`: Which LLM to use
-
-#### 3. Example: Create Custom Agent
 ```json
 {
-  "_id": "my-custom-agent",
-  "name": "Daily Tech Digest",
-  "trigger_type": "SCHEDULED",
-  "schedule_interval": "24h",
-  "logic_module": "tasks.agent_logic.create_event_from_articles",
-  "status": "ACTIVE",
-  "llm_model_config": {
-    "provider": "openai",
-    "model": "gpt-4"
-  }
+  "name": "Weekly staleness check",
+  "trigger_type": "scheduled",
+  "schedule_interval": "1d",
+  "target_db": "issues",
+  "logic_module": "tasks.agent_logic.check_event_staleness",
+  "status": "active",
+  "llm_model_config": {"catalog_entry": "cpu-llama"}
 }
 ```
 
-### Disable Problematic Agents
+- `trigger_type`: `scheduled` (needs `schedule_interval`, such as `30m`, `2h`, `1d`) or `on_new_article`.
+- `logic_module`: one of `tasks.agent_logic.create_event_from_articles`, `tasks.agent_logic.add_articles_to_event`, `tasks.agent_logic.check_event_staleness`.
+- `status`: `active` or `paused`. An agent that fails is set to `error`; set it back to `active` after fixing the cause.
+- `llm_model_config.catalog_entry`: a model catalog entry; without it the agent uses the catalog's purpose for its logic, else the deployment's default model.
 
-If an agent is causing issues:
-
-1. Open CouchDB admin UI
-2. Find the agent in `agent_configs`
-3. Set `"status": "DISABLED"`
-4. Click Save
-
-The agent will no longer run. Check server logs for error details.
+The MCP server runs the agents (one replica at a time, under a Redis lock). Its log tells what each run did: `kubectl -n moirai logs deploy/moirai-mcp-server` or `docker compose logs mcp-server`.
 
 ---
 
-## Part 4: Monitoring & Maintenance
+## Part 4: Monitoring and Maintenance
 
-### Check System Health
+### Health
 
-#### via Docker
+| | Kubernetes | docker-compose |
+|---|---|---|
+| Services | `kubectl -n moirai get pods` | `docker compose ps` |
+| Logs | `kubectl -n moirai logs deploy/moirai-api` (`-worker`, `-mcp-server`) | `docker compose logs -f api` (`worker`, `mcp-server`) |
+| Last scheduler runs | `kubectl -n moirai get jobs` | the output of `run_scheduler.py` |
+
+**Settings** shows the scheduler's interval and **View Scheduler Logs**. **About Moirai** in Settings shows the version and build: `Moirai v<version> (<build>)`.
+
+The MCP server serves Prometheus metrics at port 9000, `/metrics`: the Python process's own (memory, CPU, garbage collection). The Helm chart scrapes them with a ServiceMonitor. Moirai's own metrics (articles ingested, agent runs) are planned: see [metrics-and-alerting.md](./metrics-and-alerting.md).
+
+### Common problems
+
+**No articles appear.**
+- docker-compose: has the scheduler run? See Part 1.
+- Kubernetes: `kubectl -n moirai get jobs` shows the last scheduler runs; `kubectl -n moirai logs job/<job>` what they fetched.
+- **Settings → Feeds** shows each feed's last fetch and its problem. A feed with nothing new for a while is fetched less often: **Refresh** fetches it now.
+- The worker stores the articles: `logs deploy/moirai-worker` (or `docker compose logs worker`).
+
+**Articles are not annotated.** The LLM cannot be reached or its model is missing: the worker's log names the error. Check the provider and model in **Settings** and [llm-configuration.md](./llm-configuration.md).
+
+**The worker is killed for memory (OOMKilled).** Raise `worker.resources` (about 60 feeds needed 1 Gi; `values-release.yaml`), or `eventGroups.workerResources` when event groups are on.
+
+**Agents do not run.** Check the MCP server's log for `AgentOrchestrator`, and that Redis answers: `kubectl -n moirai exec deploy/moirai-redis -- redis-cli -a <password> ping` (or `docker compose exec redis redis-cli -a <password> ping`) returns `PONG`.
+
+### Article retention
+
+Articles older than `ARTICLE_EXPIRATION_DAYS` (30 by default; Helm `api.articleExpirationDays`) are not ingested and are deleted at start-up and by the scheduler, unless an Issue that is kept refers to them.
+
+### Compaction
+
+CouchDB keeps old revisions until a database is compacted. With many updates (articles, feeds) compact now and then:
+
 ```bash
-# See all services running
-docker compose ps
-
-# View logs
-docker compose logs -f api
-
-# Check disk usage
-docker system df
-```
-
-#### via Prometheus (Metrics)
-1. Open `http://localhost:9000`
-2. Look for:
-   - `moirai_articles_total` — Total articles ingested
-   - `moirai_agents_executed_total` — Agent executions
-   - `moirai_errors_total` — System errors
-
-### Common Issues & Solutions
-
-#### Issue: "High memory usage"
-```bash
-# Check which service is using memory
-docker stats
-
-# Restart the problematic service
-docker compose restart api
-```
-
-#### Issue: "No articles appearing"
-```bash
-# Check feed ingestion
-docker compose logs -f api | grep "feed"
-
-# Manually trigger feed fetch
-curl http://localhost:8088/api/admin/ingest \
-  -H "Authorization: Bearer YOUR_TOKEN"
-```
-
-#### Issue: "Agents not running"
-```bash
-# Check agent orchestrator logs
-docker compose logs -f mcp_server | grep "AgentOrchestrator"
-
-# Verify Redis is running
-docker compose exec redis redis-cli ping
-# Should return: PONG
-```
-
-#### Issue: "CouchDB running out of disk"
-```bash
-# Check disk usage
-docker compose exec couchdb du -sh /opt/couchdb/data
-
-# Compact databases (reduces disk usage)
-curl -X POST http://localhost:5984/articles/_compact \
-  -u admin:password
-```
-
-### Backup & Restore
-
-#### Backup CouchDB
-```bash
-# Full backup
-docker compose exec couchdb couchdb-backup \
-  -b /opt/couchdb/backup \
-  -u admin -p password
-
-# Or simple: copy the data directory
-docker cp moirai-couchdb:/opt/couchdb/data ./backup/couchdb-$(date +%Y%m%d)
-```
-
-#### Restore from Backup
-```bash
-docker compose down
-docker cp ./backup/couchdb-20240315 moirai-couchdb:/opt/couchdb/data
-docker compose up -d couchdb
-```
-
-### Database Maintenance
-
-#### Compact Databases (Reduce Disk Size)
-```bash
-# Compact articles database
-curl -X POST http://localhost:5984/articles/_compact \
-  -u admin:password
-
-# Compact all databases
-for db in articles feeds issues config agent_configs; do
-  curl -X POST http://localhost:5984/$db/_compact -u admin:password
+for db in articles feeds feed_content issues config chat_history users agent_configs; do
+  curl -s -X POST -H "Content-Type: application/json" \
+    -u admin:<COUCHDB_PASSWORD> http://localhost:5984/$db/_compact
 done
 ```
 
-#### Clean Old Articles
-```bash
-# Articles older than ARTICLE_EXPIRATION_DAYS (30 by default) are auto-deleted,
-# unless an issue that is kept refers to them
-# To manually delete, use CouchDB query
-curl -X POST http://localhost:5984/articles/_find \
-  -H "Content-Type: application/json" \
-  -u admin:password \
-  -d '{
-    "selector": {
-      "published": {"$lt": "2024-02-13T00:00:00Z"}
-    }
-  }'
-```
+On Kubernetes, run it through a port-forward: `kubectl -n moirai port-forward svc/moirai-couchdb 5984:5984`.
+
+### Backup and restore
+
+Everything Moirai keeps is in CouchDB; Redis holds only what can be rebuilt.
+
+- **Kubernetes**: back up the CouchDB volume (`<release>-couchdb` StatefulSet) with your cluster's volume snapshots or backup tool.
+- **docker-compose**: stop CouchDB and copy its volume:
+
+    ```bash
+    docker compose stop couchdb
+    docker run --rm -v moirai_couchdb_data:/data -v "$PWD":/backup alpine \
+      tar czf /backup/couchdb-$(date +%Y%m%d).tgz -C /data .
+    docker compose start couchdb
+    ```
+
+    To restore, stop CouchDB, empty the volume and extract the archive into it the same way (`tar xzf`). The volume name is `<project>_couchdb_data`; `docker volume ls` shows it.
 
 ---
 
-## Part 5: Security Best Practices
+## Part 5: Security
 
-### 1. Change Default Passwords
-```env
-# In .env, set strong passwords
-ADMIN_PASSWORD=<40-char random string>
-COUCHDB_PASSWORD=<40-char random string>
-JWT_SECRET_KEY=<hex string>
-REDIS_PASSWORD=<40-char random string>
-```
+### Passwords and secrets
+Set `ADMIN_PASSWORD`, `COUCHDB_PASSWORD`, `REDIS_PASSWORD` and `JWT_SECRET_KEY` to long random values (Helm: `moirai.*`, `couchdb.*`, `redis.password`). Without `JWT_SECRET_KEY` each API process makes up its own key: a sign-in then works on one replica only and ends at every restart.
 
-### 2. Enable HTTPS
-```bash
-# Use reverse proxy (nginx/traefik) in front of Moirai
-# Configure SSL certificates via Let's Encrypt
-```
+To end every session, for example after a leak, change `JWT_SECRET_KEY` and restart the API and the MCP server; everyone signs in again.
 
-### 3. Enable CSRF Protection
-Enabled by default. Disable only for testing:
-```env
-DISABLE_CSRF=false  # Keep as false in production
-```
+### HTTPS
+On Kubernetes, give the ingress a certificate (`nginx.ingress.tls`, for example with cert-manager). The compose stack serves plain HTTP on port 8088; put it behind a reverse proxy with TLS if it is reachable from elsewhere.
 
-### 4. Keep Rate Limiting On
-```env
-DISABLE_RATE_LIMIT=false  # Keep as false in production
-```
+### Public reading
+`ALLOW_PUBLIC_READ=true` (Helm `api.allowPublicRead`) serves the Stream page, its RSS feed and the Issues marked public without signing in. The compose file turns it on; the chart leaves it off.
+
+### Registration
+The sign-in page lets anyone create a user account. A user can read everything and use the conversations, which call the LLM. If the instance is reachable from the internet and that is not wanted, keep it behind a VPN or an authenticating proxy.
+
+### CSRF protection
+On by default. `DISABLE_CSRF=true` turns it off, for tests only.
+
+### Rate limiting
+On by default. `DISABLE_RATE_LIMIT=true` turns it off, for tests only.
 
 A route without a limit of its own allows 60 requests a minute; sign-in and
 chat allow 10 a minute and 50 an hour. A signed-in user is counted by their
@@ -434,103 +267,35 @@ example), every anonymous reader has the same address and they share one
 count. Pass the address on (`externalTrafficPolicy: Local`, or the proxy
 protocol of the ingress) if the Stream page is public.
 
-### 5. Restrict Public Read
-```env
-ALLOW_PUBLIC_READ=false  # Set to false unless you want public access
+---
+
+## Part 6: Updating
+
+Read the upgrade notes of the new release in [`CHANGELOG.md`](../CHANGELOG.md) first. Start-up brings the stored data up to date (for example renamed fields); there is no separate migration step.
+
+**Kubernetes:**
+```bash
+helm upgrade moirai oci://ghcr.io/hlan-net/charts/moirai -n moirai -f my-values.yaml \
+  --set api.image.tag=X.Y.Z --set ui.image.tag=X.Y.Z
 ```
 
-### 6. Rotate JWT Secrets Periodically
+**docker-compose:**
 ```bash
-# Every 90 days, generate new JWT_SECRET_KEY
-python -c "import secrets; print(secrets.token_hex(32))"
-# Update .env and restart services
-```
-
-### 7. Regular Updates
-```bash
-# Check for updates monthly
-git pull origin main
-docker compose pull
+git pull
+(cd ui && yarn install && yarn build)
 docker compose up -d --build
 ```
 
 ---
 
-## Part 6: Scaling for Production
+## Quick reference
 
-### For 100-1000 users
-
-```yaml
-# docker-compose.prod.yml
-version: '3.8'
-services:
-  api:
-    replicas: 3  # Multiple API instances
-    environment:
-      WORKERS: 4  # Gunicorn workers
-
-  couchdb:
-    replicas: 3  # CouchDB cluster
-
-  redis:
-    # Single Redis with replication to standby
-```
-
-### For 1000+ users
-
-- **Split into microservices:** API, MCP Server, Worker separately
-- **Use managed CouchDB:** AWS DynamoDB compatible, or hosted Couchbase
-- **Use managed Redis:** AWS ElastiCache, Redis Cloud
-- **Add CDN:** CloudFront for UI assets
-- **Monitor with Prometheus + Grafana**
-- **Centralized logging:** ELK Stack or CloudWatch
-
----
-
-## Part 7: Support & Updates
-
-### Getting Help
-
-- **Bug reports:** GitHub Issues with logs (sanitized)
-- **Feature requests:** GitHub Discussions
-- **Community:** Slack workspace
-
-### Updating Moirai
-
-```bash
-cd moirai
-git pull origin main
-
-# Update Docker images
-docker compose pull
-
-# Restart with new images
-docker compose up -d
-
-# If database schema changed, run migrations
-docker compose exec api python -c "from api.db import init_dbs; init_dbs()"
-```
-
-### Version History
-
-See [`CHANGELOG.md`](../CHANGELOG.md) for what each version changed.
-
----
-
-## Quick Reference
-
-| Task | Command |
-|------|---------|
-| Start services | `docker compose up -d` |
-| Stop services | `docker compose down` |
-| View logs | `docker compose logs -f api` |
-| Access UI | `http://localhost:8088` |
-| Access CouchDB admin | `http://localhost:5984/_utils` |
-| Create user | `docker compose exec api python -c "from api.auth import create_user; create_user(...)"` |
-| Add feed | Settings → Feeds → Bulk Import Feeds |
-| Check health | `docker compose ps` or `http://localhost:9000` |
-| Backup | `docker cp moirai-couchdb:/opt/couchdb/data ./backup/` |
-
----
-
-**Questions?** Check the main [README.md](../README.md) or ask on GitHub Discussions.
+| Task | Kubernetes | docker-compose |
+|---|---|---|
+| Open the UI | the ingress host | `http://localhost:8088` |
+| Sign in as admin | `<ADMIN_USERNAME>@localhost.local` | same |
+| Fetch feeds now | `kubectl -n moirai create job --from=cronjob/moirai-scheduler fetch-now` | `docker compose run --rm api python run_scheduler.py` |
+| Logs | `kubectl -n moirai logs deploy/moirai-api` | `docker compose logs -f api` |
+| Database UI | port-forward `svc/moirai-couchdb 5984`, then `http://localhost:5984/_utils` | `http://localhost:5984/_utils` |
+| Add a feed | **Settings → Feeds** | same |
+| Version | **About Moirai** in Settings | same |

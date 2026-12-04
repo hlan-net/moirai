@@ -82,14 +82,16 @@ python main.py
 ```bash
 python mcp_server.py
 # Starts on http://localhost:8090
-# Includes AgentOrchestrator & AnnotationWorker daemons
+# Includes the AgentOrchestrator daemon
 ```
 
-**Terminal 3: Worker & Scheduler**
+**Terminal 3: Worker**
 ```bash
 python run_worker.py
-# Background jobs
+# Enrichment, annotation and event-group workers
 ```
+
+The scheduler is not a daemon: `python run_scheduler.py` fetches the feeds that are due once and exits. Run it when you want new articles.
 
 **Terminal 4: Frontend (separate, from ui/ directory)**
 ```bash
@@ -237,7 +239,6 @@ An instance is one shared space (#438): nothing new is written with a userspace,
 ┌────────────────────────────────────────────────────────────┐
 │              MCP Server (8090)                             │
 │  AgentOrchestrator (agent dispatch)                       │
-│  AnnotationWorker (article annotation)                    │
 │  Tools (feeds, issues, articles, etc.)                    │
 └────────────────────────────────────────────────────────────┘
                               ↕

@@ -59,7 +59,7 @@ The production instance is close to what its owner uses every day, so the next g
 | #438 | **One shared space: the userspace goes.** No MCP tool or REST route takes or filters by one; access by role; `/api/userspaces`, `DEFAULT_USERSPACE` and the startup migration removed; the Bluesky account from the environment. Replaces the backfill of #429 (data stored without a userspace) | In review |
 | #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | Shipped in v0.13.0 |
 | #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
-| — | **Documentation for 1.0**: README, installation and Helm values | Planned |
+| #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | In review |
 
 ---
 
