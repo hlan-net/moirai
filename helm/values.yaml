@@ -1,6 +1,4 @@
-# Default values for GenAI Press Review service
-
-replicaCount: 1 # This can be overridden per-service if needed
+# Default values for the Moirai chart. helm/README.md describes each area.
 
 api:
   replicaCount: 2
@@ -15,6 +13,9 @@ api:
     port: 8088
     targetPort: 8088
   enableProdStartup: "true"
+  # Serve the Stream page, its RSS feed and public Issues without a login
+  # (ALLOW_PUBLIC_READ). Off: every page and API read needs a login.
+  allowPublicRead: false
   # Days an article is kept. Passed to the API, the worker, the scheduler and
   # the MCP server: ingestion skips older entries and the cleanup deletes older
   # articles.
@@ -112,6 +113,10 @@ nginx:
 
 mcpServer:
   enabled: true
+  # Keep at 1: an SSE session posts its messages to the replica that holds
+  # it, and the Service has no session affinity. (The agents would be safe:
+  # one replica at a time runs them, under a Redis lock.)
+  replicaCount: 1
   command:
     - /bin/sh
     - -c
@@ -165,9 +170,6 @@ scheduler:
       memory: 512Mi
       ephemeral-storage: "2Gi"
 
-# -- Environment to run the application in
-environment: production
-
 # -- CouchDB configuration
 couchdb:
   # -- CouchDB image. The bundled subchart (4.5.6) defaults to 3.3.3; this
@@ -190,17 +192,11 @@ couchdb:
   adminPassword: ""
   # -- CouchDB cookie auth secret
   cookieAuthSecret: "changeme"
-  # -- CouchDB configuration
+  # -- CouchDB configuration (rendered into the server's local.ini). Moirai
+  # creates its databases itself at start-up.
   couchdbConfig:
     couchdb:
       uuid: "00000000-0000-0000-0000-000000000000"
-    databaseConfig:
-      feeds:
-        partitioned: true
-      articles:
-        partitioned: true
-      events:
-        partitioned: true
 
 # -- Moirai configuration
 moirai:
@@ -311,10 +307,6 @@ prometheus:
     scrapeTimeout: 10s
     labels:
       release: prometheus
-
-# -- Open WebUI endpoint
-openWebui:
-  endpoint: "https://open-webui.example.com"
 
 # -- Redis configuration (used for rate-limiter sync and agent orchestrator locking)
 redis:

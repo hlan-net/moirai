@@ -1,8 +1,6 @@
 # Release/production environment overrides
 # Deploy with: helm install moirai . -f values-release.yaml -n moirai-release
 
-environment: production
-
 api:
   replicaCount: 2  # Higher availability in production
   image:

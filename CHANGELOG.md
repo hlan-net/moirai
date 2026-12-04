@@ -6,6 +6,14 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Documentation for 1.0; Helm values nothing read are gone (#450)
+The installation documents now describe the product as it is. `README.md` gives a quick start that works on a clean checkout: the settings in `.env`, the UI built once (the compose file serves `ui/dist`), the scheduler run by hand or from cron (the compose file has none), and the admin's sign-in email `<ADMIN_USERNAME>@localhost.local`. `docs/tutorial-admin.md` is rewritten: Kubernetes with the Helm chart for a deployment that stays up and docker-compose to try it out, users and roles, feeds and how often they are fetched, agents, health, compaction, backup and updating, checked against the code; its invented parts (`init_dbs`, Prometheus at port 9000, a scaling recipe, a Slack workspace) are gone. `helm/README.md` lists what the chart installs, the values that must be set and every value by area. `.env.example` has `JWT_SECRET_KEY`. The install notes of the chart print the address of the UI.
+
+**Upgrade notes**
+- Helm values removed, as nothing read them: `environment` (the `ENVIRONMENT` variable), `openWebui.endpoint` (`OPEN_WEBUI_ENDPOINT`) and `couchdb.couchdbConfig.databaseConfig` (a section CouchDB ignored). An upgrade with `--reuse-values` or an old values file is not affected: Helm ignores a value the chart does not use.
+- The top-level `replicaCount` is now `mcpServer.replicaCount` (1); it set only the MCP server's replicas. Keep it at 1: the MCP server's SSE sessions are not shared between replicas.
+- New: `api.allowPublicRead` (false) sets `ALLOW_PUBLIC_READ`, which the chart had hard-coded to false.
+
 ### Feeds: a failing feed is asked less often, and the server's wishes are kept (#415)
 A feed that failed was asked again on every run, and a server answering 429 was asked again ten minutes later. Now each failure in a row (an HTTP error, a timeout, a refused connection) doubles the wait before the next try (1, 2, 4, … runs) up to the same cap as the backoff of #414 (`FEED_BACKOFF_MAX_HOURS`), with its own counter (`error_streak`); a success ends it, and the empty streak of #414 is left as it is. A 429 or 503 with `Retry-After` (seconds or a date) is not followed by a request before then, up to a day, also when the backoff is off. `Cache-Control: max-age` and the feed's `<ttl>` are a lower bound for the next fetch, up to six hours, so a misconfigured one cannot silence a feed; `no-cache`, `no-store` and `max-age=0` ask for no wait. The registry document keeps the server's interval as `server_interval_s`. `last_fetch_error` still shows the latest error. A manual fetch is never held back.
 

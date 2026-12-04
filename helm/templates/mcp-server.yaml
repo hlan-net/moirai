@@ -11,7 +11,7 @@ metadata:
     {{- . | nindent 4 }}
   {{- end }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  replicas: {{ .Values.mcpServer.replicaCount }}
   selector:
     matchLabels:
       {{- include "moirai.selectorLabels" . | nindent 6 }}
@@ -86,8 +86,6 @@ spec:
               memory: 512Mi
               ephemeral-storage: "2Gi"
           env:
-            - name: ENVIRONMENT
-              value: {{ .Values.environment | quote }}
             - name: ARTICLE_EXPIRATION_DAYS
               value: {{ .Values.api.articleExpirationDays | quote }}
             - name: METRICS_PORT
@@ -98,8 +96,6 @@ spec:
               value: {{ .Values.llm.provider | quote }}
             - name: MODEL_NAME
               value: {{ .Values.llm.model | quote }}
-            - name: OPEN_WEBUI_ENDPOINT
-              value: {{ .Values.openWebui.endpoint | quote }}
             {{- include "moirai.llmEnv" . | nindent 12 }}
             {{- include "moirai.blueskyEnv" . | nindent 12 }}
             - name: COUCHDB_USER

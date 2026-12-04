@@ -7,18 +7,16 @@ Moirai is an aggregated RSS reader with an analytical layer on top. The UI is th
 | You are | Read | It covers |
 |---|---|---|
 | A reader | [User Guide](./tutorial-user.md) | The Stream page, its sections and menu, search, the side column |
-| An operator | [Admin Guide](./tutorial-admin.md) | Deployment, users, feeds, agents, monitoring, backup |
+| An operator | [Admin Guide](./tutorial-admin.md) and the [Helm chart](../helm/README.md) | Deployment, users, feeds, agents, monitoring, backup; the chart's values |
 | A developer | [Developer Guide](./tutorial-developer.md) and [`CLAUDE.md`](../CLAUDE.md) | Setup, architecture, adding endpoints, MCP tools and agent logic |
 
 `CLAUDE.md` is the source for architecture and conventions; where a tutorial and `CLAUDE.md` disagree, `CLAUDE.md` is right.
 
 ## Quick start
 
-```bash
-docker compose up --build
-```
+To try Moirai on one machine, follow the quick start of the [README](../README.md#quick-start): settings in `.env`, the UI built once, `docker compose up -d --build`, then feeds in **Settings → Feeds** and `docker compose run --rm api python run_scheduler.py` to fetch them (the compose file has no scheduler). The UI and the API are at `http://localhost:8088`, the MCP server at `http://localhost:8090/sse`.
 
-The UI and the API are at `http://localhost:8088`, the MCP server at `http://localhost:8090`. Log in as the admin from `.env`, open **Settings → Feeds**, and import feeds. Articles appear on the Stream page as the scheduler fetches them.
+To run it for good on Kubernetes, use the Helm chart: [`helm/README.md`](../helm/README.md).
 
 ## How it fits together
 
@@ -28,8 +26,8 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 ```
 
 - **Flask REST API** (port 8088): the UI's API and admin operations.
-- **MCP server** (port 8090): tools for LLM agents; the agent orchestrator and the annotation worker run here.
-- **Worker and scheduler**: fetch feeds and turn them into articles.
+- **MCP server** (port 8090): tools for LLM agents; the agent orchestrator runs here.
+- **Worker and scheduler**: the scheduler fetches the feeds; the worker turns them into articles, annotates them and groups the reports of one event.
 - **CouchDB and Redis**: storage and cache.
 
 ## Reference
@@ -51,8 +49,6 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 | `k8s-*.md` | Kubernetes-native inference options |
 
 What is planned, and in what order, is in [`ROADMAP.md`](../ROADMAP.md); what changed is in [`CHANGELOG.md`](../CHANGELOG.md).
-
-**Latest Version:** v0.13.0
 
 ## Archive
 

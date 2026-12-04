@@ -1,44 +1,139 @@
-# Moirai Helm Chart
+# Moirai Helm chart
 
-Helm chart for deploying Moirai (GenAI Press Review platform).
+Installs Moirai on Kubernetes: the way the production instance runs. To try Moirai on one machine, use docker-compose instead ([`docs/tutorial-admin.md`](../docs/tutorial-admin.md)).
 
-## Quick Start
+## What it installs
 
-### Prerequisites
-- Kubernetes cluster (1.24+)
-- Helm 3.x
-- CouchDB, Redis credentials
+| Workload | Kind | Notes |
+|---|---|---|
+| `<release>-api` | Deployment (2 replicas) | Flask REST API, port 8088 |
+| `<release>-ui` | Deployment | The built Vue UI |
+| `<release>-nginx` | Deployment and Ingress | Serves the UI and forwards `/api` to the API: the one address users open |
+| `<release>-worker` | Deployment (1 replica) | Turns fetched feeds into articles, annotates them, groups events. Keep it at one |
+| `<release>-scheduler` | CronJob | Fetches the feeds that are due, every 10 minutes by default |
+| `<release>-mcp-server` | Deployment | MCP server for agents (SSE, port 8090) and its metrics (port 9000) |
+| `<release>-redis` | Deployment | Cache, rate limits and locks |
+| `<release>-couchdb` | StatefulSet (subchart) | The database ([apache/couchdb-helm](https://github.com/apache/couchdb-helm) 4.5.6) |
+| `<release>-mcp-inspector` | Deployment | Optional, off by default |
 
-### Installation
+Moirai creates its CouchDB databases and indexes itself at start-up.
 
-```bash
-helm install moirai . -n moirai --create-namespace \
-  --set couchdb.adminPassword=yourpassword \
-  --set moirai.adminPassword=yourpassword \
-  --set moirai.jwtSecretKey=your-secret-key \
-  --set redis.password=yourredispass
+## Prerequisites
+
+- Kubernetes 1.24 or later and Helm 3.
+- A StorageClass for the CouchDB volume (and for the embedding model, when event groups are on).
+- An ingress controller, or set `nginx.ingress.enabled=false` and expose `<release>-nginx` another way.
+- The Prometheus Operator, for the ServiceMonitor that is on by default. Without its CRDs the install fails: set `prometheus.serviceMonitor.enabled=false`.
+- An LLM: Ollama, OpenAI, Gemini or an AISA proxy ([`docs/llm-configuration.md`](../docs/llm-configuration.md)). Without one, feeds and the stream work but articles are not annotated.
+
+## Install
+
+Put the settings in a values file of your own and keep it out of version control, since it holds passwords:
+
+```yaml
+# my-values.yaml
+api:
+  image: { tag: "1.0.0" }
+ui:
+  image: { tag: "1.0.0" }
+moirai:
+  adminUsername: admin
+  adminPassword: "<a long password>"
+  jwtSecretKey: "<python -c 'import secrets; print(secrets.token_hex(32))'>"
+couchdb:
+  adminUsername: admin
+  adminPassword: "<another password>"
+  cookieAuthSecret: "<a random string>"
+  persistentVolume:
+    storageClass: "<your storage class>"
+redis:
+  password: "<a third password>"
+nginx:
+  ingress:
+    host: moirai.example.org
+llm:
+  provider: ollama
+  model: "llama3.2:3b"
+ollama:
+  endpoint: "http://ollama.ollama.svc:11434/v1"
 ```
 
-### Update to Specific Release
-
-Pin to a release version:
+From the chart registry:
 
 ```bash
-helm upgrade moirai . \
-  -n moirai \
-  --set api.image.tag=0.6.1 \
-  --set ui.image.tag=0.6.1
+helm install moirai oci://ghcr.io/hlan-net/charts/moirai \
+  -n moirai --create-namespace -f my-values.yaml
 ```
 
-## Configuration
+or from a checkout of this repository (the CouchDB subchart is in `helm/charts/`): `helm install moirai ./helm -n moirai --create-namespace -f my-values.yaml`.
 
-See `values.yaml` for all available options:
+The install notes print the address. Log in as `moirai.adminUsername` and add feeds in **Settings → Feeds**; the scheduler fetches them on its next run.
 
-- **Image tags:** `api.image.tag`, `ui.image.tag` (default: `main`)
-- **Replicas:** `api.replicaCount`, `ui.replicaCount`
-- **Environment:** `environment` (development/production)
-- **Resources:** CPU/memory requests and limits per service
-- **Probes:** Readiness and liveness probe settings
+### Required values
+
+| Value | Why |
+|---|---|
+| `moirai.adminUsername`, `moirai.adminPassword` | The first admin user, created at start-up |
+| `moirai.jwtSecretKey` | Signs the login tokens. Without it each API pod makes up its own key, so a login works on one replica only and ends at every restart |
+| `couchdb.adminUsername`, `couchdb.adminPassword`, `couchdb.cookieAuthSecret` | The database's admin account, which Moirai uses |
+| `couchdb.persistentVolume.storageClass` | The default `your-storage-class` exists in no cluster |
+| `redis.password` | Redis requires a password |
+| `nginx.ingress.host` | The host name users open |
+
+`api.image.tag` and `ui.image.tag` default to `main`, the latest build of the main branch. Pin both to a release.
+
+## Values by area
+
+Each value is commented in [`values.yaml`](values.yaml); this is the map.
+
+### Images and replicas
+`api.image`, `ui.image`, `nginx.image`, `redis.image`, `couchdb.image.tag` (3.5.3, the version CI tests), and `api.replicaCount`, `ui.replicaCount`, `nginx.replicaCount`, `mcpServer.replicaCount`. Keep the MCP server at one replica: an SSE session must reach the pod that holds it, and the Service has no session affinity. The worker always runs one replica.
+
+### Access
+- `nginx.ingress`: `enabled`, `host`, `annotations` (an ingress class, cert-manager), `tls` (a list of `hosts` and `secretName`).
+- `api.allowPublicRead`: `true` serves the Stream page, its RSS feed and public Issues without a login. Off by default.
+- `nginx.service.type`: `ClusterIP`, or `LoadBalancer`/`NodePort` to expose nginx without an ingress.
+
+### Articles and feeds
+- `api.articleExpirationDays` (30): articles older than this are not ingested and are deleted, unless an Issue that is kept refers to them.
+- `scheduler.schedule` (`*/10 * * * *`), `scheduler.maxWorkers` (4 fetches at a time).
+- `scheduler.feedBackoffMaxHours` (6): a feed that brings nothing new, or keeps failing, is fetched less often, up to this many hours apart; a feed silent for 30 days is checked weekly. 0 fetches every feed on every run. A server's `Retry-After` is honoured either way, and `Cache-Control: max-age` and an RSS `<ttl>` hold a feed back for up to 6 hours.
+
+### LLM
+- `llm.provider` (`ollama`, `openai`, `gemini` or `aisa`) and `llm.model`: the default for every job.
+- `ollama.endpoint`, `openai.apiKey`, `gemini.apiKey`: the providers.
+- `llm.annotation`: a separate Ollama endpoint for annotating articles in some languages (for example a small model on an NPU), with fallback to the default.
+- `llm.catalog` and `llm.purposes`: named endpoints and which of them each job uses (`annotation`, `event_synthesis`, `chat`, `social_export`), in fallback order. Rendered into a ConfigMap; API keys stay in Secrets.
+- `aisa`: the in-cluster AISA proxy, below.
+
+The model catalog can also be edited in the UI (**Settings**). See [`docs/llm-configuration.md`](../docs/llm-configuration.md).
+
+### Event groups
+`eventGroups.enabled` (off) groups the articles different publishers write about one event and keeps such a group as an Issue. It needs `redis.enabled`. The worker downloads an embedding model of about 500 MB at first use into `eventGroups.modelDir`, on a PersistentVolumeClaim (`eventGroups.persistence`, 2 Gi) so that it is not downloaded again when the pod is replaced, and runs with `eventGroups.workerResources` (1–2 Gi of memory) instead of `worker.resources`. `eventGroups.threads` (2) sets the model's CPU threads.
+
+### Sharing to Bluesky
+`bluesky.existingSecret` names a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, the deployment's own account. Empty leaves sharing off.
+
+```bash
+kubectl -n moirai create secret generic moirai-bluesky \
+  --from-literal=BLUESKY_HANDLE=moirai.example.org \
+  --from-literal=BLUESKY_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx
+```
+
+### Storage
+- `couchdb.persistentVolume`: `enabled` (true), `size` (10 Gi), `storageClass`.
+- Redis keeps no volume: what it holds is rebuilt (`redis.maxmemory`, 64 MB, with `allkeys-lru`).
+
+### Resources and probes
+`api.resources`, `worker.resources`, `scheduler.resources`, `redis.resources`; `api.readinessProbe`, `api.livenessProbe`, `mcpServer.readinessProbe`, `mcpServer.livenessProbe`. [`values-release.yaml`](values-release.yaml) raises the worker and the scheduler to 1 Gi, which about 60 feeds needed.
+
+### Monitoring
+`prometheus.serviceMonitor` (on): scrapes the MCP server's metrics on port 9000. `labels.release` must match your Prometheus's `serviceMonitorSelector`.
+
+### Other
+- `mcpServer.enabled` (true), `mcpServer.command`; `mcpInspector.enabled` (false) adds the MCP Inspector for debugging tools.
+- `api.command` (empty: the image's gunicorn), `api.enableProdStartup`.
+- `serviceAccount`: `create`, `name`, `annotations`.
 
 ### AISA (in-cluster inference proxy)
 
@@ -67,29 +162,33 @@ AISA first creates the Secret (env is read at container start).
   nothing. With `keyFile` it is only needed for base URL / model changes.
 - `aisa.keyFile: false` falls back to the `AISA_API_KEY` env var, which keeps the old key
   until the pods restart: use it only together with Reloader.
-See `docs/llm-configuration.md` for details.
 
-## Storage
-
-CouchDB uses persistent volumes for data. Configure:
-- `couchdb.persistentVolume.enabled` (default: true)
-- `couchdb.persistentVolume.size` (default: 10Gi)
-- `couchdb.persistentVolume.storageClass` (must match your cluster)
-
-## Multi-Namespace Deployments
-
-To run multiple instances (e.g., dev and release), deploy to separate namespaces with different configurations:
+## Upgrade
 
 ```bash
-# Release instance
-helm install moirai-release . \
-  -f values-release.yaml \
-  -n moirai-release \
-  --create-namespace
+helm upgrade moirai oci://ghcr.io/hlan-net/charts/moirai -n moirai -f my-values.yaml \
+  --set api.image.tag=X.Y.Z --set ui.image.tag=X.Y.Z
+```
 
-# Dev instance (internal use only)
-# Uses: values-dev.yaml (not in public repo)
-# Deploy with custom image tags and environment settings as needed
+Read the upgrade notes of the release in [`CHANGELOG.md`](../CHANGELOG.md) first. With `--reuse-values` a default that changed in the chart (an image tag, a new value) is not picked up: pass it with `--set`. A value the chart no longer has is ignored.
+
+Start-up brings the stored data up to date (for example renamed Issue fields); no separate migration step exists.
+
+## Several instances
+
+Install each instance as its own release in its own namespace, for example a release instance with `values-release.yaml`:
+
+```bash
+helm install moirai-release ./helm -f values-release.yaml -f my-values.yaml \
+  -n moirai-release --create-namespace
 ```
 
 Each instance has its own CouchDB and Redis: the chart installs both with the release, and the services always reach the release's own (`<release>-couchdb`). Nothing in the data keeps two instances apart, so they cannot share a database.
+
+## Uninstall
+
+```bash
+helm uninstall moirai -n moirai
+```
+
+The CouchDB volume claim stays; delete it with `kubectl -n moirai delete pvc -l app=couchdb,release=moirai` when the data is no longer wanted.

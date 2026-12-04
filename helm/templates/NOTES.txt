@@ -1,13 +1,16 @@
-# templates/NOTES.txt
-Thank you for installing {{ .Chart.Name }}!
-Your application is running at:
-{{- $status := .status | default dict }}
-{{- $lb := $status.loadBalancer | default dict }}
-{{- with $lb.ingress }}
-Load Balancer Ingress:
-{{- range . }}
-  - {{ . }}
-{{- end }}
+Moirai {{ .Values.api.image.tag }} is installed as release {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+{{ if .Values.nginx.ingress.enabled }}
+The UI and the API: {{ if .Values.nginx.ingress.tls }}https{{ else }}http{{ end }}://{{ .Values.nginx.ingress.host }}/
 {{- else }}
-Load balancer info not available.
+No ingress is enabled. To reach the UI and the API from this machine:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "moirai.fullname" . }}-nginx 8088:{{ .Values.nginx.service.port }}
+and open http://localhost:8088/
+{{- end }}
+
+Log in as the admin user of moirai.adminUsername. Feeds are added in
+Settings -> Feeds; the scheduler CronJob fetches them ({{ .Values.scheduler.schedule }}).
+{{- if .Values.mcpServer.enabled }}
+
+MCP server (for agents, inside the cluster):
+  http://{{ include "moirai.fullname" . }}-mcp-server.{{ .Release.Namespace }}.svc:{{ .Values.mcpServer.service.port }}/sse
 {{- end }}

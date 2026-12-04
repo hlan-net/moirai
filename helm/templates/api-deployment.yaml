@@ -80,16 +80,12 @@ spec:
           resources:
             {{- toYaml .Values.api.resources | nindent 12 }}
           env:
-          - name: ENVIRONMENT
-            value: {{ .Values.environment | quote }}
           - name: OLLAMA_BASE_URL
             value: {{ .Values.ollama.endpoint | quote }}
           - name: DEFAULT_LLM_PROVIDER
             value: {{ .Values.llm.provider | quote }}
           - name: MODEL_NAME
             value: {{ .Values.llm.model | quote }}
-          - name: OPEN_WEBUI_ENDPOINT
-            value: {{ .Values.openWebui.endpoint | quote }}
           - name: COUCHDB_USER
             valueFrom:
               secretKeyRef:
@@ -105,7 +101,7 @@ spec:
           - name: HTTP_PORT
             value: {{ .Values.api.service.port | quote }}
           - name: ALLOW_PUBLIC_READ
-            value: "false"
+            value: {{ .Values.api.allowPublicRead | toString | quote }}
           - name: OPENAI_API_KEY
             valueFrom:
               secretKeyRef:

@@ -1,60 +1,66 @@
 # Moirai - MCP-Powered GenAI Press Review Service
 
-Moirai is a GenAI-native press review platform designed for the Model Context Protocol (MCP) ecosystem. It allows AI agents to aggregate RSS feeds, synthesize them into "Events," and track long-term "Trends" in one shared space.
+Moirai is an aggregated RSS reader with an analytical layer on top. It fetches your feeds, files their articles into sections and annotates them with an LLM, and shows them as one stream. On top of the stream, Issues tie articles together: an event that several publishers report, a trend that runs for weeks. AI agents work on the same data through the Model Context Protocol (MCP).
 
-## Project Overview
+It consists of:
 
-Moirai acts as a synthesis engine that LLM agents use to analyze news. It consists of:
-
-* **MCP Server (Port 8090):** The primary interface for AI agents. Provides tools to fetch news, create events, and track trends via Server-Sent Events (SSE).
-* **UI (Port 8088):** A Vue.js frontend with the Stream page (the aggregated article flow, by section), Login and Settings, where feeds are managed.
-* **REST API (Port 8088):** The backend for the UI and external integrations.
+* **UI and REST API (port 8088):** the Stream page (the article flow, by section, also as RSS), Login and Settings, where the feeds and the LLM models are managed.
+* **MCP server (port 8090):** tools for agents to read feeds and articles and to keep Issues, over Server-Sent Events (SSE).
+* **Worker and scheduler:** fetch the feeds, store and annotate the articles, group the reports of one event.
+* **CouchDB and Redis:** storage and cache.
 
 **Architecture Details:** See [docs/architecture.md](docs/architecture.md).
 
 ## Quick Start
 
-### 1. Run with Docker Compose
+This runs Moirai on one machine with docker-compose, to try it out or to develop it. A deployment that stays up runs on Kubernetes with the Helm chart: see [`helm/README.md`](helm/README.md).
 
-The easiest way to run the full stack (UI, API, Worker, MCP Server, Database):
+You need Docker with Compose, and Node.js with Yarn to build the UI once (the Node major in `ui/.nvmrc`; see [Manual Setup](#manual-setup-local-dev) for installing them).
 
-```bash
-docker compose up --build
-```
-
-This starts the following services:
-* `api` — Flask REST API (stateless, scalable web server)
-* `worker` — Enrichment worker (long-running CouchDB changes-feed listener, single instance)
-* `ui` — Vue.js frontend (served by Nginx)
-* `nginx` — Reverse proxy routing traffic to `api` and `ui`
-* `mcp-server` — MCPServer server for agent tool calls
-* `couchdb` — Database
-* `redis` — Cache
-
-**Endpoints:**
-* **Admin UI:** [http://localhost:8088](http://localhost:8088)
-* **MCP Server:** [http://localhost:8090/sse](http://localhost:8090/sse)
-* **API:** [http://localhost:8088/api](http://localhost:8088/api)
-
-To run the feed scheduler manually (one cycle, then exit):
+### 1. Settings
 
 ```bash
-docker compose run --rm api python run_scheduler.py
+cp .env.example .env
 ```
 
-### 2. Configure the LLM
+Edit `.env`: set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `COUCHDB_PASSWORD`, `REDIS_PASSWORD` and `JWT_SECRET_KEY` (for example `python3 -c "import secrets; print(secrets.token_hex(32))"`). For annotation, point `OLLAMA_BASE_URL` and `MODEL_NAME` at an LLM, or leave it for now: the stream works without one.
 
-Annotation (topics, priority, sentiment) uses an LLM.
+### 2. Build the UI and start the stack
 
-1. Log in and open **Settings**.
-2. Configure your LLM endpoint (e.g., Ollama at `http://host.docker.internal:11434/v1`) and model (e.g., `llama3.1`).
+The compose file serves the UI from `ui/dist` of this checkout, so build it first:
 
-### 3. Add feeds and read
+```bash
+(cd ui && corepack enable && yarn install && yarn build)
+docker compose up -d --build
+```
 
-1. **Add feeds:** Settings → **Feeds**. Add one by one, or import a list or an OPML file. Each feed can be filed under a section (General, Sports, Culture, Business).
-2. **Read:** the **Stream** page shows the articles as they arrive. Its menu chooses the sections, the density and the grouping, and gives an RSS link for the current view.
+This starts:
+* `nginx` — the UI and the API at [http://localhost:8088](http://localhost:8088)
+* `api` — Flask REST API
+* `worker` — turns fetched feeds into articles, annotates them, groups events
+* `mcp-server` — MCP server for agents at [http://localhost:8090/sse](http://localhost:8090/sse), metrics at `:9000/metrics`
+* `couchdb` — database, with its admin UI at [http://localhost:5984/_utils](http://localhost:5984/_utils)
+* `redis` — cache, rate limits and locks
+* `mcp-inspector` — the MCP Inspector at [http://localhost:6274](http://localhost:6274), for trying the tools
 
-The UI was reduced to these views in 0.12.0. The chat, issue (Events and Trends) and agent functions still exist in the API and the MCP server, and return to the UI as parts of the Stream page.
+### 3. Add feeds and fetch them
+
+1. Open [http://localhost:8088](http://localhost:8088) and sign in with the email `<ADMIN_USERNAME>@localhost.local` and `ADMIN_PASSWORD`.
+2. **Settings → Feeds**: add feeds one by one, or import a list or an OPML file. Each feed can be filed under a section (General, Sports, Culture, Business).
+3. The compose file has no scheduler: fetch the feeds that are due with
+
+    ```bash
+    docker compose run --rm api python run_scheduler.py
+    ```
+
+    and run it again, or from cron every 10 minutes, to keep the stream current. (On Kubernetes a CronJob does this.)
+4. **Stream**: the articles appear within a minute, as the worker stores them. Its menu chooses the sections, the density and the grouping, and gives an RSS link for the current view.
+
+### 4. Configure the LLM
+
+Annotation (topics, priority, sentiment) and the conversations use an LLM. Sign in as the admin, open **Settings**, and choose the provider and model, or give a model per job in the model catalog. See [docs/llm-configuration.md](docs/llm-configuration.md).
+
+The UI is the Stream page, Login and Settings since 0.12.0. Issues (events and trends), the conversations and the agents are in the API and the MCP server, and return to the UI as parts of the Stream page.
 
 ## Development
 
@@ -133,7 +139,9 @@ Before committing and pushing changes, run relevant local tests for the area you
 
 * [Architecture](docs/architecture.md)
 * [LLM Configuration](docs/llm-configuration.md) - How to configure Ollama, OpenAI, Gemini, and the in-cluster AISA proxy.
-* [External REST API](docs/external-api.md) - Documentation for `/mcp` endpoints on the REST API.
+* [External REST API](docs/external-api.md) - Using the REST API and the MCP tools from outside, and which of them are stable in 1.0.
+* [Admin Guide](docs/tutorial-admin.md) - Deployment, users, feeds, agents, maintenance.
+* [Helm chart](helm/README.md) - Installing on Kubernetes, and the chart's values.
 * [Release Process](docs/releasing.md) - Release and RC checklist.
 
 ## License
