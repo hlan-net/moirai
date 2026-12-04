@@ -33,40 +33,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function loginWithGoogle(googleToken: string) {
-    try {
-      const response = await axios.post('/api/auth/login/google', { token: googleToken })
-      const data = response.data
-      setToken(data.access_token)
-      user.value = {
-        id: data.user_id,
-        email: data.email,
-        role: data.role,
-      }
-      return true
-    } catch (error) {
-      console.error('Google login failed', error)
-      return false
-    }
-  }
-
-  async function loginWithEntra(entraToken: string) {
-    try {
-      const response = await axios.post('/api/auth/login/entra', { token: entraToken })
-      const data = response.data
-      setToken(data.access_token)
-      user.value = {
-        id: data.user_id,
-        email: data.email,
-        role: data.role,
-      }
-      return true
-    } catch (error) {
-      console.error('Entra login failed', error)
-      return false
-    }
-  }
-
   async function loginWithGithub(code: string) {
     try {
       const response = await axios.post('/api/auth/login/github', { code })
@@ -140,8 +106,6 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     initialized,
     login,
-    loginWithGoogle,
-    loginWithEntra,
     loginWithGithub,
     logout,
     fetchUser,
