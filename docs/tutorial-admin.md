@@ -76,13 +76,13 @@ The compose file has no scheduler. Each run of it fetches the feeds that are due
 docker compose run --rm api python run_scheduler.py
 ```
 
-Run it from cron to keep the stream current, for example every 10 minutes:
+Run it from cron to keep the stream current, every 5 minutes:
 
 ```cron
-*/10 * * * * cd /path/to/moirai && docker compose run --rm api python run_scheduler.py >> /tmp/moirai-scheduler.log 2>&1
+*/5 * * * * cd /path/to/moirai && docker compose run --rm api python run_scheduler.py >> /tmp/moirai-scheduler.log 2>&1
 ```
 
-Set `ITERATION_INTERVAL` in `.env` to the same interval in seconds (600): a feed that brings nothing new is fetched less often, counted in these runs.
+A feed that brings nothing new is fetched less often, counted in scheduler runs of `ITERATION_INTERVAL` seconds, which the compose file sets to 300 for the `api` service. Another interval set in **Settings** takes its place; run cron at that interval then.
 
 #### 4. Sign in
 
@@ -104,7 +104,7 @@ There are two roles. An **admin** changes what belongs to the deployment: the us
 - **Anyone can create a user account** with **Create Account** on the sign-in page (`POST /api/auth/register`), with the role `user`.
 - **An admin manages users** with the MCP tools `list_users`, `add_user`, `update_user_role` and `delete_user` (experimental in 1.0; see [external-api.md](./external-api.md)). An MCP client signs in with the admin's username and password (HTTP Basic) or a bearer token from `/api/auth/login`.
 
-Sign-in with Google, GitHub or Microsoft Entra is available when its client is configured in **Settings**.
+Sign-in with GitHub is available when its OAuth client is configured in **Settings**. The sign-in page also shows Google and Microsoft Entra buttons when their client ids are set, but those flows are not implemented yet.
 
 ### Feeds
 
@@ -154,15 +154,19 @@ The UI has no agent page (it was removed in 0.12.0); agents are managed with the
 
 ```json
 {
-  "name": "Weekly staleness check",
+  "name": "Staleness check of one Issue",
   "trigger_type": "scheduled",
   "schedule_interval": "1d",
   "target_db": "issues",
   "logic_module": "tasks.agent_logic.check_event_staleness",
-  "status": "active",
-  "llm_model_config": {"catalog_entry": "cpu-llama"}
+  "linked_entity_id": "<the id of the Issue>",
+  "parameters": {"staleness_threshold_days": 14},
+  "status": "active"
 }
 ```
+
+- `create_event_from_articles` (`on_new_article`) asks the LLM whether the new articles make an Event, and creates it.
+- `add_articles_to_event` and `check_event_staleness` work on the one Issue in `linked_entity_id` and do nothing without it: the first asks the LLM which new articles belong to it, the second marks it stale after `parameters.staleness_threshold_days` (30 by default) without a new article, with no LLM call.
 
 - `trigger_type`: `scheduled` (needs `schedule_interval`, such as `30m`, `2h`, `1d`) or `on_new_article`.
 - `logic_module`: one of `tasks.agent_logic.create_event_from_articles`, `tasks.agent_logic.add_articles_to_event`, `tasks.agent_logic.check_event_staleness`.
