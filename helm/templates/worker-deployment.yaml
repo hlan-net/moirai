@@ -73,8 +73,6 @@ spec:
             {{- toYaml .Values.worker.resources | nindent 12 }}
             {{- end }}
           env:
-          - name: ENVIRONMENT
-            value: {{ .Values.environment | quote }}
           - name: ARTICLE_EXPIRATION_DAYS
             value: {{ .Values.api.articleExpirationDays | quote }}
           - name: FEED_BACKOFF_MAX_HOURS

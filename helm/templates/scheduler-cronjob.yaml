@@ -29,8 +29,6 @@ spec:
               resources:
                 {{- toYaml .Values.scheduler.resources | nindent 16 }}
               env:
-              - name: ENVIRONMENT
-                value: {{ .Values.environment | quote }}
               - name: ARTICLE_EXPIRATION_DAYS
                 value: {{ .Values.api.articleExpirationDays | quote }}
               - name: FEED_BACKOFF_MAX_HOURS

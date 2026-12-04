@@ -151,3 +151,47 @@ def test_event_groups_need_redis() -> None:
         _render("--set", "eventGroups.enabled=true", "--set", "redis.enabled=false")
 
     assert "eventGroups.enabled needs redis.enabled" in error.value.stderr
+
+
+def test_no_workload_gets_a_variable_nothing_reads() -> None:
+    # ENVIRONMENT and OPEN_WEBUI_ENDPOINT were passed until 1.0 (#450); no
+    # code reads them.
+    docs = _render()
+
+    assert _workloads_with(docs, "ENVIRONMENT") == {}
+    assert _workloads_with(docs, "OPEN_WEBUI_ENDPOINT") == {}
+
+
+@pytest.mark.parametrize("value, expected", [(None, "false"), ("true", "true")])
+def test_public_read_can_be_set(value: str | None, expected: str) -> None:
+    args = ["--set", f"api.allowPublicRead={value}"] if value else []
+
+    found = _workloads_with(_render(*args), "ALLOW_PUBLIC_READ")
+
+    assert found == {"moirai-api": expected}
+
+
+def test_the_mcp_server_replicas_come_from_its_own_value() -> None:
+    docs = _render("--set", "mcpServer.replicaCount=1", "--set", "api.replicaCount=3")
+
+    replicas = {
+        doc["metadata"]["name"]: doc["spec"]["replicas"]
+        for doc in docs
+        if doc.get("kind") == "Deployment"
+    }
+
+    assert replicas["moirai-mcp-server"] == 1
+    assert replicas["moirai-api"] == 3
+
+
+def test_the_release_values_render() -> None:
+    docs = _render("-f", str(CHART / "values-release.yaml"))
+
+    assert any(doc.get("kind") == "CronJob" for doc in docs)
+
+
+def test_couchdb_gets_no_section_it_ignores() -> None:
+    docs = _render()
+    rendered = yaml.safe_dump_all(docs)
+
+    assert "databaseConfig" not in rendered
