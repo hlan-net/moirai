@@ -441,3 +441,23 @@ def test_a_304_written_after_a_newer_fetch_changes_nothing() -> None:
     ):
         feed_state.record_fetch_outcome("f", 0, fetched=True)
     assert doc == before
+
+
+def test_a_stale_304_keeps_the_newer_fetchs_server_interval() -> None:
+    from tasks import feed_state
+
+    later = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+    doc = {"_id": "f", "last_fetch_at": later, "server_interval_s": 21600.0}
+    before = dict(doc)
+
+    def fake_modify(feed_id, change):
+        assert change(doc) is False
+        return True
+
+    with (
+        patch("tasks.feed_state.modify_registry", side_effect=fake_modify),
+        patch("tasks.feed_state._scheduler_interval", return_value=TEN_MIN),
+    ):
+        # The older 304 said max-age=0, which would remove the interval.
+        feed_state.record_fetch_outcome("f", 0, fetched=True, server_interval_s=0.0)
+    assert doc == before

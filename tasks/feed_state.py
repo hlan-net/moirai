@@ -474,6 +474,10 @@ def record_fetch_outcome(
     cap = backoff_cap()
 
     def change(doc: dict) -> bool:
+        if fetched and _fetched_since(doc, now):
+            # A newer fetch is recorded (this write lost a 409 or finished
+            # last): its success, interval and wait stay.
+            return False
         succeeded = fetched and apply_fetch_success(doc, now)
         interval_changed = store_server_interval(doc, server_interval_s)
         outcome = apply_fetch_outcome(
