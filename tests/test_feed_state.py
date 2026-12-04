@@ -300,7 +300,7 @@ def test_the_enrichment_worker_counts_new_articles() -> None:
             {"_id": "feed-1", "url": "https://a.example/rss", "body": "x"}
         )
     outcome.assert_called_once_with(
-        "feed-1", 2, "2026-12-02T09:00:00+02:00", manual=False
+        "feed-1", 2, "2026-12-02T09:00:00+02:00", manual=False, fetched_at=None
     )
 
 
@@ -412,7 +412,7 @@ def test_a_body_stored_by_a_manual_fetch_keeps_its_reset_in_the_worker() -> None
                 "manual": True,
             }
         )
-    outcome.assert_called_once_with("feed-1", 0, None, manual=True)
+    outcome.assert_called_once_with("feed-1", 0, None, manual=True, fetched_at=None)
 
 
 @pytest.mark.parametrize("manual", [False, True])
@@ -454,7 +454,9 @@ def test_a_304_records_success_and_outcome_in_one_write() -> None:
     res.headers = {}
     with patch("tasks.fetch_feed_task.record_fetch_outcome") as outcome:
         task.handle_response(res)
-    outcome.assert_called_once_with("feed-1", 0, manual=False, fetched=True)
+    outcome.assert_called_once_with(
+        "feed-1", 0, manual=False, fetched=True, server_interval_s=None
+    )
 
 
 def test_the_registry_update_retries_a_conflict_with_another_writer() -> None:

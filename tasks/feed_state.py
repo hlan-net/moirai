@@ -26,6 +26,7 @@ A document without these fields is due on the next run; no migration.
 """
 
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import logging
 import os
 import time
@@ -44,7 +45,14 @@ SILENT_AFTER = timedelta(days=30)
 DUE_SLACK = timedelta(minutes=1)
 DEFAULT_INTERVAL_SECONDS = 600
 
-BACKOFF_FIELDS = ("empty_streak", "empty_since", "next_fetch_at")
+BACKOFF_FIELDS = ("empty_streak", "empty_since", "next_fetch_at", "error_streak")
+# The longest wait a server's Retry-After is honoured for (#415).
+MAX_RETRY_AFTER = timedelta(hours=24)
+# The longest wait a server's max-age or <ttl> is honoured for, so that a
+# misconfigured one does not silence a feed (#415).
+MAX_SERVER_INTERVAL = timedelta(hours=6)
+# More digits than any bounded wait needs; a longer number is the bound.
+_MAX_DIGITS = 9
 
 
 def backoff_cap() -> timedelta:
@@ -113,28 +121,55 @@ def apply_fetch_outcome(
     cap: timedelta,
     newest_published: str | None = None,
     manual: bool = False,
+    fetched_at: datetime | None = None,
 ) -> bool:
     """Record one fetch's outcome on a registry document; whether it changed.
 
     ``new_articles`` counts the articles this fetch stored that were not
     stored before. A 304 or an unchanged body is zero. ``newest_published``
-    is the publication time of the newest of them.
+    is the publication time of the newest of them. The fetch succeeded, so
+    the error streak of #415 ends; the next fetch is never earlier than the
+    server's ``max-age`` or ``<ttl>`` (``server_interval_s``) allows.
+
+    ``fetched_at``: when the body was fetched, for an outcome recorded later
+    (the enrichment worker). When a fetch after it is recorded, succeeded or
+    failed, the outcome is stale: only the newest article time is kept, and
+    the newer fetch's streaks and wait stay.
     """
-    changed = False
+    before = dict(doc)
     newest = parse_time(newest_published)
     if newest is not None:
         known = parse_time(doc.get("last_article_at"))
         if known is None or newest > known:
             doc["last_article_at"] = _iso(newest)
-            changed = True
+    if _fetched_since(doc, fetched_at):
+        return doc != before
+    doc.pop("error_streak", None)
 
     if new_articles > 0:
         doc["last_new_article_at"] = _iso(now)
         clear_backoff(doc)
-        return True
-    if manual:
-        return clear_backoff(doc) or changed
+    elif manual:
+        clear_backoff(doc)
+    else:
+        _extend_empty_streak(doc, now, interval, cap)
 
+    respect_server_interval(doc, now)
+    return doc != before
+
+
+def _fetched_since(doc: dict, moment: datetime | None) -> bool:
+    """Whether the registry records a fetch (a success or a failure) later
+    than ``moment``: what is being recorded is older and must not replace it."""
+    if moment is None:
+        return False
+    recorded = parse_time(doc.get("last_fetch_at"))
+    return recorded is not None and recorded > moment
+
+
+def _extend_empty_streak(
+    doc: dict, now: datetime, interval: timedelta, cap: timedelta
+) -> None:
     streak = int(doc.get("empty_streak") or 0) + 1
     doc["empty_streak"] = streak
     empty_since = parse_time(doc.get("empty_since"))
@@ -144,7 +179,7 @@ def apply_fetch_outcome(
 
     if cap <= timedelta(0):
         doc.pop("next_fetch_at", None)
-        return True
+        return
 
     if now - empty_since > SILENT_AFTER:
         next_fetch = next_weekly_check(now)
@@ -152,29 +187,190 @@ def apply_fetch_outcome(
         skipped_runs = 2 ** min(streak - 1, 30)
         next_fetch = now + min(cap, interval * (skipped_runs + 1))
     doc["next_fetch_at"] = _iso(next_fetch)
+
+
+def respect_server_interval(doc: dict, now: datetime) -> bool:
+    """Move next_fetch_at to no earlier than the server's own interval;
+    whether it moved.
+
+    The scheduler fetches up to DUE_SLACK before next_fetch_at, so a feed
+    may be asked up to a minute before its max-age or <ttl> has passed. That
+    tolerance is kept on purpose: without it a feed whose max-age equals the
+    scheduler interval (600 s, say) would be fetched every other run.
+    Retry-After, which a server sends when it refuses, is kept strictly
+    (see apply_fetch_error).
+    """
+    try:
+        seconds = float(doc.get("server_interval_s") or 0)
+    except (TypeError, ValueError):
+        seconds = 0.0
+    if not 0 < seconds < float("inf"):
+        return False
+    floor = now + min(timedelta(seconds=min(seconds, 1e9)), MAX_SERVER_INTERVAL)
+    current = parse_time(doc.get("next_fetch_at"))
+    if current is None or current < floor:
+        doc["next_fetch_at"] = _iso(floor)
+        return True
+    return False
+
+
+def store_server_interval(doc: dict, seconds: float | None) -> bool:
+    """Keep the server's interval from an answer; whether it changed.
+
+    None: the answer said nothing about it, the stored one stays. Zero: the
+    answer asks for no wait (``no-cache``, ``max-age=0``), the stored one goes.
+    """
+    if seconds is None:
+        return False
+    if seconds <= 0:
+        return doc.pop("server_interval_s", None) is not None
+    if doc.get("server_interval_s") == seconds:
+        return False
+    doc["server_interval_s"] = seconds
     return True
 
 
+def _bounded_seconds(digits: str, bound: timedelta) -> timedelta:
+    """A wait from a string of digits sent by a server, never above bound and
+    never too large to compute."""
+    if len(digits) > _MAX_DIGITS:
+        return bound
+    return min(timedelta(seconds=int(digits)), bound)
+
+
+def parse_retry_after(value: str | None, now: datetime) -> timedelta | None:
+    """The wait a ``Retry-After`` header asks for: seconds or an HTTP date,
+    at most MAX_RETRY_AFTER. None when missing or not readable."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return _bounded_seconds(value, MAX_RETRY_AFTER)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return min(max(timedelta(0), when - now), MAX_RETRY_AFTER)
+
+
+def _max_age(cache_control: str | None) -> timedelta | None:
+    """``Cache-Control``'s wait: ``max-age``, zero for ``no-cache``,
+    ``no-store`` or ``max-age=0``, None when it names none."""
+    if not cache_control:
+        return None
+    directives = {}
+    for directive in cache_control.split(","):
+        name, _, raw = directive.partition("=")
+        # A directive may carry a value, also no-cache="Set-Cookie".
+        directives.setdefault(name.strip().lower(), raw.strip().strip('"'))
+    if "no-cache" in directives or "no-store" in directives:
+        return timedelta(0)
+    raw = directives.get("max-age", "")
+    if raw.isdigit():
+        return _bounded_seconds(raw, MAX_SERVER_INTERVAL)
+    return None
+
+
+def _ttl(ttl_minutes: object) -> timedelta | None:
+    """The feed's ``<ttl>``, in minutes, as a wait; None when not readable."""
+    raw = str(ttl_minutes).strip() if ttl_minutes is not None else ""
+    if not raw.isdigit():
+        return None
+    if len(raw) > _MAX_DIGITS:
+        return MAX_SERVER_INTERVAL
+    return min(timedelta(minutes=int(raw)), MAX_SERVER_INTERVAL)
+
+
+def server_interval(
+    cache_control: str | None, ttl_minutes: object = None
+) -> timedelta | None:
+    """How often the server asks to be fetched at most, from
+    ``Cache-Control: max-age`` and the feed's ``<ttl>`` (the longer of the
+    two, at most MAX_SERVER_INTERVAL). Zero when it asks for no wait, None
+    when it names none."""
+    max_age = _max_age(cache_control)
+    ttl = _ttl(ttl_minutes)
+    waits = [w for w in (max_age, ttl) if w]
+    if waits:
+        return max(waits)
+    if max_age is not None or ttl is not None:
+        return timedelta(0)
+    return None
+
+
 def apply_fetch_success(doc: dict, now: datetime) -> bool:
-    """Record a successful fetch (200 or 304): no error, the times (#416)."""
+    """Record a successful fetch (200 or 304): no error, the times (#416);
+    the error streak ends (#415). A fetch recorded later is left as it is:
+    an older one that finishes last, or retries a write, does not replace it."""
+    if _fetched_since(doc, now):
+        return False
     doc.pop("last_fetch_error", None)
+    doc.pop("error_streak", None)
     doc["last_fetch_at"] = _iso(now)
     doc["last_success_at"] = _iso(now)
     return True
 
 
-def apply_fetch_error(doc: dict, error_message: str, now: datetime) -> bool:
-    """Record a failed fetch: the error and when it happened."""
+def apply_fetch_error(
+    doc: dict,
+    error_message: str,
+    now: datetime,
+    interval: timedelta = timedelta(seconds=DEFAULT_INTERVAL_SECONDS),
+    cap: timedelta = timedelta(0),
+    retry_after: timedelta | None = None,
+) -> bool:
+    """Record a failed fetch: the error, and when to try again (#415);
+    whether it changed the document.
+
+    Each failure in a row doubles the wait (1, 2, 4, ... runs) up to the
+    cap; a ``Retry-After`` of a 429 or 503 is honoured strictly, up to a
+    day, also when the cap is zero. The empty streak of #414 is left as it is.
+    A fetch recorded later than ``now`` is left as it is: an older failure
+    that finishes last, or retries its write after a 409, is not the latest.
+    """
+    if _fetched_since(doc, now):
+        return False
     doc["last_fetch_error"] = error_message
     doc["last_fetch_at"] = _iso(now)
+    streak = int(doc.get("error_streak") or 0) + 1
+    doc["error_streak"] = streak
+
+    wait = timedelta(0)
+    if cap > timedelta(0):
+        wait = min(cap, interval * 2 ** min(streak - 1, 30))
+    if retry_after is not None:
+        # Strictly: the scheduler fetches up to DUE_SLACK before
+        # next_fetch_at, so the slack is added to what the server asked.
+        wait = max(wait, min(retry_after, MAX_RETRY_AFTER) + DUE_SLACK)
+    # Never earlier than a wait already set: fetches that overlap (a manual
+    # one, a slow one) must not cut a Retry-After or a longer backoff short.
+    pending = parse_time(doc.get("next_fetch_at"))
+    if pending is not None and pending > now + wait:
+        return True
+    if wait > timedelta(0):
+        doc["next_fetch_at"] = _iso(now + wait)
+    else:
+        doc.pop("next_fetch_at", None)
     return True
 
 
-def record_fetch_error(feed_id: str, error_message: str) -> bool:
+def record_fetch_error(
+    feed_id: str, error_message: str, retry_after: timedelta | None = None
+) -> bool:
     """Record a failed fetch on the feed's registry document."""
     now = datetime.now(timezone.utc)
+    interval = _scheduler_interval()
+    cap = backoff_cap()
+
     return modify_registry(
-        feed_id, lambda doc: apply_fetch_error(doc, error_message, now)
+        feed_id,
+        lambda doc: apply_fetch_error(
+            doc, error_message, now, interval, cap, retry_after
+        ),
     )
 
 
@@ -262,18 +458,28 @@ def record_fetch_outcome(
     newest_published: str | None = None,
     manual: bool = False,
     fetched: bool = False,
+    server_interval_s: float | None = None,
+    fetched_at: datetime | None = None,
 ) -> bool:
     """Record a fetch's outcome on the feed's registry document.
 
     ``fetched``: the fetch itself is recorded as a success in the same write
-    (a 304, which has nothing else to write).
+    (a 304, which has nothing else to write). ``server_interval_s``: the
+    server's interval named by this answer (#415; see
+    ``store_server_interval``); the enrichment worker leaves it out and the
+    stored one applies. ``fetched_at``: see ``apply_fetch_outcome``.
     """
     now = datetime.now(timezone.utc)
     interval = _scheduler_interval()
     cap = backoff_cap()
 
     def change(doc: dict) -> bool:
+        if fetched and _fetched_since(doc, now):
+            # A newer fetch is recorded (this write lost a 409 or finished
+            # last): its success, interval and wait stay.
+            return False
         succeeded = fetched and apply_fetch_success(doc, now)
+        interval_changed = store_server_interval(doc, server_interval_s)
         outcome = apply_fetch_outcome(
             doc,
             new_articles,
@@ -282,8 +488,10 @@ def record_fetch_outcome(
             cap,
             newest_published=newest_published,
             manual=manual,
+            # A fetch recorded here is as old as now: a later one stays.
+            fetched_at=now if fetched else fetched_at,
         )
-        return succeeded or outcome
+        return succeeded or interval_changed or outcome
 
     return modify_registry(feed_id, change)
 

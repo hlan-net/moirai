@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import threading
 import time
 import requests
@@ -157,6 +158,8 @@ class EnrichmentWorker(threading.Thread):
             newest_published.isoformat() if newest_published else None,
             # A body stored by a manual fetch keeps its reset (#414).
             manual=bool(content_doc.get("manual")),
+            # A failure after this body was fetched keeps its backoff (#415).
+            fetched_at=_fetched_at(content_doc),
         )
 
         # Update feed title in registry if it was missing
@@ -207,6 +210,14 @@ class EnrichmentWorker(threading.Thread):
 
         if modify_registry(registry_doc_id, change) and set_title:
             logger.info(f"Updated registry title for {registry_doc_id} -> {feed_title}")
+
+
+def _fetched_at(content_doc: dict) -> datetime | None:
+    """When the body was fetched (``fetched_at``, epoch seconds), or None."""
+    try:
+        return datetime.fromtimestamp(float(content_doc["fetched_at"]), timezone.utc)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 # Global instance

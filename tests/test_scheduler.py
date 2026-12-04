@@ -92,7 +92,9 @@ def test_fetch_feed_task_conditional_get_and_304():
         task.fetch_url()
 
     # A 304 brings nothing new (#414); the success goes in the same write.
-    mock_outcome.assert_called_once_with("feed-1", 0, manual=False, fetched=True)
+    mock_outcome.assert_called_once_with(
+        "feed-1", 0, manual=False, fetched=True, server_interval_s=None
+    )
 
     assert mock_put.call_count == 2
     headers = mock_get.call_args.kwargs["headers"]
