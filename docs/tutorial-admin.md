@@ -104,7 +104,7 @@ There are two roles. An **admin** changes what belongs to the deployment: the us
 - **Anyone can create a user account** with **Create Account** on the sign-in page (`POST /api/auth/register`), with the role `user`.
 - **An admin manages users** with the MCP tools `list_users`, `add_user`, `update_user_role` and `delete_user` (experimental in 1.0; see [external-api.md](./external-api.md)). An MCP client signs in with the admin's username and password (HTTP Basic) or a bearer token from `/api/auth/login`.
 
-Sign-in with GitHub is available when its OAuth client is configured in **Settings**. The sign-in page also shows Google and Microsoft Entra buttons when their client ids are set, but those flows are not implemented yet.
+Besides the password, users can sign in with GitHub once the deployment has a GitHub OAuth app. Create one at GitHub with the callback URL `https://<your host>/login`, and give its client id and secret in **Settings → System Settings → Authentication Provider Configuration**, or as the environment variables `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`, which take precedence. The sign-in page shows the GitHub button only then.
 
 ### Feeds
 

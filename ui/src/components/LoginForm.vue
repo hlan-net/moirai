@@ -2,14 +2,6 @@
 import { ref, onMounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
 
-// Add types for window globals if needed or use 'any'
-declare global {
-  interface Window {
-    google: any
-    msal: any
-  }
-}
-
 const emit = defineEmits(['success'])
 
 const email = ref('')
@@ -17,9 +9,8 @@ const password = ref('')
 const isLogin = ref(true) // Toggle between Login and Register
 const errorMessage = ref('')
 const loading = ref(false)
-const googleClientId = ref('')
-const entraClientId = ref('')
-const entraTenantId = ref('')
+// Sign-in with GitHub is offered when the deployment has a client id.
+const githubClientId = ref('')
 
 const authStore = useAuthStore()
 
@@ -71,54 +62,14 @@ const fetchAuthConfig = async () => {
     const res = await fetch('/api/auth/config')
     if (res.ok) {
       const data = await res.json()
-      googleClientId.value = data.google_client_id
-      entraClientId.value = data.entra_client_id
-      entraTenantId.value = data.entra_tenant_id
-      // GitHub
-      if (data.github_client_id) {
-        // We use a specific variable or just use the button if config exists
-        // But wait, we need to pass this to the template
-        // Let's add a ref for it
-        githubClientId.value = data.github_client_id
-      }
-
-      // Initialize providers if config is present
-      if (googleClientId.value) {
-        // Check if Google script is loaded, if not load it dynamically?
-        // For now assuming script is in index.html (we should add it)
-        // initializeGoogleLogin()
-      }
+      githubClientId.value = data.github_client_id || ''
     }
   } catch (e) {
     console.error('Failed to fetch auth config', e)
   }
 }
 
-const githubClientId = ref('')
-
-const handleGoogleLogin = () => {
-  if (!googleClientId.value) {
-    alert('Google Client ID not configured. Please contact admin.')
-    return
-  }
-  alert(`Google Login not yet fully implemented. Client ID: ${googleClientId.value}`)
-  // Actual implementation would trigger GIS flow here
-}
-
-const handleEntraLogin = () => {
-  if (!entraClientId.value) {
-    alert('Microsoft Entra Client ID not configured. Please contact admin.')
-    return
-  }
-  alert(`Entra Login not yet fully implemented. Client ID: ${entraClientId.value}`)
-  // Actual implementation would call MSAL loginPopup
-}
-
 const handleGithubLogin = () => {
-  if (!githubClientId.value) {
-    alert('GitHub Client ID not configured. Please contact admin.')
-    return
-  }
   // Redirect to GitHub
   const redirectUri = globalThis.location.origin + '/login'
   const scope = 'user:email'
@@ -180,19 +131,15 @@ onMounted(() => {
       </button>
     </form>
 
-    <div class="divider">OR</div>
+    <template v-if="githubClientId">
+      <div class="divider">OR</div>
 
-    <div class="social-login">
-      <button type="button" class="google-btn" @click="handleGoogleLogin">
-        Sign in with Google
-      </button>
-      <button type="button" class="microsoft-btn" @click="handleEntraLogin">
-        Sign in with Microsoft
-      </button>
-      <button type="button" class="github-btn" @click="handleGithubLogin">
-        Sign in with GitHub
-      </button>
-    </div>
+      <div class="social-login">
+        <button type="button" class="github-btn" @click="handleGithubLogin">
+          Sign in with GitHub
+        </button>
+      </div>
+    </template>
 
     <div class="switch-mode">
       <p v-if="isLogin">

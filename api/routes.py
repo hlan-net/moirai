@@ -1136,15 +1136,6 @@ def update_config():
     # We can allow dynamic fields for now or update the model.
     # Let's assume request.json has them if passed.
 
-    if "google_client_id" in request.json:
-        new_doc["google_client_id"] = request.json["google_client_id"]
-
-    if "entra_client_id" in request.json:
-        new_doc["entra_client_id"] = request.json["entra_client_id"]
-
-    if "entra_tenant_id" in request.json:
-        new_doc["entra_tenant_id"] = request.json["entra_tenant_id"]
-
     if "github_client_id" in request.json:
         new_doc["github_client_id"] = request.json["github_client_id"]
 

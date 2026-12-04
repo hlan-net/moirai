@@ -1,0 +1,61 @@
+"""Sign-in providers in 1.0: the password and GitHub (#453).
+
+The Google and Microsoft Entra routes existed without a working flow: the
+sign-in page only showed an alert, and the Entra route decoded its token
+without a key, which always fails. They are removed, with their settings.
+"""
+
+import os
+from unittest.mock import patch
+
+os.environ.setdefault("ADMIN_PASSWORD", "test_password")
+
+import pytest  # noqa: E402
+
+from main import app  # noqa: E402
+
+
+@pytest.fixture
+def client():
+    app.config["TESTING"] = True
+    with app.test_client() as test_client:
+        yield test_client
+
+
+@pytest.mark.parametrize("provider", ["google", "entra"])
+def test_the_removed_sign_in_routes_are_gone(client, provider) -> None:
+    rules = {rule.rule for rule in app.url_map.iter_rules()}
+    assert f"/api/auth/login/{provider}" not in rules
+    assert "/api/auth/login/github" in rules
+
+    # Only the UI's catch-all (GET) matches the path now.
+    res = client.post(f"/api/auth/login/{provider}", json={"token": "x"})
+    assert res.status_code in (404, 405)
+
+
+def test_the_public_auth_config_names_github_only(client) -> None:
+    stored = {
+        "github_client_id": "gh-id",
+        "github_client_secret": "gh-secret",
+        # Left in the config document by an earlier release: ignored.
+        "google_client_id": "g-id",
+        "entra_client_id": "e-id",
+        "entra_tenant_id": "e-tenant",
+    }
+    with patch("api.auth.fetch_from_couchdb", return_value=stored):
+        res = client.get("/api/auth/config")
+
+    assert res.status_code == 200
+    assert res.get_json() == {"github_client_id": "gh-id"}
+
+
+def test_the_config_update_ignores_the_removed_settings() -> None:
+    from api.validation import ConfigUpdateRequest
+
+    validated = ConfigUpdateRequest(
+        google_client_id="g", entra_client_id="e", github_client_id="gh"
+    )
+
+    assert validated.github_client_id == "gh"
+    assert not hasattr(validated, "google_client_id")
+    assert not hasattr(validated, "entra_client_id")
