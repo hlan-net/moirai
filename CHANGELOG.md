@@ -4,6 +4,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## [v0.13.1] — 2026-12-07
+
+A maintenance release from the `release/0.13` branch, cut from v0.13.0. It carries dependency updates only; the work for 1.0 that is on `main` (the removal of the userspace, #438, and what followed) is not in it. Nothing changes for callers, and there are no upgrade steps.
+
+### Dependency updates (#455–#458, #460–#464)
+Python: openai 3.63, google-genai 3.7, google-auth 2.63.3, httpx2 2.17.1, uvicorn 0.55, bcrypt 5.1, and the OpenTelemetry packages 1.45.3 (instrumentation 0.66b3). UI: vue 3.5.47, vue-router 5.6.1, axios 1.22, dompurify 3.5.1, marked 18.4 and, for development, vite 8.4.1, `@vitejs/plugin-vue` 6.1.1, Playwright 1.65.2, prettier 3.10.2 and lint-staged 17.6.3. The MCP inspector image in `docker-compose.yml` is 2.18.0. `cryptography` stays at 50.0.2: atproto 0.0.75 requires `<51` (#459).
+
+---
+
 ## [v0.13.0] — 2026-12-02
 
 ### Upgrading to v0.13.0
