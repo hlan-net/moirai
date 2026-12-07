@@ -52,7 +52,7 @@ The production instance is close to what its owner uses every day, so the next g
 | Issue | What | Status |
 |---|---|---|
 | #408 | **Remove the old Issue names**: `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py` (the MCP tools `forge_issue`, `measure_issue` and `seal_issue` went with #425). 1.0 is the last break of compatibility before the contracts are frozen | On `main` (#445) |
-| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured; an automatic Event can be kept as one's own from the side column (the last acceptance criterion). Then #378 is closed | Planned |
+| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured. Keeping an automatic Event as one's own from the side column, the last acceptance criterion, comes after 1.0 (owner, 2026-12-07): editing an Event already protects it from the cleanup | Planned |
 | #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | On `main` (#447) |
 | #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | On `main` (#448) |
 | #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | On `main` (#447) |
@@ -61,7 +61,7 @@ The production instance is close to what its owner uses every day, so the next g
 | #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
 | #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | On `main` (#451) |
 | #453 | **Sign-in is the password and GitHub**: the Google and Microsoft Entra buttons and settings, which had no working flow, are removed; the GitHub client can be set in Settings | In review (#454) |
-| #452 | **Registration is open to anyone**: decide whether it can be switched off, since a signed-in user reads everything and can use the deployment's LLM | Decision needed |
+| #452 | **Registration is closed unless the deployment opens it**: `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), off by default, since a signed-in user reads everything and can use the deployment's models | In review (#468) |
 
 ---
 
