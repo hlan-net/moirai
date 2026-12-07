@@ -5,9 +5,11 @@ sign-in page only showed an alert, and the Entra route decoded its token
 without a key, which always fails. They are removed, with their settings.
 """
 
+import base64
 import os
 from unittest.mock import patch
 
+os.environ.setdefault("ADMIN_USERNAME", "admin")
 os.environ.setdefault("ADMIN_PASSWORD", "test_password")
 
 import pytest  # noqa: E402
@@ -59,3 +61,43 @@ def test_the_config_update_ignores_the_removed_settings() -> None:
     assert validated.github_client_id == "gh"
     assert not hasattr(validated, "google_client_id")
     assert not hasattr(validated, "entra_client_id")
+
+
+def _admin_headers() -> dict:
+    creds = base64.b64encode(
+        f"{os.environ['ADMIN_USERNAME']}:{os.environ['ADMIN_PASSWORD']}".encode()
+    ).decode()
+    return {"Authorization": f"Basic {creds}"}
+
+
+def test_a_config_save_drops_the_removed_settings_from_a_stored_document(
+    client,
+) -> None:
+    stored = {
+        "_id": "main",
+        "_rev": "3-abc",
+        "allow_public_read": False,
+        "github_client_id": "gh-id",
+        # Left in the config document by an earlier release.
+        "google_client_id": "g-id",
+        "entra_client_id": "e-id",
+        "entra_tenant_id": "e-tenant",
+    }
+    with (
+        patch("api.routes.get_config_doc", return_value=dict(stored)),
+        patch("api.routes.update_couchdb_doc", return_value=True) as update,
+    ):
+        res = client.put(
+            "/api/config",
+            headers=_admin_headers(),
+            json={"allow_public_read": True, "google_client_id": "new"},
+        )
+
+    assert res.status_code == 200
+    written = update.call_args.args[2]
+    for doc in (written, res.get_json()["config"]):
+        assert "google_client_id" not in doc
+        assert "entra_client_id" not in doc
+        assert "entra_tenant_id" not in doc
+        assert doc["github_client_id"] == "gh-id"
+        assert doc["allow_public_read"] is True
