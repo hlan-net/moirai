@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { OAUTH_CALLBACK_PATH } from '../utils/oauthReturn'
 
 const emit = defineEmits(['success'])
 
@@ -13,6 +15,8 @@ const loading = ref(false)
 const githubClientId = ref('')
 
 const authStore = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 
 const handleAuth = async () => {
   loading.value = true
@@ -71,22 +75,23 @@ const fetchAuthConfig = async () => {
 
 const handleGithubLogin = () => {
   // Redirect to GitHub
-  const redirectUri = globalThis.location.origin + '/login'
+  const redirectUri = globalThis.location.origin + OAUTH_CALLBACK_PATH
   const scope = 'user:email'
   const authUrl = `https://github.com/login/oauth/authorize?client_id=${githubClientId.value}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${scope}`
   globalThis.location.href = authUrl
 }
 
 const checkGithubCallback = async () => {
-  const urlParams = new URLSearchParams(globalThis.location.search)
-  const code = urlParams.get('code')
+  // The code GitHub gave arrives in the route's query (see oauthReturn.ts).
+  const code = typeof route.query.code === 'string' ? route.query.code : ''
   if (code) {
     loading.value = true
     try {
+      // A code is good for one exchange: it leaves the address first, so a
+      // reload does not send it again.
+      await router.replace({ path: route.path, query: {} })
       const success = await authStore.loginWithGithub(code)
       if (success) {
-        // Clear query params
-        globalThis.history.replaceState({}, document.title, globalThis.location.pathname)
         emit('success')
       } else {
         errorMessage.value = 'GitHub Login Failed'

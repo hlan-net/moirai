@@ -101,3 +101,10 @@ def test_a_config_save_drops_the_removed_settings_from_a_stored_document(
         assert "entra_tenant_id" not in doc
         assert doc["github_client_id"] == "gh-id"
         assert doc["allow_public_read"] is True
+
+
+def test_a_github_client_without_its_secret_is_not_offered(client) -> None:
+    with patch("api.auth.fetch_from_couchdb", return_value={"github_client_id": "id"}):
+        res = client.get("/api/auth/config")
+
+    assert res.get_json() == {"github_client_id": ""}

@@ -53,8 +53,11 @@ def get_auth_config():
 def get_public_auth_config():
     """Returns auth config safe for unauthenticated clients."""
     config = get_auth_config()
+    # Sign-in needs the secret too: with the id alone the page would offer a
+    # button whose return `github_login()` refuses.
+    github_ready = config.get("github_client_id") and config.get("github_client_secret")
     return {
-        "github_client_id": config.get("github_client_id", ""),
+        "github_client_id": config["github_client_id"] if github_ready else "",
     }
 
 
