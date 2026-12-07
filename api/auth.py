@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 # Constants
 JSON_CONTENT_TYPE = "application/json"
 ERROR_FAILED_TO_CREATE_USER = "Failed to create user"
+ERROR_REGISTRATION_CLOSED = "Registration is closed; ask an admin for an account"
+# What `_get_or_create_github_user` answers in place of a role when the
+# GitHub user has no account and none may be made.
+REGISTRATION_CLOSED = "registration_closed"
 
 # Configuration
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days for now
@@ -50,6 +54,21 @@ def get_auth_config():
     }
 
 
+def registration_allowed() -> bool:
+    """May somebody without an account make one (#452)?
+
+    Off unless `ALLOW_REGISTRATION` says otherwise: a signed-in user reads
+    everything and can use the deployment's models, so an instance that can
+    be reached from the internet must not hand out accounts by default. An
+    admin adds users with the MCP tool `add_user`.
+    """
+    return os.environ.get("ALLOW_REGISTRATION", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
 def get_public_auth_config():
     """Returns auth config safe for unauthenticated clients."""
     config = get_auth_config()
@@ -58,6 +77,7 @@ def get_public_auth_config():
     github_ready = config.get("github_client_id") and config.get("github_client_secret")
     return {
         "github_client_id": config["github_client_id"] if github_ready else "",
+        "allow_registration": registration_allowed(),
     }
 
 
@@ -108,6 +128,9 @@ def _get_or_create_github_user(email, github_id):
     user = get_user_by_email(email)
     if user:
         return user["_id"], user.get("role", "user")
+
+    if not registration_allowed():
+        return None, REGISTRATION_CLOSED
 
     user_doc = {
         "email": email,
@@ -162,6 +185,8 @@ def github_login():
             )
 
         user_id, role = _get_or_create_github_user(email, github_user.get("id"))
+        if not user_id and role == REGISTRATION_CLOSED:
+            return jsonify({"message": ERROR_REGISTRATION_CLOSED}), 403
         if not user_id:
             return jsonify({"message": ERROR_FAILED_TO_CREATE_USER}), 500
 
@@ -254,6 +279,9 @@ def admin_required(f):
 @auth_blueprint.route("/register", methods=["POST"])
 @limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def register():
+    if not registration_allowed():
+        return jsonify({"message": ERROR_REGISTRATION_CLOSED}), 403
+
     data = request.json
     email = data.get("email")
     password = data.get("password")

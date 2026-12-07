@@ -48,7 +48,8 @@ def test_the_public_auth_config_names_github_only(client) -> None:
         res = client.get("/api/auth/config")
 
     assert res.status_code == 200
-    assert res.get_json() == {"github_client_id": "gh-id"}
+    # The secret is never in it; whether registration is open is (#452).
+    assert res.get_json() == {"github_client_id": "gh-id", "allow_registration": True}
 
 
 def test_the_config_update_ignores_the_removed_settings() -> None:
@@ -107,4 +108,4 @@ def test_a_github_client_without_its_secret_is_not_offered(client) -> None:
     with patch("api.auth.fetch_from_couchdb", return_value={"github_client_id": "id"}):
         res = client.get("/api/auth/config")
 
-    assert res.get_json() == {"github_client_id": ""}
+    assert res.get_json()["github_client_id"] == ""
