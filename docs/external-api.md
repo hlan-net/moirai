@@ -12,7 +12,7 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Stable | `GET`, `POST /api/feeds`; `PUT`, `DELETE /api/feeds/<id>`; `POST /api/feeds/bulk`; `POST /api/feeds/refresh` |
 | Stable | `GET /api/issues/<id>` |
 | Stable | `POST /api/chat`; `GET`, `POST /api/chat/history`; `PUT /api/chat/history/<id>` (the conversation of the side column) |
-| Stable | `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/login/github`, `GET /api/auth/config`, `GET /api/auth/me`, `PUT /api/auth/me/settings`. Unless the deployment sets `ALLOW_REGISTRATION=true`, `/register` answers 403, and so does `/login/github` for a GitHub user without an account; `GET /api/auth/config` reports it as `allow_registration` |
+| Stable | `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/login/github`, `GET /api/auth/config`, `GET /api/auth/me`, `PUT /api/auth/me/settings`. Unless the deployment sets `ALLOW_REGISTRATION=true`, `/register` answers 403, and so does `/login/github` for a GitHub user without an account; `GET /api/auth/config` reports it as `allow_registration`, and whether the deployment has a Bluesky account for sharing as `bluesky_enabled` |
 | Stable | `GET`, `PUT /api/config`; `GET`, `PUT`, `DELETE /api/llm/catalog`; `GET /api/llm/providers`; `GET /api/models`; `GET /api/scheduler/logs` |
 | Stable | `GET /api/health`, `GET /metrics` |
 | Experimental | `/api/agents` (all methods) |
@@ -20,6 +20,7 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Experimental | `GET /api/mythology` |
 | Experimental | `/mcp/articles`, `/mcp/events`, `/mcp/trends` (described below) |
 | Experimental | Writing Issues: `POST /api/issues`, `PATCH`, `DELETE /api/issues/<id>`, `DELETE /api/issues/<id>/members`, `POST /api/issues/<id>/share`; and `GET /api/issues`, `GET /api/issues/search` |
+| Experimental | Sharing an article (admin only, #379): `POST /api/articles/share/preview` proposes a post and posts nothing (`{platform, link}` gives `{text, link, max_chars}`); `POST /api/articles/share` posts exactly the text it is given (`{platform, link, text}`, at most 300 characters with the link, which is appended if the text lacks it; gives `{status, uri, url}`). The article is named by its `link`, as the stream knows it, not by a path id. 400 without the Bluesky credentials or for a text that does not fit, 404 for an unknown link, 502 when Bluesky refuses |
 | Experimental | `GET /api/articles`, `GET /api/articles/recent`, `DELETE /api/articles/<id>`, `POST /api/feeds/refresh/<url>`, `GET /api/stats`, `GET`, `DELETE /api/chat/history/<id>`, `GET /api/chat/history/<id>/export` |
 
 **Events of the grouping in the stream and on the Issue.** In `/api/stream.rss` an article's `<category domain="event">` carries, for an Event that the event grouping made, `moirai:origin="event_group"`, `moirai:sources` (how many publishers report it) and `moirai:languages` (in how many languages its articles are; absent for an Event stored before the grouping kept the list). On the Issue (`GET /api/issues/<id>`) the grouping's data is under `event`; `event.languages` is the sorted list of the language codes of its articles, without those whose language could not be told.

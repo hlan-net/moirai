@@ -2,6 +2,7 @@
 Input validation utilities for Moirai API
 """
 
+import html
 import re
 import uuid
 from enum import Enum
@@ -440,6 +441,39 @@ class ShareIssueRequest(BaseModel):
     """Validation for sharing an issue to a social platform."""
 
     platform: SocialPlatform
+
+
+def _plain_text(value: str) -> str:
+    """bleach.clean() for a field that is posted as plain text: markup is
+    dropped, and the characters bleach escapes (&, <) are given back."""
+    return html.unescape(bleach.clean(value, tags=[], strip=True)).strip()
+
+
+class ShareArticlePreviewRequest(BaseModel):
+    """Validation for proposing the post about an article (#379)."""
+
+    platform: SocialPlatform
+    # The article's link, which is what the stream knows an article by.
+    link: str = Field(..., min_length=1, max_length=2048)
+
+    @field_validator("link")
+    @classmethod
+    def sanitize_link(cls, v: str) -> str:
+        return _plain_text(v)
+
+
+class ShareArticleRequest(ShareArticlePreviewRequest):
+    """Validation for posting an article, with the text the reader reviewed."""
+
+    text: str = Field(..., min_length=1, max_length=300)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, v: str) -> str:
+        text = _plain_text(v)
+        if not text:
+            raise ValueError("The post is empty")
+        return text
 
 
 def sanitize_html_content(html: str, max_length: int = 10000) -> str:

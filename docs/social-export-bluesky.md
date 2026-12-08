@@ -30,6 +30,9 @@ The deployment's account comes from the environment: `BLUESKY_HANDLE` and `BLUES
 
 ## Functional Components
 
+### Sharing an article (#379)
+In the Stream page's side column, an admin sees **Share to Bluesky** on an article, when the deployment has a Bluesky account (`bluesky_enabled` in `GET /api/auth/config`). It takes two steps: `POST /api/articles/share/preview` proposes a text (written by the model of the `social_export` purpose, in the article's language, with the article's link), and nothing is posted; the reader edits the text, with a count of the characters left, and **Post** sends it to `POST /api/articles/share`, which posts exactly that text. The post is at most 300 characters including the link, which the server appends if the text lacks it. In the post the link is a clickable link. **Cancel** discards the text and sends nothing. Nothing is stored on the article; the answer carries the URL of the post, which the panel shows. The same two steps for an Issue are not built: sharing an Issue still posts without a review.
+
 ### The Share Interface
 A "Share" button on the Issue and Trend detail views opens an export preview. Users can review the generated text, adjust threading, and confirm the post.
 

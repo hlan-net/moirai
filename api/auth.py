@@ -5,6 +5,7 @@ import logging
 from functools import wraps
 from flask import Blueprint, request, jsonify, g
 from api.extensions import AUTH_RATE_LIMIT, AUTH_RATE_LIMIT_KEY, limiter
+from api.bluesky_ops import bluesky_credentials
 from api.passwords import hash_password, verify_password
 from api.db import (
     get_user_by_email,
@@ -78,6 +79,9 @@ def get_public_auth_config():
     return {
         "github_client_id": config["github_client_id"] if github_ready else "",
         "allow_registration": registration_allowed(),
+        # Whether an article can be shared to Bluesky (#379): both of the
+        # deployment's credentials are set. Never the credentials.
+        "bluesky_enabled": all(bluesky_credentials()),
     }
 
 

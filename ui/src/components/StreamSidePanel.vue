@@ -3,10 +3,13 @@
 // the flow. An article shows its summary; an issue (an event or a trend) its
 // description and articles. Below either is the conversation about it.
 import { computed, onMounted, ref, watch } from 'vue'
+import ArticleShare from './ArticleShare.vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
 import { EVENT_GROUP_ORIGIN, automaticNote, type Article, type IssueRef } from '../utils/article'
+import { loadAuthConfig } from '../utils/authConfig'
 import { isValidUrl } from '../utils/formatters'
+import { useAuthStore } from '../stores/auth'
 import type { SubjectRef } from '../utils/streamSubject'
 
 interface Issue {
@@ -35,6 +38,12 @@ const emit = defineEmits<{
   close: []
   open: [subject: SubjectRef]
 }>()
+
+const authStore = useAuthStore()
+// Sharing posts from the deployment's one account: an admin's action, and
+// only when the deployment has an account (#379).
+const blueskyEnabled = ref(false)
+const canShare = computed(() => blueskyEnabled.value && authStore.user?.role === 'admin')
 
 const closeButton = ref<HTMLButtonElement | null>(null)
 const issue = ref<Issue | null>(null)
@@ -156,7 +165,12 @@ const formatTime = (value: string) => {
 }
 
 // Focus moves into the column when it opens; the page returns it on close.
-onMounted(() => closeButton.value?.focus())
+onMounted(() => {
+  closeButton.value?.focus()
+  void loadAuthConfig().then((config) => {
+    blueskyEnabled.value = config.bluesky_enabled === true
+  })
+})
 </script>
 
 <template>
@@ -192,6 +206,7 @@ onMounted(() => closeButton.value?.focus())
             <a :href="article.link" target="_blank" rel="noopener">Open the article</a>
           </p>
           <p v-if="plainSummary" class="side-text">{{ plainSummary }}</p>
+          <ArticleShare v-if="canShare" :link="article.link" />
           <div v-if="articleIssues.length" class="side-refs">
             <span class="side-label">In</span>
             <template v-for="ref in articleIssues" :key="`${ref.kind}:${ref.id || ref.name}`">

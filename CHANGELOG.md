@@ -6,6 +6,11 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Stream: share an article to Bluesky, reviewed before posting (#379)
+An admin can share an article from the Stream page's side column. **Share to Bluesky** asks the server for a proposed post (the model writes it in the article's language, with the article's link), shows it in a text field with a count of the characters left, and posts only when the reader presses **Post**; **Cancel** sends nothing. What is posted is exactly the text in the field: the server posts the text it is given, never one the reader has not seen. The post is at most 300 characters including the link, which the server appends if the text lacks it, and the link is posted as a clickable link. The action shows only to a signed-in admin and only when the deployment has its Bluesky account: `GET /api/auth/config` gains `bluesky_enabled`. Nothing is stored on the article.
+
+Two experimental routes, both admin-only: `POST /api/articles/share/preview` and `POST /api/articles/share`. They name the article by its `link` in the body, since the stream knows an article by its link and not by its CouchDB id. The `articles` database gets an index on `link`, made at start-up. Sharing an Issue is unchanged: it still posts without a review step.
+
 ### Stream: a ring on an Event's flag when it is reported in several languages (#469)
 The numbered flag of an automatic Event says how many publishers report it. It now also shows when the story has crossed a language border: an Event whose articles are in two or more languages has a ring around the flag, and the popover and the side column name the number of languages. The number on the flag is still the publisher count.
 

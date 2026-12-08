@@ -367,6 +367,8 @@ def init_db():
     # Create indexes
     create_index("articles", ["published"], "published-index")
     create_index("articles", ["feed_url"], "feed-url-index")
+    # Sharing an article finds it by the link the stream knows it by (#379).
+    create_index("articles", ["link"], "link-index")
     # The newest article of a feed, for its health in the feed list (#416).
     create_index("articles", ["feed_url", "published"], "feed-url-published-index")
     create_index("articles", ["section", "published"], "section-published-index")
