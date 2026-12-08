@@ -62,6 +62,7 @@ The production instance is close to what its owner uses every day, so the next g
 | #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | On `main` (#451) |
 | #453 | **Sign-in is the password and GitHub**: the Google and Microsoft Entra buttons and settings, which had no working flow, are removed; the GitHub client can be set in Settings | In review (#454) |
 | #452 | **Registration is closed unless the deployment opens it**: `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), off by default, since a signed-in user reads everything and can use the deployment's models | In review (#468) |
+| #469 | **A ring on an Event's flag when it is reported in several languages**: the grouping keeps the languages of an Event's articles on the Issue (`event.languages`) | In review (#470) |
 | #387 | **The search time in production recorded**: the index is shipped (v0.13.0); the time of a search for a rare word and for one that matches nothing is measured after the rollout and written to the issue, which is then closed | Open |
 
 ---
