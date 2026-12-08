@@ -118,3 +118,39 @@ test('the sign-in page opened without a code asks GitHub for nothing', async ({ 
   await expect(page.getByRole('button', { name: 'Sign in with GitHub' })).toBeVisible()
   expect(codes).toEqual([])
 })
+
+test('a refusal at GitHub comes back to the sign-in form and says so', async ({ page }) => {
+  const codes = await mockApi(page, signedIn)
+  const state = await leaveForGithub(page)
+
+  await page.goto(`/login?error=access_denied&error_description=denied&state=${state}`)
+
+  await expect(page.getByText('GitHub sign-in was cancelled')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
+  expect(page.url()).not.toContain('error=')
+  expect(codes).toEqual([])
+
+  // The state went with the refusal: a code sent after it is not exchanged.
+  await page.goto(`/login?code=late&state=${state}`)
+  await expect(page.getByText('GitHub Login Failed')).toBeVisible()
+  expect(codes).toEqual([])
+})
+
+test('another error from GitHub is shown as a failed sign-in', async ({ page }) => {
+  await mockApi(page, signedIn)
+
+  await page.goto('/login?error=redirect_uri_mismatch')
+
+  await expect(page.getByText('GitHub Login Failed')).toBeVisible()
+  expect(page.url()).not.toContain('error=')
+})
+
+test('the callback path opened by itself shows the sign-in form', async ({ page }) => {
+  const codes = await mockApi(page, signedIn)
+
+  await page.goto('/login')
+
+  await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
+  await page.waitForURL((url) => url.pathname === '/' && url.hash === '#/login')
+  expect(codes).toEqual([])
+})
