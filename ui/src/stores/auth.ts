@@ -69,7 +69,12 @@ export const useAuthStore = defineStore('auth', () => {
     basicAuth.value = false
     localStorage.removeItem('token')
     delete axios.defaults.headers.common['Authorization']
-    router.push('/login')
+    // Already at the sign-in page, or on the way there as the app starts: a
+    // push would drop the query, and with it the code a return from GitHub
+    // carries (a stored token that ended while the browser was away, #453).
+    if (!globalThis.location.hash.startsWith('#/login')) {
+      router.push('/login')
+    }
   }
 
   async function fetchUser() {

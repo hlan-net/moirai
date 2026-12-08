@@ -168,3 +168,16 @@ test('a failure that is not a refusal keeps the general message', async ({ page 
 
   await expect(page.getByText('GitHub Login Failed')).toBeVisible()
 })
+
+test('a stored token that no longer holds does not cost the return its code', async ({ page }) => {
+  const codes = await mockApi(page, signedIn)
+  const state = await leaveForGithub(page)
+  // The session this browser had ended while it was away at GitHub.
+  await page.addInitScript(() => localStorage.setItem('token', 'expired-token'))
+
+  await page.goto(`/login?code=abc123&state=${state}`)
+
+  await expect.poll(() => codes).toEqual(['abc123'])
+  await page.waitForURL((url) => url.pathname === '/' && url.hash === '#/')
+  expect(await page.evaluate(() => localStorage.getItem('token'))).toBe('app-token')
+})
