@@ -6,6 +6,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Stream: a ring on an Event's flag when it is reported in several languages (#469)
+The numbered flag of an automatic Event says how many publishers report it. It now also shows when the story has crossed a language border: an Event whose articles are in two or more languages has a ring around the flag, and the popover and the side column name the number of languages. The number on the flag is still the publisher count.
+
+The grouping keeps the languages on the Issue, with its other data: `event.languages`, the sorted distinct language codes of the group's articles, from the `language` of the article documents (an article whose language could not be told, `xx`, adds none; one article is enough to count a language). It is written when the Issue is made and when an article joins it; Issues that merge bring their languages along. The stream's Issue summaries (the members view and its fallback) carry the count, and `/api/stream.rss` names it as `moirai:languages` beside `moirai:sources`. The article's language travels with the grouping's working data in Redis, not on the article documents.
+
+**Upgrade notes**
+- The members view of the `issues` database changes, so CouchDB rebuilds its index once at the first stream request after the deploy.
+- Events stored before this release have no list and get no ring until an article joins them; they are not filled, and expire with their articles as before.
+
 ### Registration is closed unless the deployment opens it (#452)
 Anyone who could reach an instance could create an account with `POST /api/auth/register`, or by signing in with GitHub for the first time. Since #438 a signed-in user reads everything, the Issues not marked public included, and can hold conversations that use the deployment's models, so on an instance reachable from the internet `ALLOW_PUBLIC_READ=false` protected nothing from someone who registered. A new switch, `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), decides it, and it is off unless set. When off, `/register` answers 403 and stores nothing, GitHub sign-in admits only users that already exist (403 for others), and the sign-in page does not offer **Register**. `GET /api/auth/config` says which it is in `allow_registration`. An admin adds users with the MCP tool `add_user`.
 

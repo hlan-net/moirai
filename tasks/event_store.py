@@ -33,7 +33,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, Iterator, Optional
 
 from api.extensions import get_redis_client
-from tasks.event_groups import GROUP_MAX_SPAN, LINK_WINDOW, Article, WordWeights
+from tasks.event_groups import (
+    GROUP_MAX_SPAN,
+    LINK_WINDOW,
+    Article,
+    WordWeights,
+    language_code,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +192,7 @@ def save_article(article: Article, now: Optional[datetime] = None) -> bool:
             "publisher": article.publisher,
             "embedding": pack_embedding(article.embedding),
             "words": dict(article.words),
+            "language": article.language,
         }
     )
     try:
@@ -242,6 +249,8 @@ def load_window(now: Optional[datetime] = None, strict: bool = False) -> list[Ar
                     publisher=_publisher(data["publisher"]),
                     embedding=unpack_embedding(data["embedding"]),
                     words=_words(data.get("words")),
+                    # A record of before #469 has none: not known.
+                    language=language_code(data.get("language")),
                 )
             )
         except (ValueError, KeyError, TypeError, struct.error) as exc:

@@ -65,6 +65,21 @@ _TOKEN = re.compile(r"\b\w\w+\b")
 _GENERIC_SECOND_LEVELS = frozenset({"co", "com", "org", "net", "gov", "ac", "edu"})
 
 
+# The language an article has when none could be told (``ArticleProcessor``).
+UNKNOWN_LANGUAGE = "xx"
+LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(-[a-z0-9]{2,8})?")
+
+
+def language_code(value: object) -> str:
+    """An article's language as the Issue lists it; "" when it is not known."""
+    if not isinstance(value, str):
+        return ""
+    code = value.strip().lower()
+    if code == UNKNOWN_LANGUAGE or not LANGUAGE_CODE.fullmatch(code):
+        return ""
+    return code
+
+
 def publisher(link: Optional[str], feed_url: Optional[str] = None) -> str:
     """Return the publisher of an article: the registrable domain of its link.
 
@@ -180,6 +195,9 @@ class Article:
     publisher: str
     embedding: tuple[float, ...]  # unit length, see ``normalise``
     words: Mapping[str, float] = field(default_factory=dict)  # WordWeights.vector
+    # ``language_code`` of the article's own language; not used to group, only
+    # carried to the Issue, which lists the languages of its articles (#469).
+    language: str = ""
 
 
 def _earliest(articles: Iterable[Article]) -> Article:

@@ -29,13 +29,14 @@ STORM = _embedding(1.0, 0.1)
 VOTE = _embedding(0.0, 0.1, 1.0)
 
 
-def _article(doc_id, source, hours_ago=1.0, embedding=STORM) -> Article:
+def _article(doc_id, source, hours_ago=1.0, embedding=STORM, language="") -> Article:
     return Article(
         id=doc_id,
         published=NOW - timedelta(hours=hours_ago),
         publisher=source,
         embedding=embedding,
         words={"storm": 1.0},
+        language=language,
     )
 
 
@@ -692,3 +693,135 @@ def test_a_couchdb_update_that_the_change_declines_is_not_written() -> None:
 
     assert updated is False
     put.assert_not_called()
+
+
+# --- the languages of a group's articles (#469) -------------------------------
+
+
+def test_an_issue_lists_the_languages_of_its_articles() -> None:
+    db = FakeDb()
+    a = _article("a", "yle.fi", 3, language="fi")
+    b = _article("b", "bbc.co.uk", 2, language="en")
+    c = _article("c", "hs.fi", 1, language="fi")
+
+    _run(db, [a], [b, c])
+
+    (issue,) = db.issues()
+    assert issue["event"]["languages"] == ["en", "fi"]
+    # Nothing but the list: an article's entry is as it was.
+    assert "language" not in issue["event"]["articles"][0]
+
+
+def test_an_article_whose_language_is_not_known_adds_none() -> None:
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3, language="fi"), _article("b", "bbc.co.uk", 2)
+
+    _run(db, [a], [b])
+
+    (issue,) = db.issues()
+    assert issue["event"]["languages"] == ["fi"]
+
+
+def test_a_new_article_adds_its_language_to_the_issue() -> None:
+    db = FakeDb()
+    a = _article("a", "yle.fi", 3, language="fi")
+    b = _article("b", "hs.fi", 2, language="fi")
+    _run(db, [a], [b])
+    assert db.issues()[0]["event"]["languages"] == ["fi"]
+
+    _run(db, [a, b], [_article("c", "svt.se", 1, language="sv")])
+
+    (issue,) = db.issues()
+    assert issue["event"]["languages"] == ["fi", "sv"]
+
+
+def test_languages_listed_before_are_kept_when_the_window_no_longer_knows_them() -> (
+    None
+):
+    """Articles stored before the grouping carried a language come back with
+    none; what the Issue listed of them still holds."""
+    db = FakeDb()
+    a = _article("a", "yle.fi", 3, language="fi")
+    b = _article("b", "bbc.co.uk", 2, language="en")
+    _run(db, [a], [b])
+    forgotten = [_article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)]
+
+    _run(db, forgotten, [_article("c", "svt.se", 1, language="sv")])
+
+    (issue,) = db.issues()
+    assert issue["event"]["languages"] == ["en", "fi", "sv"]
+
+
+def test_an_issue_stored_before_the_list_gets_one_with_its_next_article() -> None:
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
+    _run(db, [a], [b])
+    del db.docs[issue_id("a")]["event"]["languages"]
+
+    _run(db, [a, b], [_article("c", "svt.se", 1, language="sv")])
+
+    (issue,) = db.issues()
+    assert issue["event"]["languages"] == ["sv"]
+
+
+def test_an_issue_that_gains_no_article_is_not_written_for_its_languages() -> None:
+    """Events stored before the list are not filled (#469, decision 2)."""
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
+    _run(db, [a], [b])
+    del db.docs[issue_id("a")]["event"]["languages"]
+    known = [
+        _article("a", "yle.fi", 3, language="fi"),
+        _article("b", "bbc.co.uk", 2, language="en"),
+    ]
+
+    outcome = _run(db, known, [])
+
+    assert outcome.written == 0
+    assert "languages" not in db.docs[issue_id("a")]["event"]
+
+
+def test_issues_that_merge_bring_their_languages_along() -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("a")]["event"]["languages"] = ["fi"]
+    db.docs[issue_id("c")]["event"]["languages"] = ["sv"]
+
+    _run(db, window, [_article("e", "dr.dk", 1, BRIDGE, language="da")])
+
+    (issue,) = db.issues()
+    assert issue["_id"] == issue_id("a")
+    assert issue["event"]["languages"] == ["da", "fi", "sv"]
+
+
+def test_a_list_does_not_make_an_issue_somebody_s_own() -> None:
+    """The cleanup may still delete an Event that only the grouping wrote."""
+    db = FakeDb()
+    a = _article("a", "yle.fi", 3, language="fi")
+    _run(db, [a], [_article("b", "bbc.co.uk", 2, language="en")])
+
+    (issue,) = db.issues()
+    assert is_untouched(issue)
+
+
+def test_an_issue_left_from_a_merge_gives_its_languages_before_it_goes() -> None:
+    """A run moved the articles but could not retire the other Issue; the
+    next run has no article to add, and still takes the languages over."""
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    bridge = _article("e", "dr.dk", 1, BRIDGE)
+    db.fail.add("delete")
+    _run(db, window, [bridge])
+    assert sorted(db.docs) == sorted([issue_id("a"), issue_id("c")])
+    db.docs[issue_id("a")]["event"]["languages"] = ["fi"]
+    db.docs[issue_id("c")]["event"]["languages"] = ["fi", "sv"]
+    db.fail.clear()
+
+    merged = _merged(db, window + [bridge], [])
+
+    assert merged == [(issue_id("c"), issue_id("a"))]
+    (issue,) = db.issues()
+    assert issue["_id"] == issue_id("a")
+    assert issue["event"]["languages"] == ["fi", "sv"]

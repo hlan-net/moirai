@@ -18,7 +18,7 @@ interface Issue {
   members?: { type?: string; id?: string }[]
   // An Event of the event grouping (#378) and its articles' publishers.
   origin?: string
-  event?: { articles?: ({ publisher?: unknown } | null)[] }
+  event?: { articles?: ({ publisher?: unknown } | null)[]; languages?: unknown }
   // With ?expand=issues: the issues this one holds, e.g. the events of a trend.
   nested_issues?: { id: string; title?: string; kind?: string; article_links: string[] }[]
 }
@@ -96,7 +96,14 @@ const automaticText = computed(() => {
       .map((article) => article?.publisher)
       .filter((publisher): publisher is string => typeof publisher === 'string' && !!publisher)
   )
-  return `${automaticNote(publishers.size || undefined)}. The grouping can be wrong.`
+  // As the members view counts, too: the distinct codes the grouping lists (#469).
+  const listed = issue.value?.event?.languages
+  const languages = new Set(
+    (Array.isArray(listed) ? listed : []).filter(
+      (code): code is string => typeof code === 'string' && !!code
+    )
+  )
+  return `${automaticNote(publishers.size || undefined, languages.size)}. The grouping can be wrong.`
 })
 
 const kindLabel = computed(() => {

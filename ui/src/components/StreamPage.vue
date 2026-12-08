@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   EVENT_GROUP_ORIGIN,
   automaticNote,
+  eventLanguages,
   eventSources,
   refsOfKind,
   type Article,
@@ -198,6 +199,8 @@ const _extractCategories = (item: Element) => {
         ref.automatic = true
         const sources = Number(category.getAttributeNS(MOIRAI_RSS_NS, 'sources'))
         if (Number.isInteger(sources) && sources > 0) ref.sources = sources
+        const languages = Number(category.getAttributeNS(MOIRAI_RSS_NS, 'languages'))
+        if (Number.isInteger(languages) && languages > 0) ref.languages = languages
       }
       issueRefs.push(ref)
     } else if (domain === 'topic') {
@@ -625,10 +628,21 @@ const ISSUE_KINDS = ['event', 'trend'] as const
 const dotCount = (article: Article, kind: IssueRef['kind']) =>
   kind === 'event' ? eventSources(article) : undefined
 
+// The flag has a ring when the Event's articles are in several languages (#469).
+const dotLanguages = (article: Article, kind: IssueRef['kind']) =>
+  kind === 'event' ? eventLanguages(article) : undefined
+
+const dotClasses = (article: Article, kind: IssueRef['kind']) => [
+  `${kind}-dot`,
+  { 'dot-count': dotCount(article, kind), 'dot-ring': dotLanguages(article, kind) },
+]
+
 const dotLabel = (article: Article, kind: IssueRef['kind']) => {
   const count = dotCount(article, kind)
+  const languages = dotLanguages(article, kind)
   const reported = count ? `, reported by ${count} sources` : ''
-  return `Open the ${kind} of ${article.title}${reported}`
+  const across = languages ? ` in ${languages} languages` : ''
+  return `Open the ${kind} of ${article.title}${reported}${across}`
 }
 
 const hasDots = (article: Article) =>
@@ -840,7 +854,7 @@ const toggleTheme = () => {
                         v-if="isAuthenticated"
                         type="button"
                         class="dot-tag dot-btn"
-                        :class="[`${kind}-dot`, { 'dot-count': dotCount(article, kind) }]"
+                        :class="dotClasses(article, kind)"
                         :aria-label="dotLabel(article, kind)"
                         @click.stop="openFromDot(article, kind, $event)"
                       >
@@ -849,7 +863,12 @@ const toggleTheme = () => {
                       <span
                         v-else
                         class="dot-tag"
-                        :class="[`${kind}-dot`, { 'dot-count': dotCount(article, kind) }]"
+                        :class="dotClasses(article, kind)"
+                        :title="
+                          dotLanguages(article, kind)
+                            ? `In ${dotLanguages(article, kind)} languages`
+                            : undefined
+                        "
                         >{{ dotCount(article, kind) }}</span
                       >
                     </template>
@@ -1010,7 +1029,7 @@ const toggleTheme = () => {
                 class="tag tag-event"
                 >{{ ref.name
                 }}<span v-if="ref.automatic" class="tag-note">
-                  · {{ automaticNote(ref.sources) }}</span
+                  · {{ automaticNote(ref.sources, ref.languages) }}</span
                 ></span
               >
             </span>
@@ -1372,6 +1391,13 @@ const toggleTheme = () => {
   font-weight: 600;
   line-height: 16px;
   text-align: center;
+}
+
+/* The Event is reported in several languages: a ring around the flag (#469).
+   An outline, so the row's own background shows in the gap. */
+.dot-tag.dot-ring {
+  outline: 1.5px solid #1565c0;
+  outline-offset: 1.5px;
 }
 
 .tag-note {

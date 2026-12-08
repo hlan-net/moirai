@@ -115,6 +115,7 @@ def test_the_view_emits_each_member_of_an_issue_once(issues) -> None:
         "status": "active",
         "origin": None,
         "sources": None,
+        "languages": None,
     }
 
 
@@ -172,6 +173,7 @@ def test_the_stream_gets_the_same_answer_from_the_view_as_from_the_issues(
         "status": None,
         "origin": "event_group",
         "sources": 1,
+        "languages": None,
     }
     # The fallback shows the same of every Issue as the view does.
     assert {
@@ -233,3 +235,49 @@ def test_the_view_counts_the_publishers_of_an_automatic_event(issues) -> None:
     assert values[automatic]["sources"] == 2
     assert values[made]["origin"] is None
     assert values[made]["sources"] is None
+
+
+def test_the_view_counts_the_languages_of_an_automatic_event(issues) -> None:
+    """The count behind the flag's ring, made by the view's JavaScript (#469),
+    and the same from the Issue documents."""
+    write, tag = issues
+    a, b, c = (f"https://example.com/{tag}/lang-{name}" for name in "abc")
+    listed = write(
+        "listed",
+        type="issue",
+        title="Storm",
+        kind="event",
+        status="active",
+        origin="event_group",
+        members=[_message(a)],
+        event={"articles": [], "languages": ["en", "fi", "fi", "", None, 7]},
+    )
+    before = write(
+        "before",
+        type="issue",
+        title="Vote",
+        kind="event",
+        status="active",
+        origin="event_group",
+        members=[_message(b)],
+        event={"articles": []},
+    )
+    made = write(
+        "made",
+        type="issue",
+        title="Derby",
+        kind="event",
+        status="active",
+        members=[_message(c)],
+        event={"languages": ["en", "fi"]},
+    )
+    links = [a, b, c]
+
+    from_view = enrichment._article_issue_map_from_index(links)
+    from_issues = enrichment._build_article_issue_map(
+        enrichment._fetch_issues_of(links)
+    )
+
+    for mapping in (from_view, from_issues):
+        values = {i["id"]: i["languages"] for link in links for i in mapping[link]}
+        assert values == {listed: 2, before: None, made: None}

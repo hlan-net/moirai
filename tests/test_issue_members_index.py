@@ -54,6 +54,7 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
                 "status": "active",
                 "origin": None,
                 "sources": None,
+                "languages": None,
             }
         ],
         B: [
@@ -64,6 +65,7 @@ def test_an_article_gets_the_issues_that_hold_it() -> None:
                 "status": "active",
                 "origin": None,
                 "sources": None,
+                "languages": None,
             }
         ],
     }
@@ -295,3 +297,69 @@ def test_an_issue_made_by_somebody_has_no_source_count() -> None:
 
     assert summary["origin"] is None
     assert summary["sources"] is None
+
+
+# --- the languages of an Event of the grouping (#469) -------------------------
+
+
+def test_an_automatic_event_carries_its_language_count_from_the_view() -> None:
+    row = _row("event-1", "article", A)
+    row["value"].update(origin="event_group", sources=3, languages=2)
+    rows = {"article": [row], "issue": []}
+
+    with patch("api.enrichment.query_view_keys", side_effect=_view(rows)):
+        mapping = enrichment._article_issue_map_from_index([A])
+
+    (summary,) = mapping[A]
+    assert summary["languages"] == 2
+
+
+def _event_issue(event: dict, origin: str | None = "event_group") -> dict:
+    issue = {
+        "_id": "event-1",
+        "title": "Storm",
+        "kind": "event",
+        "status": "active",
+        "members": [{"type": "article", "id": A}],
+        "event": event,
+    }
+    if origin:
+        issue["origin"] = origin
+    return issue
+
+
+def test_the_fallback_counts_languages_as_the_view_does() -> None:
+    """Distinct codes of the list; what is not a code is not one."""
+    issue = _event_issue({"articles": [], "languages": ["en", "fi", "fi", "", None, 7]})
+
+    (summary,) = enrichment._build_article_issue_map([issue])[A]
+
+    assert summary["languages"] == 2
+
+
+def test_an_event_stored_before_the_list_has_no_language_count() -> None:
+    issue = _event_issue({"articles": [{"id": "a", "publisher": "example.com"}]})
+
+    (summary,) = enrichment._build_article_issue_map([issue])[A]
+
+    assert summary["sources"] == 1
+    assert summary["languages"] is None
+
+
+def test_a_language_list_on_an_issue_somebody_made_gives_no_count() -> None:
+    issue = _event_issue({"languages": ["en", "fi"]}, origin=None)
+
+    (summary,) = enrichment._build_article_issue_map([issue])[A]
+
+    assert summary["languages"] is None
+
+
+def test_the_view_counts_languages_only_for_an_event_of_the_grouping() -> None:
+    """The map function names the same conditions as the fallback."""
+    from api.db_constants import ISSUE_MEMBERS_VIEW, ISSUE_MEMBERS_VIEWS
+
+    source = ISSUE_MEMBERS_VIEWS[ISSUE_MEMBERS_VIEW]["map"]
+
+    assert "doc.origin === 'event_group'" in source
+    assert "Array.isArray(doc.event.languages)" in source
+    assert "languages: languages" in source

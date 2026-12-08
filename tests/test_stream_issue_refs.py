@@ -299,3 +299,44 @@ def test_chat_history_needs_both_parts_of_a_subject(chat_client, query_string):
 
     assert res.status_code == 400
     query.assert_not_called()
+
+
+# --- the languages of an Event of the grouping (#469) -------------------------
+
+
+def _event_category(issue: dict) -> ET.Element:
+    item = _item({**ARTICLE, "issues": [issue]})
+    (category,) = [c for c in item.findall("category") if c.get("domain") == "event"]
+    return category
+
+
+def test_an_automatic_event_names_its_language_count() -> None:
+    category = _event_category(
+        {
+            "id": "ev-auto",
+            "title": "Storm",
+            "kind": "event",
+            "origin": "event_group",
+            "sources": 3,
+            "languages": 2,
+        }
+    )
+
+    assert category.get(f"{{{MOIRAI_RSS_NS}}}sources") == "3"
+    assert category.get(f"{{{MOIRAI_RSS_NS}}}languages") == "2"
+
+
+@pytest.mark.parametrize("languages", [None, True, "2"])
+def test_an_event_without_a_language_count_names_none(languages) -> None:
+    category = _event_category(
+        {
+            "id": "ev-auto",
+            "title": "Storm",
+            "kind": "event",
+            "origin": "event_group",
+            "sources": 3,
+            "languages": languages,
+        }
+    )
+
+    assert category.get(f"{{{MOIRAI_RSS_NS}}}languages") is None

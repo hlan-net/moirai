@@ -22,6 +22,8 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Experimental | Writing Issues: `POST /api/issues`, `PATCH`, `DELETE /api/issues/<id>`, `DELETE /api/issues/<id>/members`, `POST /api/issues/<id>/share`; and `GET /api/issues`, `GET /api/issues/search` |
 | Experimental | `GET /api/articles`, `GET /api/articles/recent`, `DELETE /api/articles/<id>`, `POST /api/feeds/refresh/<url>`, `GET /api/stats`, `GET`, `DELETE /api/chat/history/<id>`, `GET /api/chat/history/<id>/export` |
 
+**Events of the grouping in the stream and on the Issue.** In `/api/stream.rss` an article's `<category domain="event">` carries, for an Event that the event grouping made, `moirai:origin="event_group"`, `moirai:sources` (how many publishers report it) and `moirai:languages` (in how many languages its articles are; absent for an Event stored before the grouping kept the list). On the Issue (`GET /api/issues/<id>`) the grouping's data is under `event`; `event.languages` is the sorted list of the language codes of its articles, without those whose language could not be told.
+
 ### MCP tools (port 8090)
 
 | State | Tools |

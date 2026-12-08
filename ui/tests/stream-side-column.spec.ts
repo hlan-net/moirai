@@ -44,6 +44,12 @@ const STREAM = `<?xml version="1.0" encoding="UTF-8"?>
       `
       <category domain="event" moirai:id="ev-auto" moirai:origin="event_group" moirai:sources="3">Storm hits the coast</category>`
     )}
+    ${item(
+      'Flood Report',
+      'flood',
+      `
+      <category domain="event" moirai:id="ev-langs" moirai:origin="event_group" moirai:sources="2" moirai:languages="2">River floods the town</category>`
+    )}
   </channel>
 </rss>`
 
@@ -96,6 +102,27 @@ const ISSUES: Record<string, object> = {
         { id: 'a6', publisher: ['news.example'] },
         null,
       ],
+    },
+  },
+  // An Event whose articles are in two languages (#469).
+  'ev-langs': {
+    _id: 'ev-langs',
+    title: 'River floods the town',
+    description: '',
+    kind: 'event',
+    status: 'active',
+    origin: 'event_group',
+    members: [
+      { type: 'article', id: 'https://example.com/flood' },
+      { type: 'article', id: 'https://uutiset.example/tulva' },
+    ],
+    event: {
+      articles: [
+        { id: 'f1', publisher: 'example.com' },
+        { id: 'f2', publisher: 'uutiset.example' },
+      ],
+      // Listed twice or damaged is not another language, as in the members view.
+      languages: ['en', 'fi', 'fi', '', null],
     },
   },
   // A trend holds events, not articles: its articles come through them.
@@ -515,4 +542,38 @@ test('an automatic event shows its sources on the flag and says it was grouped',
   await page.getByRole('button', { name: 'Open the event of Derby Result' }).click()
   await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
   await expect(panel(page).getByTestId('automatic-event')).toHaveCount(0)
+})
+
+test('an automatic event in several languages says so on the flag and in the column', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/#/stream')
+  await expect(page.getByRole('link', { name: 'Flood Report' })).toBeVisible()
+
+  // The flag has a ring and its label names the languages; the number is
+  // still the publisher count.
+  const flag = page.getByRole('button', {
+    name: 'Open the event of Flood Report, reported by 2 sources in 2 languages',
+  })
+  await expect(flag).toHaveText('2')
+  await expect(flag).toHaveClass(/dot-ring/)
+
+  await flag.hover()
+  await expect(page.getByRole('tooltip')).toContainText(
+    'River floods the town · 2 sources · 2 languages · grouped automatically'
+  )
+
+  // The column counts the languages from the Issue's own list.
+  await flag.click()
+  await expect(panel(page).getByRole('heading', { name: 'River floods the town' })).toBeVisible()
+  await expect(panel(page).getByTestId('automatic-event')).toHaveText(
+    '2 sources · 2 languages · grouped automatically. The grouping can be wrong.'
+  )
+
+  // An Event without a list has no ring and names no languages.
+  const plain = page.getByRole('button', {
+    name: 'Open the event of Storm Warning, reported by 3 sources',
+  })
+  await expect(plain).not.toHaveClass(/dot-ring/)
 })
