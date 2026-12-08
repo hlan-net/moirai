@@ -35,7 +35,7 @@ tenacity==9.1.4
 PyJWT==2.15.1
 bcrypt==5.1.0
 # Not imported here: PyJWT needs it for RS256, google-auth for its tokens.
-cryptography==50.0.2
+cryptography==51.0.1
 langdetect==1.0.9
 redis==8.2.0
 gunicorn==27.0.1
