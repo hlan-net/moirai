@@ -89,6 +89,16 @@ const checkGithubCallback = async () => {
   // The code GitHub gave arrives in the route's query (see oauthReturn.ts).
   const code = typeof route.query.code === 'string' ? route.query.code : ''
   const state = typeof route.query.state === 'string' ? route.query.state : ''
+  // GitHub answers with an error in place of a code when the user said no,
+  // or when the OAuth app is set up wrongly.
+  const refused = typeof route.query.error === 'string' ? route.query.error : ''
+  if (refused) {
+    await router.replace({ path: route.path, query: {} })
+    takeOAuthState(state) // that sign-in is over
+    errorMessage.value =
+      refused === 'access_denied' ? 'GitHub sign-in was cancelled' : 'GitHub Login Failed'
+    return
+  }
   if (code) {
     loading.value = true
     try {
