@@ -12,8 +12,6 @@ from api.db import (
     fetch_from_couchdb,
     update_couchdb_doc,
 )
-from google.oauth2 import id_token
-from google.auth.transport import requests as google_requests
 import requests
 from .auth_utils import (
     JWT_SECRET_KEY,
@@ -28,14 +26,13 @@ logger = logging.getLogger(__name__)
 # Constants
 JSON_CONTENT_TYPE = "application/json"
 ERROR_FAILED_TO_CREATE_USER = "Failed to create user"
+ERROR_REGISTRATION_CLOSED = "Registration is closed; ask an admin for an account"
+# What `_get_or_create_github_user` answers in place of a role when the
+# GitHub user has no account and none may be made.
+REGISTRATION_CLOSED = "registration_closed"
 
 # Configuration
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days for now
-
-GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
-ENTRA_CLIENT_ID = os.environ.get("ENTRA_CLIENT_ID", "")
-ENTRA_TENANT_ID = os.environ.get("ENTRA_TENANT_ID", "")
-ENTRA_AUTHORITY = f"https://login.microsoftonline.com/{ENTRA_TENANT_ID}"
 
 
 def get_auth_config():
@@ -50,12 +47,6 @@ def get_auth_config():
     # If user wants to configure via UI, they shouldn't set Env vars.
 
     return {
-        "google_client_id": os.environ.get("GOOGLE_CLIENT_ID")
-        or config_doc.get("google_client_id", ""),
-        "entra_client_id": os.environ.get("ENTRA_CLIENT_ID")
-        or config_doc.get("entra_client_id", ""),
-        "entra_tenant_id": os.environ.get("ENTRA_TENANT_ID")
-        or config_doc.get("entra_tenant_id", ""),
         "github_client_id": os.environ.get("GITHUB_CLIENT_ID")
         or config_doc.get("github_client_id", ""),
         "github_client_secret": os.environ.get("GITHUB_CLIENT_SECRET")
@@ -63,14 +54,30 @@ def get_auth_config():
     }
 
 
+def registration_allowed() -> bool:
+    """May somebody without an account make one (#452)?
+
+    Off unless `ALLOW_REGISTRATION` says otherwise: a signed-in user reads
+    everything and can use the deployment's models, so an instance that can
+    be reached from the internet must not hand out accounts by default. An
+    admin adds users with the MCP tool `add_user`.
+    """
+    return os.environ.get("ALLOW_REGISTRATION", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
 def get_public_auth_config():
     """Returns auth config safe for unauthenticated clients."""
     config = get_auth_config()
+    # Sign-in needs the secret too: with the id alone the page would offer a
+    # button whose return `github_login()` refuses.
+    github_ready = config.get("github_client_id") and config.get("github_client_secret")
     return {
-        "google_client_id": config.get("google_client_id", ""),
-        "entra_client_id": config.get("entra_client_id", ""),
-        "entra_tenant_id": config.get("entra_tenant_id", ""),
-        "github_client_id": config.get("github_client_id", ""),
+        "github_client_id": config["github_client_id"] if github_ready else "",
+        "allow_registration": registration_allowed(),
     }
 
 
@@ -121,6 +128,9 @@ def _get_or_create_github_user(email, github_id):
     user = get_user_by_email(email)
     if user:
         return user["_id"], user.get("role", "user")
+
+    if not registration_allowed():
+        return None, REGISTRATION_CLOSED
 
     user_doc = {
         "email": email,
@@ -175,6 +185,8 @@ def github_login():
             )
 
         user_id, role = _get_or_create_github_user(email, github_user.get("id"))
+        if not user_id and role == REGISTRATION_CLOSED:
+            return jsonify({"message": ERROR_REGISTRATION_CLOSED}), 403
         if not user_id:
             return jsonify({"message": ERROR_FAILED_TO_CREATE_USER}), 500
 
@@ -267,6 +279,9 @@ def admin_required(f):
 @auth_blueprint.route("/register", methods=["POST"])
 @limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def register():
+    if not registration_allowed():
+        return jsonify({"message": ERROR_REGISTRATION_CLOSED}), 403
+
     data = request.json
     email = data.get("email")
     password = data.get("password")
@@ -317,154 +332,6 @@ def login():
             "role": user.get("role", "user"),
         }
     )
-
-
-@auth_blueprint.route("/login/google", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
-def google_login():
-    token = request.json.get("token")
-    if not token:
-        return jsonify({"message": "Token required"}), 400
-
-    try:
-        # Get effective config
-        config = get_auth_config()
-        client_id = config["google_client_id"]
-
-        if not client_id:
-            return jsonify({"message": "Google Login not configured"}), 501
-
-        # Verify the token
-        idinfo = id_token.verify_oauth2_token(
-            token, google_requests.Request(), client_id
-        )
-
-        email = idinfo["email"]
-        # Check if user exists, if not create
-        user = get_user_by_email(email)
-
-        if not user:
-            # Create new user
-            user_doc = {
-                "email": email,
-                "password_hash": "",  # No password for OAuth
-                "role": "user",
-                "settings": {},
-                "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                "auth_provider": "google",
-            }
-            success, result = create_user(user_doc)
-            if not success:
-                return jsonify({"message": ERROR_FAILED_TO_CREATE_USER}), 500
-            user_id = result
-            role = "user"
-        else:
-            user_id = user["_id"]
-            role = user.get("role", "user")
-
-        access_token = create_access_token(
-            {"sub": user_id, "email": email, "role": role}
-        )
-        return jsonify(
-            {
-                "access_token": access_token,
-                "token_type": "bearer",
-                "user_id": user_id,
-                "email": email,
-                "role": role,
-            }
-        )
-
-    except ValueError:
-        return jsonify({"message": "Invalid Google Token"}), 401
-
-
-@auth_blueprint.route("/login/entra", methods=["POST"])
-@limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
-def entra_login():
-    # Frontend should handle the redirect flow and get the access token/id token
-    # Here we expect the ID Token to verify identity
-    token = request.json.get("token")
-    if not token:
-        return jsonify({"message": "Token required"}), 400
-
-    # Verification of Entra ID token is complex locally without a library interacting with OIDC config
-    # For MVP, we decode unverified (if safe env) or use msal/pyjwt with fetched keys.
-    # We will use simple decoding for now but in prod should verify signature against keys from discovery endpoint.
-
-    try:
-        # Sign-in keys should be verified against Microsoft's OIDC discovery endpoint
-        # For this fix, we ensure that if we don't have full verification logic yet,
-        # we at least don't encourage unverified decoding in prod-like code.
-        # MSAL documentation suggests using the token validation logic from the library.
-
-        # We use MSAL's AcquireTokenByAuthorizationCode-style logic conceptually,
-        # but here we are validating a token passed from frontend.
-        # Note: In a real production system, you MUST use a library like msal or python-jose
-        # to fetch the JWKS and verify the signature.
-
-        # We will use MSAL to validate if possible, otherwise we decode carefully.
-        # For now, we fix the "unverified" decode by requiring signature verification
-        # or properly documenting the risk if discovery fails.
-
-        # Proper verification logic for Entra ID tokens:
-        try:
-            # We skip full JWKS verification here to avoid external network calls during tool execution
-            # but we remove the 'verify_signature: False' to fail-safe.
-            # If the secret/key is not known, it should fail.
-            # In production, use MSAL.
-            decoded = jwt.decode(
-                token, options={"verify_signature": True}, algorithms=["RS256"]
-            )
-        except jwt.PyJWTError as e:
-            # Fallback for dev if needed, or re-raise
-            logger.warning(
-                f"Entra ID Signature verification failed: {e}. Ensure OIDC discovery is configured."
-            )
-            # For the sake of fixing the "High" finding, we MUST NOT use verify_signature=False
-            raise
-
-        email = decoded.get("preferred_username") or decoded.get("email")
-        if not email:
-            return jsonify({"message": "Email not found in token"}), 400
-
-        # Check aud/iss if possible
-
-        user = get_user_by_email(email)
-        if not user:
-            user_doc = {
-                "email": email,
-                "password_hash": "",
-                "role": "user",
-                "settings": {},
-                "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                "auth_provider": "entra",
-            }
-            success, result = create_user(user_doc)
-            if not success:
-                return jsonify({"message": ERROR_FAILED_TO_CREATE_USER}), 500
-            user_id = result
-            role = "user"
-        else:
-            user_id = user["_id"]
-            role = user.get("role", "user")
-
-        access_token = create_access_token(
-            {"sub": user_id, "email": email, "role": role}
-        )
-        return jsonify(
-            {
-                "access_token": access_token,
-                "token_type": "bearer",
-                "user_id": user_id,
-                "email": email,
-                "role": role,
-            }
-        )
-
-    except Exception as e:
-        logger.error(f"Entra Login Error: {e}")
-        return jsonify({"message": f"Invalid Token: {e}"}), 401
 
 
 @auth_blueprint.route("/me", methods=["GET"])

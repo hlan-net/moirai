@@ -1,14 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
-
-// Add types for window globals if needed or use 'any'
-declare global {
-  interface Window {
-    google: any
-    msal: any
-  }
-}
+import { OAUTH_CALLBACK_PATH, startOAuthState, takeOAuthState } from '../utils/oauthReturn'
 
 const emit = defineEmits(['success'])
 
@@ -17,11 +11,14 @@ const password = ref('')
 const isLogin = ref(true) // Toggle between Login and Register
 const errorMessage = ref('')
 const loading = ref(false)
-const googleClientId = ref('')
-const entraClientId = ref('')
-const entraTenantId = ref('')
+// Sign-in with GitHub is offered when the deployment has a client id.
+const githubClientId = ref('')
+// Creating an account is offered when the deployment allows it (#452).
+const allowRegistration = ref(false)
 
 const authStore = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 
 const handleAuth = async () => {
   loading.value = true
@@ -71,74 +68,55 @@ const fetchAuthConfig = async () => {
     const res = await fetch('/api/auth/config')
     if (res.ok) {
       const data = await res.json()
-      googleClientId.value = data.google_client_id
-      entraClientId.value = data.entra_client_id
-      entraTenantId.value = data.entra_tenant_id
-      // GitHub
-      if (data.github_client_id) {
-        // We use a specific variable or just use the button if config exists
-        // But wait, we need to pass this to the template
-        // Let's add a ref for it
-        githubClientId.value = data.github_client_id
-      }
-
-      // Initialize providers if config is present
-      if (googleClientId.value) {
-        // Check if Google script is loaded, if not load it dynamically?
-        // For now assuming script is in index.html (we should add it)
-        // initializeGoogleLogin()
-      }
+      githubClientId.value = data.github_client_id || ''
+      allowRegistration.value = data.allow_registration === true
     }
   } catch (e) {
     console.error('Failed to fetch auth config', e)
   }
 }
 
-const githubClientId = ref('')
-
-const handleGoogleLogin = () => {
-  if (!googleClientId.value) {
-    alert('Google Client ID not configured. Please contact admin.')
-    return
-  }
-  alert(`Google Login not yet fully implemented. Client ID: ${googleClientId.value}`)
-  // Actual implementation would trigger GIS flow here
-}
-
-const handleEntraLogin = () => {
-  if (!entraClientId.value) {
-    alert('Microsoft Entra Client ID not configured. Please contact admin.')
-    return
-  }
-  alert(`Entra Login not yet fully implemented. Client ID: ${entraClientId.value}`)
-  // Actual implementation would call MSAL loginPopup
-}
-
 const handleGithubLogin = () => {
-  if (!githubClientId.value) {
-    alert('GitHub Client ID not configured. Please contact admin.')
-    return
-  }
   // Redirect to GitHub
-  const redirectUri = globalThis.location.origin + '/login'
+  const redirectUri = globalThis.location.origin + OAUTH_CALLBACK_PATH
   const scope = 'user:email'
-  const authUrl = `https://github.com/login/oauth/authorize?client_id=${githubClientId.value}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${scope}`
+  const state = startOAuthState()
+  const authUrl = `https://github.com/login/oauth/authorize?client_id=${githubClientId.value}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=${scope}&state=${state}`
   globalThis.location.href = authUrl
 }
 
 const checkGithubCallback = async () => {
-  const urlParams = new URLSearchParams(globalThis.location.search)
-  const code = urlParams.get('code')
+  // The code GitHub gave arrives in the route's query (see oauthReturn.ts).
+  const code = typeof route.query.code === 'string' ? route.query.code : ''
+  const state = typeof route.query.state === 'string' ? route.query.state : ''
+  // GitHub answers with an error in place of a code when the user said no,
+  // or when the OAuth app is set up wrongly.
+  const refused = typeof route.query.error === 'string' ? route.query.error : ''
+  if (refused) {
+    await router.replace({ path: route.path, query: {} })
+    takeOAuthState(state) // that sign-in is over
+    errorMessage.value =
+      refused === 'access_denied' ? 'GitHub sign-in was cancelled' : 'GitHub Login Failed'
+    return
+  }
   if (code) {
     loading.value = true
     try {
-      const success = await authStore.loginWithGithub(code)
-      if (success) {
-        // Clear query params
-        globalThis.history.replaceState({}, document.title, globalThis.location.pathname)
+      // A code is good for one exchange: it leaves the address first, so a
+      // reload does not send it again.
+      await router.replace({ path: route.path, query: {} })
+      // Only a return this tab asked for: a code from somewhere else would
+      // sign this browser in to somebody else's account.
+      if (!takeOAuthState(state)) {
+        errorMessage.value = 'GitHub Login Failed'
+        return
+      }
+      const result = await authStore.loginWithGithub(code)
+      if (result === true) {
         emit('success')
       } else {
-        errorMessage.value = 'GitHub Login Failed'
+        // A refusal says why (registration is closed); other failures do not.
+        errorMessage.value = result || 'GitHub Login Failed'
       }
     } catch (e) {
       console.error(e)
@@ -180,21 +158,17 @@ onMounted(() => {
       </button>
     </form>
 
-    <div class="divider">OR</div>
+    <template v-if="githubClientId">
+      <div class="divider">OR</div>
 
-    <div class="social-login">
-      <button type="button" class="google-btn" @click="handleGoogleLogin">
-        Sign in with Google
-      </button>
-      <button type="button" class="microsoft-btn" @click="handleEntraLogin">
-        Sign in with Microsoft
-      </button>
-      <button type="button" class="github-btn" @click="handleGithubLogin">
-        Sign in with GitHub
-      </button>
-    </div>
+      <div class="social-login">
+        <button type="button" class="github-btn" @click="handleGithubLogin">
+          Sign in with GitHub
+        </button>
+      </div>
+    </template>
 
-    <div class="switch-mode">
+    <div v-if="allowRegistration || !isLogin" class="switch-mode">
       <p v-if="isLogin">
         Don't have an account? <a href="#" @click.prevent="isLogin = false">Register</a>
       </p>

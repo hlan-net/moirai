@@ -131,9 +131,6 @@ const aboutCopyText = computed(() => {
 })
 
 // Auth Config
-const googleClientId = ref('')
-const entraClientId = ref('')
-const entraTenantId = ref('')
 const githubClientId = ref('')
 const githubClientSecret = ref('')
 
@@ -272,9 +269,6 @@ const saveSettings = async () => {
         allow_public_read: allowPublicRead.value,
         chat_export_verbose: verboseChatExport.value,
         iteration_interval: schedulerEnabled.value ? iterationInterval.value : 0,
-        google_client_id: googleClientId.value,
-        entra_client_id: entraClientId.value,
-        entra_tenant_id: entraTenantId.value,
         github_client_id: githubClientId.value,
         github_client_secret: githubClientSecret.value,
       }),
@@ -531,9 +525,6 @@ const fetchConfig = async () => {
           iterationInterval.value = intervalValue
         }
       }
-      if (config.google_client_id) googleClientId.value = config.google_client_id
-      if (config.entra_client_id) entraClientId.value = config.entra_client_id
-      if (config.entra_tenant_id) entraTenantId.value = config.entra_tenant_id
       if (config.github_client_id) githubClientId.value = config.github_client_id
       if (config.github_client_secret) githubClientSecret.value = config.github_client_secret
     }
@@ -896,37 +887,29 @@ onMounted(() => {
         </h2>
         <div v-if="!collapsedSections.has('authentication')">
           <p class="section-desc">
-            Configure trusted 3rd party authentication providers. <br />These settings can also be
-            set via environment variables (which take precedence).
+            Sign-in with GitHub, from a GitHub OAuth app whose callback URL is this site's
+            <code>/login</code>. <br />The environment variables <code>GITHUB_CLIENT_ID</code> and
+            <code>GITHUB_CLIENT_SECRET</code> take precedence over these.
           </p>
 
           <div class="form-group">
-            <label for="google-client-id">Google Client ID:</label>
+            <label for="github-client-id">GitHub Client ID:</label>
             <input
               type="text"
-              id="google-client-id"
-              v-model="googleClientId"
-              placeholder="e.g. 123...apps.googleusercontent.com"
+              id="github-client-id"
+              v-model="githubClientId"
+              autocomplete="off"
+              placeholder="e.g. Ov23li..."
             />
           </div>
 
           <div class="form-group">
-            <label for="entra-client-id">Microsoft Entra Client ID (Application ID):</label>
+            <label for="github-client-secret">GitHub Client Secret:</label>
             <input
-              type="text"
-              id="entra-client-id"
-              v-model="entraClientId"
-              placeholder="e.g. 00000000-0000-0000-0000-000000000000"
-            />
-          </div>
-
-          <div class="form-group">
-            <label for="entra-tenant-id">Microsoft Entra Tenant ID:</label>
-            <input
-              type="text"
-              id="entra-tenant-id"
-              v-model="entraTenantId"
-              placeholder="e.g. common, organizations, or UUID"
+              type="password"
+              id="github-client-secret"
+              v-model="githubClientSecret"
+              autocomplete="new-password"
             />
           </div>
         </div>

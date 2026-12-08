@@ -1085,6 +1085,10 @@ def fetch_url(url):
 
 
 # --- Config ---
+# Settings of the Google and Microsoft Entra sign-in, removed in #453.
+REMOVED_CONFIG_KEYS = ("google_client_id", "entra_client_id", "entra_tenant_id")
+
+
 @api_blueprint.route("/config", methods=["GET"])
 @admin_required
 def get_config():
@@ -1123,6 +1127,11 @@ def update_config():
     if current_doc:
         new_doc.update(current_doc)
 
+    # Written by releases before 1.0, read by nothing since #453: a save of
+    # the settings takes them out of the document and of the answer.
+    for removed_key in REMOVED_CONFIG_KEYS:
+        new_doc.pop(removed_key, None)
+
     if validated.allow_public_read is not None:
         new_doc["allow_public_read"] = validated.allow_public_read
 
@@ -1135,15 +1144,6 @@ def update_config():
     # Handle extra fields that might not be in ConfigUpdateRequest strict model yet
     # We can allow dynamic fields for now or update the model.
     # Let's assume request.json has them if passed.
-
-    if "google_client_id" in request.json:
-        new_doc["google_client_id"] = request.json["google_client_id"]
-
-    if "entra_client_id" in request.json:
-        new_doc["entra_client_id"] = request.json["entra_client_id"]
-
-    if "entra_tenant_id" in request.json:
-        new_doc["entra_tenant_id"] = request.json["entra_tenant_id"]
 
     if "github_client_id" in request.json:
         new_doc["github_client_id"] = request.json["github_client_id"]

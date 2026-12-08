@@ -20,7 +20,7 @@ Three principles flow from that vision:
 
 | Version | Highlights |
 |---|---|
-| **v0.13.0** | The MCP tools check who may use a userspace (#399). First part of the 1.0 cleanup (#423–#426): every REST route and MCP tool is marked stable or experimental, the Event and Trend alias tools and the userspace `llm_config` are removed. Plain names for the Issue fields (#408). Event groups, switched off by default (#378). Article search from an index (#387). The cleanup stops when it cannot read the Issues. |
+| **v0.13.x** | The MCP tools check who may use a userspace (#399). First part of the 1.0 cleanup (#423–#426): every REST route and MCP tool is marked stable or experimental, the Event and Trend alias tools and the userspace `llm_config` are removed. Plain names for the Issue fields (#408). Event groups, switched off by default (#378). Article search from an index (#387). The cleanup stops when it cannot read the Issues. v0.13.1, from the `release/0.13` branch, carries dependency updates only. |
 | **v0.12.x** | The UI is the Stream page, Login and Settings (#375): the Dashboard, Lifespan, Chat, Agents, Sessions and Mythology views are removed from the frontend, their backend stays. Feed management moves to a Feeds tab in Settings. In v0.12.1 the first functions return to the Stream page: a side column for a conversation about an article, an event or a trend (#376), and search (#377). |
 | **v0.11.x** | Stream sections: Top stories, Sports, Culture, Business, several at once from one menu. Stream page served from the `stream.rss` cache. Python 3.12. MCP Python SDK 2.x; agents can call tools. Pooled CouchDB connections; bounded whole-database reads. Formatting enforced in CI; Python pins visible to Dependabot. |
 | **v0.10.x** | Single implicit userspace (MCP, REST API, UI). Model catalog for annotation, chat, agents and social export, editable in the admin UI. Bounded feed-fetch pool. Security and dependency updates. |
@@ -51,15 +51,19 @@ The production instance is close to what its owner uses every day, so the next g
 
 | Issue | What | Status |
 |---|---|---|
-| #408 | **Remove the old Issue names**: `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py` (the MCP tools `forge_issue`, `measure_issue` and `seal_issue` went with #425). 1.0 is the last break of compatibility before the contracts are frozen | In review |
-| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured; an automatic Event can be kept as one's own from the side column (the last acceptance criterion). Then #378 is closed | Planned |
-| #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | Open |
-| #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | Open |
-| #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | Open |
-| #438 | **One shared space: the userspace goes.** No MCP tool or REST route takes or filters by one; access by role; `/api/userspaces`, `DEFAULT_USERSPACE` and the startup migration removed; the Bluesky account from the environment. Replaces the backfill of #429 (data stored without a userspace) | In review |
+| #408 | **Remove the old Issue names**: `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py` (the MCP tools `forge_issue`, `measure_issue` and `seal_issue` went with #425). 1.0 is the last break of compatibility before the contracts are frozen | On `main` (#445) |
+| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured. Keeping an automatic Event as one's own from the side column, the last acceptance criterion, comes after 1.0 (owner, 2026-12-07): editing an Event already protects it from the cleanup | Planned |
+| #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | On `main` (#447) |
+| #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | On `main` (#448) |
+| #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | On `main` (#447) |
+| #438 | **One shared space: the userspace goes.** No MCP tool or REST route takes or filters by one; access by role; `/api/userspaces`, `DEFAULT_USERSPACE` and the startup migration removed; the Bluesky account from the environment. Replaces the backfill of #429 (data stored without a userspace) | On `main` (#439–#441) |
 | #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | Shipped in v0.13.0 |
 | #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
-| #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | In review |
+| #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | On `main` (#451) |
+| #453 | **Sign-in is the password and GitHub**: the Google and Microsoft Entra buttons and settings, which had no working flow, are removed; the GitHub client can be set in Settings | In review (#454) |
+| #452 | **Registration is closed unless the deployment opens it**: `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), off by default, since a signed-in user reads everything and can use the deployment's models | In review (#468) |
+| #469 | **A ring on an Event's flag when it is reported in several languages**: the grouping keeps the languages of an Event's articles on the Issue (`event.languages`) | In review (#470) |
+| #387 | **The search time in production recorded**: the index is shipped (v0.13.0); the time of a search for a rare word and for one that matches nothing is measured after the rollout and written to the issue, which is then closed | Open |
 
 ---
 

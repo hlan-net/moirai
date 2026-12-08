@@ -102,6 +102,8 @@ spec:
             value: {{ .Values.api.service.port | quote }}
           - name: ALLOW_PUBLIC_READ
             value: {{ .Values.api.allowPublicRead | toString | quote }}
+          - name: ALLOW_REGISTRATION
+            value: {{ .Values.api.allowRegistration | toString | quote }}
           - name: OPENAI_API_KEY
             valueFrom:
               secretKeyRef:

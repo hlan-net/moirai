@@ -4,6 +4,7 @@ import './style.css'
 import App from './App.vue'
 import router from './router'
 import axios from 'axios'
+import { loginRouteForOAuthReturn } from './utils/oauthReturn'
 
 // Configure axios defaults
 axios.defaults.withCredentials = true
@@ -23,9 +24,16 @@ axios.interceptors.request.use((config) => {
   return config
 })
 
-const pinia = createPinia()
-const app = createApp(App)
+// Back from GitHub: load the Login route, which exchanges the code. The
+// app is not started on the callback path, where its routes do not live.
+const oauthReturn = loginRouteForOAuthReturn(globalThis.location)
+if (oauthReturn) {
+  globalThis.location.replace(oauthReturn)
+} else {
+  const pinia = createPinia()
+  const app = createApp(App)
 
-app.use(pinia)
-app.use(router)
-app.mount('#app')
+  app.use(pinia)
+  app.use(router)
+  app.mount('#app')
+}

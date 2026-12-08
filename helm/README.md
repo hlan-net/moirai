@@ -92,6 +92,7 @@ Each value is commented in [`values.yaml`](values.yaml); this is the map.
 ### Access
 - `nginx.ingress`: `enabled`, `host`, `annotations` (an ingress class, cert-manager), `tls` (a list of `hosts` and `secretName`).
 - `api.allowPublicRead`: `true` serves the Stream page, its RSS feed and public Issues without a login. Off by default.
+- `api.allowRegistration`: `true` lets anybody who reaches the sign-in page create an account, and GitHub sign-in create one at the first sign-in. Off by default: an admin adds users with the MCP tool `add_user`.
 - `nginx.service.type`: `ClusterIP`, or `LoadBalancer`/`NodePort` to expose nginx without an ingress.
 
 ### Articles and feeds
