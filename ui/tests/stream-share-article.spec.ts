@@ -31,6 +31,8 @@ interface Options {
   blueskyEnabled?: boolean
   // What the share route answers; a refusal keeps the text.
   shareStatus?: number
+  // How many times the auth config answers 500 before it works.
+  configFailures?: number
 }
 
 interface Calls {
@@ -40,7 +42,7 @@ interface Calls {
 }
 
 const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
-  const { role = 'admin', blueskyEnabled = true, shareStatus = 200 } = options
+  const { role = 'admin', blueskyEnabled = true, shareStatus = 200, configFailures = 0 } = options
   const calls: Calls = { config: 0, preview: [], share: [] }
   if (role) {
     await page.addInitScript(() => window.localStorage.setItem('token', 'test-token'))
@@ -53,6 +55,9 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
     }
     if (path === '/api/auth/config') {
       calls.config += 1
+      if (calls.config <= configFailures) {
+        return route.fulfill({ status: 500, json: { message: 'Internal Server Error' } })
+      }
       return route.fulfill({ json: { bluesky_enabled: blueskyEnabled } })
     }
     if (path === '/api/auth/me') {
@@ -184,3 +189,16 @@ for (const [who, options] of noAction) {
     await expect(page.getByRole('button', { name: 'Share to Bluesky' })).toHaveCount(0)
   })
 }
+
+test('an auth config that failed is asked again when the column opens next', async ({ page }) => {
+  const calls = await mockApi(page, { configFailures: 1 })
+  await open(page)
+  await expect.poll(() => calls.config).toBe(1)
+  await expect(shareButton(page)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Close the side column' }).click()
+  await page.getByRole('button', { name: 'Discuss Derby Result', exact: true }).click()
+
+  await expect(shareButton(page)).toBeVisible()
+  expect(calls.config).toBe(2)
+})

@@ -14,6 +14,8 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 BLUESKY_MAX_CHARS = 300
+# What ingestion stores as the language of an article it could not tell.
+UNKNOWN_LANGUAGE = "xx"
 
 
 def bluesky_credentials() -> tuple[str, str]:
@@ -104,11 +106,16 @@ def generate_article_post_text(article: dict, llm_config: dict) -> str:
     link = article.get("link", "")
     room = max(BLUESKY_MAX_CHARS - len(link) - 1, 0)
     title = (article.get("title") or "").strip()
-    language = article.get("language") or "the language of the article"
+    # The article's language is a code ("fi"), or "xx" when ingestion could
+    # not tell: the title shows the model the language either way.
+    code = (article.get("language") or "").strip().lower()
+    language = "the same language as the title"
+    if code and code != UNKNOWN_LANGUAGE:
+        language += f" (language code: {code})"
 
     prompt = (
         f"Write a Bluesky post (max {room} characters, no hashtags, no link) "
-        f"about this news article, in {language}:\n\n"
+        f"about this news article, written in {language}:\n\n"
         f"Title: {title}\n"
         f"Summary: {(article.get('summary') or '')[:1000]}\n\n"
         f"Reply with ONLY the post text, nothing else."
