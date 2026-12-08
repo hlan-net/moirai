@@ -803,3 +803,25 @@ def test_a_list_does_not_make_an_issue_somebody_s_own() -> None:
 
     (issue,) = db.issues()
     assert is_untouched(issue)
+
+
+def test_an_issue_left_from_a_merge_gives_its_languages_before_it_goes() -> None:
+    """A run moved the articles but could not retire the other Issue; the
+    next run has no article to add, and still takes the languages over."""
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    bridge = _article("e", "dr.dk", 1, BRIDGE)
+    db.fail.add("delete")
+    _run(db, window, [bridge])
+    assert sorted(db.docs) == sorted([issue_id("a"), issue_id("c")])
+    db.docs[issue_id("a")]["event"]["languages"] = ["fi"]
+    db.docs[issue_id("c")]["event"]["languages"] = ["fi", "sv"]
+    db.fail.clear()
+
+    merged = _merged(db, window + [bridge], [])
+
+    assert merged == [(issue_id("c"), issue_id("a"))]
+    (issue,) = db.issues()
+    assert issue["_id"] == issue_id("a")
+    assert issue["event"]["languages"] == ["fi", "sv"]

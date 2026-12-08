@@ -411,7 +411,12 @@ def _store(
         return None
 
     stays = _survivor(list(stored.values()))
-    if set(_member_ids(stays)) != ids:
+    # An Issue that is about to go may list a language the one that stays
+    # does not: a run that moved its articles but could not retire it leaves
+    # the two like that. The list is renewed before the other is removed.
+    listed = set(_languages((), [stays.get("event")]))
+    brought = set(_languages((), (i.get("event") for i in stored.values())))
+    if set(_member_ids(stays)) != ids or brought - listed:
 
         def add_members(latest: dict) -> Optional[dict]:
             # Another worker may have written since this run read the Issue.
