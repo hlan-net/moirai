@@ -384,9 +384,6 @@ class ConfigUpdateRequest(BaseModel):
     iteration_interval: Optional[int] = Field(
         None, ge=0, le=86400
     )  # 0 disables, 1 minute to 24 hours
-    google_client_id: Optional[str] = None
-    entra_client_id: Optional[str] = None
-    entra_tenant_id: Optional[str] = None
     github_client_id: Optional[str] = None
     github_client_secret: Optional[str] = None
 

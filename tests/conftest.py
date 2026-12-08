@@ -14,6 +14,12 @@ def real_fetch_catalog_doc():
 
 
 @pytest.fixture(autouse=True)
+def registration_open(monkeypatch):
+    """Tests make their users by registering; the switch is off by default (#452)."""
+    monkeypatch.setenv("ALLOW_REGISTRATION", "true")
+
+
+@pytest.fixture(autouse=True)
 def no_catalog_document(monkeypatch):
     """Unit tests never reach CouchDB for the admin-edited model catalog."""
     monkeypatch.setattr(catalog, "_fetch_catalog_doc", lambda: None)

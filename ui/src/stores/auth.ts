@@ -33,41 +33,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function loginWithGoogle(googleToken: string) {
-    try {
-      const response = await axios.post('/api/auth/login/google', { token: googleToken })
-      const data = response.data
-      setToken(data.access_token)
-      user.value = {
-        id: data.user_id,
-        email: data.email,
-        role: data.role,
-      }
-      return true
-    } catch (error) {
-      console.error('Google login failed', error)
-      return false
-    }
-  }
-
-  async function loginWithEntra(entraToken: string) {
-    try {
-      const response = await axios.post('/api/auth/login/entra', { token: entraToken })
-      const data = response.data
-      setToken(data.access_token)
-      user.value = {
-        id: data.user_id,
-        email: data.email,
-        role: data.role,
-      }
-      return true
-    } catch (error) {
-      console.error('Entra login failed', error)
-      return false
-    }
-  }
-
-  async function loginWithGithub(code: string) {
+  // True when signed in. Otherwise what the API said when it refused (403:
+  // registration is closed and this GitHub user has no account, #452), or
+  // false for any other failure.
+  async function loginWithGithub(code: string): Promise<boolean | string> {
     try {
       const response = await axios.post('/api/auth/login/github', { code })
       const data = response.data
@@ -80,6 +49,10 @@ export const useAuthStore = defineStore('auth', () => {
       return true
     } catch (error) {
       console.error('GitHub login failed', error)
+      if (axios.isAxiosError(error) && error.response?.status === 403) {
+        const message = error.response.data?.message
+        if (typeof message === 'string' && message) return message
+      }
       return false
     }
   }
@@ -96,7 +69,12 @@ export const useAuthStore = defineStore('auth', () => {
     basicAuth.value = false
     localStorage.removeItem('token')
     delete axios.defaults.headers.common['Authorization']
-    router.push('/login')
+    // Already at the sign-in page, or on the way there as the app starts: a
+    // push would drop the query, and with it the code a return from GitHub
+    // carries (a stored token that ended while the browser was away, #453).
+    if (!globalThis.location.hash.startsWith('#/login')) {
+      router.push('/login')
+    }
   }
 
   async function fetchUser() {
@@ -140,8 +118,6 @@ export const useAuthStore = defineStore('auth', () => {
     isAuthenticated,
     initialized,
     login,
-    loginWithGoogle,
-    loginWithEntra,
     loginWithGithub,
     logout,
     fetchUser,
