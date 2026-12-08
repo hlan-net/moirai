@@ -240,3 +240,27 @@ def test_without_a_link_the_text_is_posted_plain() -> None:
         post_to_bluesky("h", "p", "Plain")
 
     assert client.send_post.call_args.args[0] == "Plain"
+
+
+@pytest.mark.parametrize(
+    "language, named",
+    [("fi", "(language code: fi)"), ("xx", None), ("", None), (None, None)],
+)
+def test_the_prompt_names_the_language_only_when_it_is_known(language, named) -> None:
+    provider = MagicMock()
+    provider.create_chat_completion.return_value.choices = [
+        MagicMock(message=MagicMock(content="Myrsky iskee"))
+    ]
+    with patch(
+        "api.llm.factory.LLMProviderFactory.get_provider", return_value=provider
+    ):
+        generate_article_post_text(
+            {**ARTICLE, "language": language}, {"provider": "ollama"}
+        )
+
+    prompt = provider.create_chat_completion.call_args.kwargs["messages"][0]["content"]
+    assert "the same language as the title" in prompt
+    assert "language code" in prompt if named else "language code" not in prompt
+    if named:
+        assert named in prompt
+    assert "xx" not in prompt

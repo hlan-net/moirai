@@ -11,7 +11,10 @@ let pending: Promise<PublicAuthConfig> | null = null
 export const loadAuthConfig = (): Promise<PublicAuthConfig> => {
   if (!pending) {
     pending = fetch('/api/auth/config')
-      .then((response) => (response.ok ? response.json() : {}))
+      .then((response) => {
+        if (!response.ok) throw new Error(`auth config: ${response.status}`)
+        return response.json()
+      })
       .catch(() => {
         pending = null
         return {}
