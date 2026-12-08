@@ -1,21 +1,9 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { mockSignInApi as mockApi } from './sign-in-api'
 
 // Creating an account is offered only when the deployment allows it (#452):
 // `GET /api/auth/config` says so, and without it the sign-in page has no
 // way into the registration form.
-
-const mockApi = async (page: Page, authConfig: Record<string, unknown>) => {
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url())
-    if (url.pathname === '/api/auth/config') {
-      return route.fulfill({ json: authConfig })
-    }
-    if (url.pathname === '/api/auth/me') {
-      return route.fulfill({ status: 401, json: { message: 'Unauthorized' } })
-    }
-    return route.fulfill({ json: [] })
-  })
-}
 
 test('with registration closed the sign-in page does not offer an account', async ({ page }) => {
   await mockApi(page, { github_client_id: '', allow_registration: false })

@@ -48,7 +48,7 @@ def test_the_public_auth_config_names_github_only(client) -> None:
         res = client.get("/api/auth/config")
 
     assert res.status_code == 200
-    # The secret is never in it; whether registration is open is (#452).
+    # Never the secret. Whether registration is open is named too (#452).
     assert res.get_json() == {"github_client_id": "gh-id", "allow_registration": True}
 
 

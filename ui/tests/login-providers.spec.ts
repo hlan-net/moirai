@@ -1,21 +1,9 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { mockSignInApi as mockApi } from './sign-in-api'
 
 // Sign-in is by password and, when the deployment has a client id, GitHub
 // (#453). The Google and Microsoft buttons, which only showed an alert, are
 // gone, and a provider that is not configured shows no button.
-
-const mockApi = async (page: Page, authConfig: Record<string, string>) => {
-  await page.route('**/api/**', async (route) => {
-    const url = new URL(route.request().url())
-    if (url.pathname === '/api/auth/config') {
-      return route.fulfill({ json: authConfig })
-    }
-    if (url.pathname === '/api/auth/me') {
-      return route.fulfill({ status: 401, json: { message: 'Unauthorized' } })
-    }
-    return route.fulfill({ json: [] })
-  })
-}
 
 test('without a GitHub client the sign-in page has the password form only', async ({ page }) => {
   await mockApi(page, { github_client_id: '' })
