@@ -35,7 +35,9 @@ def test_the_removed_sign_in_routes_are_gone(client, provider) -> None:
     assert res.status_code in (404, 405)
 
 
-def test_the_public_auth_config_names_github_only(client) -> None:
+def test_the_public_auth_config_names_github_only(client, monkeypatch) -> None:
+    monkeypatch.delenv("BLUESKY_HANDLE", raising=False)
+    monkeypatch.delenv("BLUESKY_APP_PASSWORD", raising=False)
     stored = {
         "github_client_id": "gh-id",
         "github_client_secret": "gh-secret",
@@ -49,7 +51,33 @@ def test_the_public_auth_config_names_github_only(client) -> None:
 
     assert res.status_code == 200
     # Never the secret. Whether registration is open is named too (#452).
-    assert res.get_json() == {"github_client_id": "gh-id", "allow_registration": True}
+    assert res.get_json() == {
+        "github_client_id": "gh-id",
+        "allow_registration": True,
+        "bluesky_enabled": False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("handle", "password", "enabled"),
+    [
+        ("me.bsky.social", "app-pass", True),
+        ("me.bsky.social", "", False),
+        ("", "app-pass", False),
+        ("", "", False),
+    ],
+)
+def test_bluesky_is_enabled_only_with_both_credentials(
+    client, monkeypatch, handle, password, enabled
+) -> None:
+    monkeypatch.setenv("BLUESKY_HANDLE", handle)
+    monkeypatch.setenv("BLUESKY_APP_PASSWORD", password)
+    with patch("api.auth.fetch_from_couchdb", return_value={}):
+        res = client.get("/api/auth/config")
+
+    assert res.get_json()["bluesky_enabled"] is enabled
+    # Only the flag, never the credentials.
+    assert "app-pass" not in res.get_data(as_text=True)
 
 
 def test_the_config_update_ignores_the_removed_settings() -> None:

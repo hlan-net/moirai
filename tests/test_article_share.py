@@ -1,0 +1,242 @@
+"""Sharing an article to Bluesky, reviewed before posting (#379).
+
+Two routes, both for an admin: ``POST /api/articles/share/preview`` proposes
+a text and posts nothing; ``POST /api/articles/share`` posts exactly the text
+it is given. The article is named by its link, as the stream knows it.
+"""
+
+import os
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+os.environ.setdefault("ADMIN_PASSWORD", "test_password")
+os.environ.setdefault(
+    "JWT_SECRET_KEY", "super_secret_test_key_that_is_at_least_32_chars_long"
+)
+
+from flask import g  # noqa: E402
+
+from api.bluesky_ops import (  # noqa: E402
+    BLUESKY_MAX_CHARS,
+    fit_post_text,
+    generate_article_post_text,
+    post_to_bluesky,
+)
+
+LINK = "https://news.example/story?id=1&x=2"
+ARTICLE = {"_id": "abc", "title": "Storm hits", "summary": "A storm.", "link": LINK}
+PREVIEW = "/api/articles/share/preview"
+SHARE = "/api/articles/share"
+URI = "at://did:plc:xyz/app.bsky.feed.post/3kabc"
+
+
+def _as(user_id: str | None, role: str = "admin"):
+    def verify():
+        if user_id is None:
+            return False, "Token is missing"
+        g.user_id = user_id
+        g.user_role = role
+        return True, ""
+
+    return verify
+
+
+@pytest.fixture
+def app():
+    from main import app
+
+    return app
+
+
+@pytest.fixture
+def account(monkeypatch):
+    monkeypatch.setenv("BLUESKY_HANDLE", "moirai.bsky.social")
+    monkeypatch.setenv("BLUESKY_APP_PASSWORD", "app-pass")
+
+
+def _call(app, path, body, who=None, found=(ARTICLE,)):
+    with (
+        patch("api.auth.verify_request_auth", side_effect=who or _as("admin-1")),
+        patch("api.routes.query_couchdb", return_value=list(found)) as query,
+        patch("api.routes.resolve_llm_config", return_value={}),
+        patch(
+            "api.routes.generate_article_post_text", return_value="Storm hits"
+        ) as gen,
+        patch("api.routes.post_to_bluesky", return_value=URI) as post,
+    ):
+        res = app.test_client().post(path, json=body)
+    return res, post, gen, query
+
+
+@pytest.mark.parametrize("path", [PREVIEW, SHARE])
+def test_no_token_is_refused(app, account, path) -> None:
+    body = {"platform": "bluesky", "link": LINK, "text": "x"}
+    res, post, _, _ = _call(app, path, body, who=_as(None))
+
+    assert res.status_code == 401
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [PREVIEW, SHARE])
+def test_a_user_who_is_not_an_admin_is_refused(app, account, path) -> None:
+    body = {"platform": "bluesky", "link": LINK, "text": "x"}
+    res, post, gen, _ = _call(app, path, body, who=_as("user-1", "user"))
+
+    assert res.status_code == 403
+    post.assert_not_called()
+    gen.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [PREVIEW, SHARE])
+def test_an_unknown_article_is_404(app, account, path) -> None:
+    body = {"platform": "bluesky", "link": LINK, "text": "x"}
+    res, post, _, _ = _call(app, path, body, found=())
+
+    assert res.status_code == 404
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [PREVIEW, SHARE])
+def test_without_credentials_it_is_400(app, monkeypatch, path) -> None:
+    monkeypatch.setenv("BLUESKY_HANDLE", "")
+    monkeypatch.setenv("BLUESKY_APP_PASSWORD", "")
+    body = {"platform": "bluesky", "link": LINK, "text": "x"}
+    res, post, _, _ = _call(app, path, body)
+
+    assert res.status_code == 400
+    assert res.get_json()["error"] == "Bluesky credentials not configured"
+    post.assert_not_called()
+
+
+def test_the_article_is_looked_up_by_its_link(app, account) -> None:
+    body = {"platform": "bluesky", "link": LINK}
+    _, _, _, query = _call(app, PREVIEW, body)
+
+    assert query.call_args.args == ("articles", {"link": LINK})
+
+
+def test_the_preview_posts_nothing_and_holds_the_link(app, account) -> None:
+    res, post, gen, _ = _call(app, PREVIEW, {"platform": "bluesky", "link": LINK})
+
+    assert res.status_code == 200
+    post.assert_not_called()
+    gen.assert_called_once()
+    assert res.get_json() == {
+        "text": f"Storm hits\n{LINK}",
+        "link": LINK,
+        "max_chars": 300,
+    }
+
+
+def test_the_share_posts_exactly_the_text_sent(app, account) -> None:
+    text = f"My own words about it {LINK} and more"
+    body = {"platform": "bluesky", "link": LINK, "text": text}
+    res, post, gen, _ = _call(app, SHARE, body)
+
+    assert res.status_code == 200
+    # Nothing is generated, nothing is added: the reader's text goes out.
+    gen.assert_not_called()
+    post.assert_called_once_with("moirai.bsky.social", "app-pass", text, link=LINK)
+    assert res.get_json() == {
+        "status": "shared",
+        "uri": URI,
+        "url": "https://bsky.app/profile/moirai.bsky.social/post/3kabc",
+    }
+
+
+def test_the_share_adds_the_link_when_the_text_lacks_it(app, account) -> None:
+    body = {"platform": "bluesky", "link": LINK, "text": "Just words"}
+    res, post, _, _ = _call(app, SHARE, body)
+
+    assert res.status_code == 200
+    assert post.call_args.args[2] == f"Just words\n{LINK}"
+
+
+def test_a_text_over_the_limit_with_the_link_is_refused(app, account) -> None:
+    # 290 characters fit alone; with the link appended they do not.
+    body = {"platform": "bluesky", "link": LINK, "text": "a" * 290}
+    res, post, _, _ = _call(app, SHARE, body)
+
+    assert res.status_code == 400
+    assert "300" in res.get_json()["error"]
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("text", ["", "   ", "a" * 301])
+def test_an_empty_or_long_text_is_refused_by_validation(app, account, text) -> None:
+    body = {"platform": "bluesky", "link": LINK, "text": text}
+    res, post, _, _ = _call(app, SHARE, body)
+
+    assert res.status_code == 400
+    post.assert_not_called()
+
+
+def test_markup_in_the_text_is_dropped_and_the_ampersand_kept(app, account) -> None:
+    body = {
+        "platform": "bluesky",
+        "link": LINK,
+        "text": f"<script>x</script>Fish & chips {LINK}",
+    }
+    res, post, _, _ = _call(app, SHARE, body)
+
+    assert res.status_code == 200
+    assert post.call_args.args[2] == f"xFish & chips {LINK}"
+
+
+def test_a_refusal_by_bluesky_is_502(app, account) -> None:
+    body = {"platform": "bluesky", "link": LINK, "text": "Words"}
+    with (
+        patch("api.auth.verify_request_auth", side_effect=_as("admin-1")),
+        patch("api.routes.query_couchdb", return_value=[ARTICLE]),
+        patch("api.routes.post_to_bluesky", side_effect=RuntimeError("bad login")),
+    ):
+        res = app.test_client().post(SHARE, json=body)
+
+    assert res.status_code == 502
+    assert res.get_json() == {"error": "Bluesky post failed"}
+
+
+def test_the_generated_text_falls_back_to_the_title_when_the_llm_fails() -> None:
+    with patch("api.llm.factory.LLMProviderFactory.get_provider", side_effect=OSError):
+        text = generate_article_post_text(ARTICLE, {"provider": "ollama"})
+
+    assert text == "Storm hits"
+
+
+def test_the_generated_text_leaves_room_for_the_link() -> None:
+    provider = MagicMock()
+    provider.create_chat_completion.return_value.choices = [
+        MagicMock(message=MagicMock(content="x" * 400))
+    ]
+    with patch(
+        "api.llm.factory.LLMProviderFactory.get_provider", return_value=provider
+    ):
+        text = generate_article_post_text(ARTICLE, {"provider": "ollama"})
+
+    assert len(fit_post_text(text, LINK)) <= BLUESKY_MAX_CHARS
+    prompt = provider.create_chat_completion.call_args.kwargs["messages"][0]["content"]
+    assert "Storm hits" in prompt
+
+
+def test_the_link_is_posted_as_a_link() -> None:
+    client = MagicMock()
+    client.send_post.return_value.uri = URI
+    with patch("atproto.Client", return_value=client):
+        post_to_bluesky("h", "p", f"Read {LINK} now", link=LINK)
+
+    sent = client.send_post.call_args.args[0]
+    assert sent.build_text() == f"Read {LINK} now"
+    (facet,) = sent.build_facets()
+    assert facet.features[0].uri == LINK
+    assert facet.index.byte_start == len("Read ")
+    assert facet.index.byte_end == len("Read ") + len(LINK)
+
+
+def test_without_a_link_the_text_is_posted_plain() -> None:
+    client = MagicMock()
+    client.send_post.return_value.uri = URI
+    with patch("atproto.Client", return_value=client):
+        post_to_bluesky("h", "p", "Plain")
+
+    assert client.send_post.call_args.args[0] == "Plain"
