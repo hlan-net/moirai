@@ -56,7 +56,7 @@ test('the return from GitHub signs the user in and leaves the stream open', asyn
 test('a refused code shows the sign-in form, and a reload does not send it again', async ({
   page,
 }) => {
-  const codes = await mockApi(page, { status: 403, json: { message: 'refused' } })
+  const codes = await mockApi(page, { status: 400, json: { message: 'GitHub Error: bad code' } })
   const state = await leaveForGithub(page)
 
   await page.goto(`/login?code=used-once&state=${state}`)
@@ -91,7 +91,7 @@ test('a code that this tab did not ask for is not exchanged', async ({ page }) =
 })
 
 test('a state is good for one return', async ({ page }) => {
-  const codes = await mockApi(page, { status: 403, json: { message: 'refused' } })
+  const codes = await mockApi(page, { status: 400, json: { message: 'GitHub Error: bad code' } })
   const state = await leaveForGithub(page)
 
   await page.goto(`/login?code=first&state=${state}`)
@@ -145,4 +145,26 @@ test('the callback path opened by itself shows the sign-in form', async ({ page 
   await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
   await page.waitForURL((url) => url.pathname === '/' && url.hash === '#/login')
   expect(codes).toEqual([])
+})
+
+test('a GitHub user without an account is told that registration is closed', async ({ page }) => {
+  const refusal = 'Registration is closed; ask an admin for an account'
+  const codes = await mockApi(page, { status: 403, json: { message: refusal } })
+  const state = await leaveForGithub(page)
+
+  await page.goto(`/login?code=newcomer&state=${state}`)
+
+  await expect(page.getByText(refusal)).toBeVisible()
+  await expect(page.getByText('GitHub Login Failed')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Sign In', exact: true })).toBeVisible()
+  expect(codes).toEqual(['newcomer'])
+})
+
+test('a failure that is not a refusal keeps the general message', async ({ page }) => {
+  await mockApi(page, { status: 500, json: { message: 'GitHub Authentication Failed' } })
+  const state = await leaveForGithub(page)
+
+  await page.goto(`/login?code=broken&state=${state}`)
+
+  await expect(page.getByText('GitHub Login Failed')).toBeVisible()
 })

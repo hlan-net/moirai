@@ -111,11 +111,12 @@ const checkGithubCallback = async () => {
         errorMessage.value = 'GitHub Login Failed'
         return
       }
-      const success = await authStore.loginWithGithub(code)
-      if (success) {
+      const result = await authStore.loginWithGithub(code)
+      if (result === true) {
         emit('success')
       } else {
-        errorMessage.value = 'GitHub Login Failed'
+        // A refusal says why (registration is closed); other failures do not.
+        errorMessage.value = result || 'GitHub Login Failed'
       }
     } catch (e) {
       console.error(e)

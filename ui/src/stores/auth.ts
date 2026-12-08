@@ -33,7 +33,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function loginWithGithub(code: string) {
+  // True when signed in. Otherwise what the API said when it refused (403:
+  // registration is closed and this GitHub user has no account, #452), or
+  // false for any other failure.
+  async function loginWithGithub(code: string): Promise<boolean | string> {
     try {
       const response = await axios.post('/api/auth/login/github', { code })
       const data = response.data
@@ -46,6 +49,10 @@ export const useAuthStore = defineStore('auth', () => {
       return true
     } catch (error) {
       console.error('GitHub login failed', error)
+      if (axios.isAxiosError(error) && error.response?.status === 403) {
+        const message = error.response.data?.message
+        if (typeof message === 'string' && message) return message
+      }
       return false
     }
   }
