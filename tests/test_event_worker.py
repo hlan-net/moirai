@@ -739,3 +739,30 @@ def test_a_worker_that_is_stopped_stops_asking_for_the_place() -> None:
 
 def test_the_issue_module_is_the_one_the_worker_writes_through() -> None:
     assert event_issues.ORIGIN == "event_group"
+
+
+# --- the languages of the articles (#469) -------------------------------------
+
+
+def test_the_issue_lists_the_languages_of_the_article_documents(world) -> None:
+    _arrive(
+        world,
+        _doc("a", "yle.fi", 3, language="fi"),
+        _doc("b", "bbc.co.uk", 2, language="en"),
+        _doc("c", "hs.fi", 1, language="FI"),
+    )
+
+    (issue,) = world.couch.issues()
+    assert issue["event"]["languages"] == ["en", "fi"]
+
+
+def test_a_language_that_could_not_be_told_is_not_listed(world) -> None:
+    _arrive(
+        world,
+        _doc("a", "yle.fi", 3, language="xx"),
+        _doc("b", "bbc.co.uk", 2),
+        _doc("c", "hs.fi", 1, language="fi"),
+    )
+
+    (issue,) = world.couch.issues()
+    assert issue["event"]["languages"] == ["fi"]

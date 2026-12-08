@@ -1,5 +1,6 @@
 """Unit tests for tasks/event_store.py (#378), on a stand-in for Redis."""
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -624,3 +625,34 @@ def test_no_old_windows_and_no_redis_are_nothing_to_do() -> None:
     client.delete.assert_not_called()
     with patch("tasks.event_store.get_redis_client", return_value=None):
         assert event_store.drop_old_windows() == 0
+
+
+# --- the article's language (#469) --------------------------------------------
+
+
+def test_an_article_s_language_comes_back(redis) -> None:
+    article = Article(
+        id="a",
+        published=NOW - timedelta(hours=2),
+        publisher="yle.fi",
+        embedding=_embedding(1.0, 2.0, 3.0),
+        language="fi",
+    )
+
+    assert event_store.save_article(article, now=NOW)
+    (loaded,) = event_store.load_window(now=NOW)
+
+    assert loaded.language == "fi"
+
+
+def test_a_record_stored_before_the_language_has_none(redis) -> None:
+    assert event_store.save_article(_article("a", hours_ago=2), now=NOW)
+    key = event_store._article_key("a")
+    record = json.loads(redis.get(key))
+    del record["language"]
+    redis.set(key, json.dumps(record), ex=3600)
+
+    (loaded,) = event_store.load_window(now=NOW)
+
+    assert loaded.id == "a"
+    assert loaded.language == ""

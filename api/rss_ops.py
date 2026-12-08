@@ -28,12 +28,16 @@ def _generate_category_tags(article):
         issue_id = issue.get("id")
         attrs = f" moirai:id={quoteattr(str(issue_id))}" if issue_id else ""
         # An Event of the grouping (#378) is marked, with the number of
-        # publishers that report it; the page shows both on the flag.
+        # publishers that report it and of the languages of its articles
+        # (#469); the page shows them on the flag.
         if issue.get("origin"):
             attrs += f" moirai:origin={quoteattr(str(issue['origin']))}"
         sources = issue.get("sources")
         if isinstance(sources, int) and not isinstance(sources, bool):
             attrs += f' moirai:sources="{sources}"'
+        languages = issue.get("languages")
+        if isinstance(languages, int) and not isinstance(languages, bool):
+            attrs += f' moirai:languages="{languages}"'
         categories.append(
             f'    <category domain="{domain}"{attrs}>{escape(str(title))}</category>'
         )

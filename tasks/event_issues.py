@@ -62,7 +62,7 @@ from api.issue_fields import (
     TITLE,
     article_member,
 )
-from tasks.event_groups import Article, EventGroups, normalise
+from tasks.event_groups import Article, EventGroups, language_code, normalise
 from tasks.event_store import pack_embedding
 
 logger = logging.getLogger(__name__)
@@ -211,7 +211,28 @@ def _title(title: str) -> str:
     return bleach.clean(title or "", tags=[], strip=True).strip()[:TITLE_CHARS]
 
 
-def _event(members: list[Article], links: Mapping[str, str], title: str) -> dict:
+def _languages(members: Iterable[Article], before: Iterable[Mapping] = ()) -> list:
+    """The languages of a group's articles, for the Issue to list (#469).
+
+    A group only grows, so what the Issues of its articles listed ``before``
+    (their ``event``) still holds; that keeps the languages of articles
+    stored before the grouping carried one. An article whose language is not
+    known adds none.
+    """
+    codes = {article.language for article in members}
+    for event in before:
+        known = event.get("languages") if isinstance(event, Mapping) else None
+        if isinstance(known, list):
+            codes |= {language_code(code) for code in known}
+    return sorted(code for code in codes if code)
+
+
+def _event(
+    members: list[Article],
+    links: Mapping[str, str],
+    title: str,
+    before: Iterable[Mapping] = (),
+) -> dict:
     members = sorted(members, key=lambda a: (a.published, a.id))
     return {
         # The name the grouping gave; a different ``title`` is a person's.
@@ -228,6 +249,7 @@ def _event(members: list[Article], links: Mapping[str, str], title: str) -> dict
         "centroid": pack_embedding(centroid(members)),
         "first_published": _iso(members[0].published),
         "last_published": _iso(members[-1].published),
+        "languages": _languages(members, before),
     }
 
 
@@ -397,7 +419,9 @@ def _store(
             # picture is the stale one: leave the Issue and group again.
             if not _is_live(latest) or set(_member_ids(latest)) - ids:
                 return None
-            event = _event(members, links, latest["event"].get(TITLE, ""))
+            # The Issues that go into this one bring their languages along.
+            before = [latest["event"], *(i.get("event") for i in stored.values())]
+            event = _event(members, links, latest["event"].get(TITLE, ""), before)
             return {
                 MEMBERS: _issue_members(latest.get(MEMBERS), event),
                 "event": event,

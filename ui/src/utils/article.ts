@@ -5,26 +5,42 @@ export interface IssueRef {
   name: string
   id?: string
   // An Event that the event grouping made from several publishers' articles
-  // (#378), and how many publishers report it.
+  // (#378), how many publishers report it, and in how many languages (#469).
   automatic?: boolean
   sources?: number
+  languages?: number
 }
 
 // The mark of an Event of the event grouping (EVENT_GROUP_ORIGIN in the API).
 export const EVENT_GROUP_ORIGIN = 'event_group'
 
-// The number of publishers on an article's flag: the largest of its
-// automatic Events, or undefined when it has none.
-export const eventSources = (article: Article): number | undefined => {
-  const counts = (article.issueRefs || [])
+// The automatic Event that an article's flag shows: the one most publishers
+// report, or undefined when the article has none.
+export const flaggedEvent = (article: Article): IssueRef | undefined =>
+  (article.issueRefs || [])
     .filter((ref) => ref.kind === 'event' && ref.automatic && ref.sources)
-    .map((ref) => ref.sources as number)
-  return counts.length ? Math.max(...counts) : undefined
+    .reduce<IssueRef | undefined>(
+      (most, ref) => (most && (most.sources as number) >= (ref.sources as number) ? most : ref),
+      undefined
+    )
+
+// The number of publishers on an article's flag, or undefined without one.
+export const eventSources = (article: Article): number | undefined => flaggedEvent(article)?.sources
+
+// The number of languages the flagged Event is reported in, when more than
+// one: the flag then gets a ring (#469).
+export const eventLanguages = (article: Article): number | undefined => {
+  const languages = flaggedEvent(article)?.languages
+  return languages && languages > 1 ? languages : undefined
 }
 
 // The text that says an Event was grouped automatically.
-export const automaticNote = (sources?: number): string =>
-  sources ? `${sources} sources · grouped automatically` : 'Grouped automatically'
+export const automaticNote = (sources?: number, languages?: number): string => {
+  const parts = []
+  if (sources) parts.push(`${sources} sources`)
+  if (languages && languages > 1) parts.push(`${languages} languages`)
+  return parts.length ? `${parts.join(' · ')} · grouped automatically` : 'Grouped automatically'
+}
 
 // The events and trends of an article, by kind, as the popover lists them.
 export const refsOfKind = (article: Article, kind: IssueRef['kind']): IssueRef[] => {
@@ -48,6 +64,7 @@ export interface Article {
     status: string
     origin?: string | null
     sources?: number | null
+    languages?: number | null
   }[]
   events?: string[]
   // The events and trends with their issue ids, when the feed carries them (#376).

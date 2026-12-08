@@ -6,6 +6,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Stream: a ring on an Event's flag when it is reported in several languages (#469)
+The numbered flag of an automatic Event says how many publishers report it. It now also shows when the story has crossed a language border: an Event whose articles are in two or more languages has a ring around the flag, and the popover and the side column name the number of languages. The number on the flag is still the publisher count.
+
+The grouping keeps the languages on the Issue, with its other data: `event.languages`, the sorted distinct language codes of the group's articles, from the `language` of the article documents (an article whose language could not be told, `xx`, adds none; one article is enough to count a language). It is written when the Issue is made and when an article joins it; Issues that merge bring their languages along. The stream's Issue summaries (the members view and its fallback) carry the count, and `/api/stream.rss` names it as `moirai:languages` beside `moirai:sources`. The article's language travels with the grouping's working data in Redis, not on the article documents.
+
+**Upgrade notes**
+- The members view of the `issues` database changes, so CouchDB rebuilds its index once at the first stream request after the deploy.
+- Events stored before this release have no list and get no ring until an article joins them; they are not filled, and expire with their articles as before.
+
 ### Documentation for 1.0; Helm values nothing read are gone (#450)
 The installation documents now describe the product as it is. `README.md` gives a quick start that works on a clean checkout: the settings in `.env`, the UI built once (the compose file serves `ui/dist`), the scheduler run by hand or from cron (the compose file has none), and the admin's sign-in email `<ADMIN_USERNAME>@localhost.local`. `docs/tutorial-admin.md` is rewritten: Kubernetes with the Helm chart for a deployment that stays up and docker-compose to try it out, users and roles, feeds and how often they are fetched, agents, health, compaction, backup and updating, checked against the code; its invented parts (`init_dbs`, Prometheus at port 9000, a scaling recipe, a Slack workspace) are gone. `helm/README.md` lists what the chart installs, the values that must be set and every value by area. `.env.example` has `JWT_SECRET_KEY`. The install notes of the chart print the address of the UI.
 

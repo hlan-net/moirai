@@ -36,7 +36,7 @@ from tasks.event_embedding import (
     embedding_enabled,
     model_failed,
 )
-from tasks.event_groups import Article, WordWeights, publisher
+from tasks.event_groups import Article, WordWeights, language_code, publisher
 from tasks.sections import STREAM_CACHE_KEYS
 
 logger = logging.getLogger(__name__)
@@ -197,6 +197,7 @@ def _article(
         publisher=publisher(doc.get("link"), doc.get("feed_url")),
         embedding=embedding,
         words=weights.vector(text),
+        language=language_code(doc.get("language")),
     )
 
 

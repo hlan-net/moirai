@@ -41,7 +41,9 @@ ARTICLE_SEARCH_GAPS_SELECTOR = {
 # which grows with the Events the grouping makes. The value is what the
 # stream shows of an Issue, so no Issue document is loaded: for an Event of
 # the grouping also its mark (`origin`) and how many publishers report it
-# (`sources`, null for other Issues).
+# (`sources`, null for other Issues) and in how many languages (`languages`,
+# from the list the grouping keeps in `event.languages`, #469; null when the
+# Issue has no list).
 ISSUE_MEMBERS_DESIGN_DOC = "members"
 ISSUE_MEMBERS_VIEW = "by_member"
 ISSUE_MEMBERS_VIEWS = {
@@ -60,12 +62,22 @@ function (doc) {
     });
     sources = Object.keys(publishers).length;
   }
+  var languages = null;
+  if (doc.origin === 'event_group' && doc.event &&
+      Array.isArray(doc.event.languages)) {
+    var codes = {};
+    doc.event.languages.forEach(function (code) {
+      if (typeof code === 'string' && code) { codes[code] = true; }
+    });
+    languages = Object.keys(codes).length;
+  }
   var summary = {
     title: doc.title || null,
     kind: doc.kind || null,
     status: doc.status || null,
     origin: doc.origin || null,
-    sources: sources
+    sources: sources,
+    languages: languages
   };
   var seen = {};
   doc.members.forEach(function (member) {

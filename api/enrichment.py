@@ -117,6 +117,7 @@ def _summary_of_row(row):
         "status": value.get("status"),
         "origin": value.get("origin"),
         "sources": value.get("sources"),
+        "languages": value.get("languages"),
     }
 
 
@@ -216,7 +217,23 @@ def _issue_summary(issue):
         "status": issue.get("status"),
         "origin": issue.get("origin"),
         "sources": _source_count(issue),
+        "languages": _language_count(issue),
     }
+
+
+def _language_count(issue):
+    """In how many languages an Event of the grouping is reported (#469).
+
+    The same count as the members view makes: the distinct codes of
+    ``event.languages``, None for an Issue somebody made and for an Event
+    stored before the grouping kept the list.
+    """
+    if issue.get("origin") != EVENT_GROUP_ORIGIN:
+        return None
+    event = issue.get("event")
+    if not isinstance(event, dict) or not isinstance(event.get("languages"), list):
+        return None
+    return len({code for code in event["languages"] if isinstance(code, str) and code})
 
 
 def _source_count(issue):
