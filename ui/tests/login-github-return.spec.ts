@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { mockSignInApi } from './sign-in-api'
 
 // GitHub sends the browser back to `/login?code=...&state=...`, a path
 // outside the hash where this app's routes live. The return has to reach
@@ -7,20 +8,11 @@ import { test, expect, type Page } from '@playwright/test'
 
 const mockApi = async (page: Page, github: { status: number; json: unknown }) => {
   const codes: string[] = []
-  await page.route('**/api/**', async (route) => {
-    const request = route.request()
-    const url = new URL(request.url())
-    if (url.pathname === '/api/auth/config') {
-      return route.fulfill({ json: { github_client_id: 'gh-client' } })
-    }
-    if (url.pathname === '/api/auth/login/github') {
-      codes.push(request.postDataJSON().code)
-      return route.fulfill(github)
-    }
-    if (url.pathname === '/api/auth/me') {
-      return route.fulfill({ status: 401, json: { message: 'Unauthorized' } })
-    }
-    return route.fulfill({ json: [] })
+  await mockSignInApi(page, { github_client_id: 'gh-client' }, async (url, route) => {
+    if (url.pathname !== '/api/auth/login/github') return false
+    codes.push(route.request().postDataJSON().code)
+    await route.fulfill(github)
+    return true
   })
   return codes
 }

@@ -171,6 +171,15 @@ def test_public_read_can_be_set(value: str | None, expected: str) -> None:
     assert found == {"moirai-api": expected}
 
 
+@pytest.mark.parametrize("value, expected", [(None, "false"), ("true", "true")])
+def test_registration_is_closed_unless_set(value: str | None, expected: str) -> None:
+    args = ["--set", f"api.allowRegistration={value}"] if value else []
+
+    found = _workloads_with(_render(*args), "ALLOW_REGISTRATION")
+
+    assert found == {"moirai-api": expected}
+
+
 def test_the_mcp_server_replicas_come_from_its_own_value() -> None:
     docs = _render("--set", "mcpServer.replicaCount=1", "--set", "api.replicaCount=3")
 

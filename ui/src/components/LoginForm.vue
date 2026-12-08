@@ -13,6 +13,8 @@ const errorMessage = ref('')
 const loading = ref(false)
 // Sign-in with GitHub is offered when the deployment has a client id.
 const githubClientId = ref('')
+// Creating an account is offered when the deployment allows it (#452).
+const allowRegistration = ref(false)
 
 const authStore = useAuthStore()
 const route = useRoute()
@@ -67,6 +69,7 @@ const fetchAuthConfig = async () => {
     if (res.ok) {
       const data = await res.json()
       githubClientId.value = data.github_client_id || ''
+      allowRegistration.value = data.allow_registration === true
     }
   } catch (e) {
     console.error('Failed to fetch auth config', e)
@@ -164,7 +167,7 @@ onMounted(() => {
       </div>
     </template>
 
-    <div class="switch-mode">
+    <div v-if="allowRegistration || !isLogin" class="switch-mode">
       <p v-if="isLogin">
         Don't have an account? <a href="#" @click.prevent="isLogin = false">Register</a>
       </p>

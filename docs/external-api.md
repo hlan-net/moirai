@@ -12,7 +12,7 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Stable | `GET`, `POST /api/feeds`; `PUT`, `DELETE /api/feeds/<id>`; `POST /api/feeds/bulk`; `POST /api/feeds/refresh` |
 | Stable | `GET /api/issues/<id>` |
 | Stable | `POST /api/chat`; `GET`, `POST /api/chat/history`; `PUT /api/chat/history/<id>` (the conversation of the side column) |
-| Stable | `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/login/github`, `GET /api/auth/config`, `GET /api/auth/me`, `PUT /api/auth/me/settings` |
+| Stable | `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/login/github`, `GET /api/auth/config`, `GET /api/auth/me`, `PUT /api/auth/me/settings`. Unless the deployment sets `ALLOW_REGISTRATION=true`, `/register` answers 403, and so does `/login/github` for a GitHub user without an account; `GET /api/auth/config` reports it as `allow_registration` |
 | Stable | `GET`, `PUT /api/config`; `GET`, `PUT`, `DELETE /api/llm/catalog`; `GET /api/llm/providers`; `GET /api/models`; `GET /api/scheduler/logs` |
 | Stable | `GET /api/health`, `GET /metrics` |
 | Experimental | `/api/agents` (all methods) |

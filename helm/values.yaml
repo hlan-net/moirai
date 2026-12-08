@@ -16,6 +16,10 @@ api:
   # Serve the Stream page, its RSS feed and public Issues without a login
   # (ALLOW_PUBLIC_READ). Off: every page and API read needs a login.
   allowPublicRead: false
+  # Let anybody who reaches the sign-in page create an account
+  # (ALLOW_REGISTRATION). Off: an admin adds users with the MCP tool add_user,
+  # and GitHub sign-in admits only users that already exist.
+  allowRegistration: false
   # Days an article is kept. Passed to the API, the worker, the scheduler and
   # the MCP server: ingestion skips older entries and the cleanup deletes older
   # articles.

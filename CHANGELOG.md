@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Registration is closed unless the deployment opens it (#452)
+Anyone who could reach an instance could create an account with `POST /api/auth/register`, or by signing in with GitHub for the first time. Since #438 a signed-in user reads everything, the Issues not marked public included, and can hold conversations that use the deployment's models, so on an instance reachable from the internet `ALLOW_PUBLIC_READ=false` protected nothing from someone who registered. A new switch, `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), decides it, and it is off unless set. When off, `/register` answers 403 and stores nothing, GitHub sign-in admits only users that already exist (403 for others), and the sign-in page does not offer **Register**. `GET /api/auth/config` says which it is in `allow_registration`. An admin adds users with the MCP tool `add_user`.
+
+**Upgrade notes**
+- A deployment that relied on open registration sets `api.allowRegistration: true` in its Helm values (`ALLOW_REGISTRATION=true`). `docker-compose.yml` sets it to true, as it does for public read; `ALLOW_REGISTRATION=false` in `.env` closes it there.
+- Existing accounts are not touched and sign in as before, with the password or with GitHub.
+
 ### Sign-in: Google and Microsoft Entra are removed; GitHub can be set in Settings (#453)
 The sign-in page had Google and Microsoft buttons that only showed an alert ("not yet fully implemented"), and Settings had fields for their client ids. Neither flow existed: nothing in the UI called the Google route, and the Entra route decoded its token without a key, which always fails. They are removed: the two buttons, the Settings fields, `POST /api/auth/login/google` and `POST /api/auth/login/entra` (both experimental), and the `google_client_id`, `entra_client_id` and `entra_tenant_id` keys of `GET /api/auth/config` and `GET`/`PUT /api/config`. Sign-in is by password and by GitHub. The GitHub button is shown only when a client id is configured (it showed an alert otherwise), and the **Authentication Provider Configuration** section of Settings now has the GitHub client id and secret, which could be stored only through the API or the environment before.
 
