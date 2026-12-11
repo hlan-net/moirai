@@ -48,7 +48,7 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 | [settings-store-refactoring.md](./settings-store-refactoring.md) | The UI settings store |
 | `k8s-*.md` | Kubernetes-native inference options |
 
-What is planned, and in what order, is in [`ROADMAP.md`](../ROADMAP.md); what changed is in [`CHANGELOG.md`](../CHANGELOG.md).
+What is planned, and in what order, is in [`ROADMAP.md`](../ROADMAP.md); what is not yet decided is in [open-questions.md](./open-questions.md); what changed is in [`CHANGELOG.md`](../CHANGELOG.md).
 
 ## Archive
 
