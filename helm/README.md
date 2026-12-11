@@ -20,7 +20,7 @@ Moirai creates its CouchDB databases and indexes itself at start-up.
 
 ## Prerequisites
 
-- Kubernetes 1.24 or later and Helm 3.
+- Kubernetes 1.24 or later and Helm 3 or 4.
 - A StorageClass for the CouchDB volume (and for the embedding model, when event groups are on).
 - An ingress controller, or set `nginx.ingress.enabled=false` and expose `<release>-nginx` another way.
 - The Prometheus Operator, for the ServiceMonitor that is on by default. Without its CRDs the install fails: set `prometheus.serviceMonitor.enabled=false`.
@@ -87,7 +87,7 @@ The install notes print the address. Log in as `moirai.adminUsername` and add fe
 Each value is commented in [`values.yaml`](values.yaml); this is the map.
 
 ### Images and replicas
-`api.image`, `ui.image`, `nginx.image`, `redis.image`, `couchdb.image.tag` (3.5.3, the version CI tests), and `api.replicaCount`, `ui.replicaCount`, `nginx.replicaCount`, `mcpServer.replicaCount`. Keep the MCP server at one replica: an SSE session must reach the pod that holds it, and the Service has no session affinity. The worker always runs one replica.
+`api.image`, `ui.image`, `nginx.image`, `redis.image`, `couchdb.image.tag` (3.5.3, the version CI tests), and `api.replicaCount`, `ui.replicaCount`, `nginx.replicaCount`, `mcpServer.replicaCount`. Keep the MCP server at one replica: an SSE session must reach the pod that holds it, and the Service has no session affinity. The worker always runs one replica. `worker.strategy` (`RollingUpdate`) starts a new worker pod before the old one stops, so the old worker keeps running when the new image cannot be pulled. `Recreate` stops the old pod first: use it when the event groups' model volume cannot be mounted by two pods at once, such as a ReadWriteOnce volume on block storage that only one node can attach. An NFS volume, a ReadWriteMany volume or a `local-path` volume (which keeps the new pod on its node) works with `RollingUpdate`.
 
 ### Access
 - `nginx.ingress`: `enabled`, `host`, `annotations` (an ingress class, cert-manager), `tls` (a list of `hosts` and `secretName`).
@@ -99,6 +99,7 @@ Each value is commented in [`values.yaml`](values.yaml); this is the map.
 - `api.articleExpirationDays` (30): articles older than this are not ingested and are deleted, unless an Issue that is kept refers to them.
 - `scheduler.schedule` (`*/10 * * * *`), `scheduler.maxWorkers` (4 fetches at a time).
 - `scheduler.feedBackoffMaxHours` (6): a feed that brings nothing new, or keeps failing, is fetched less often, up to this many hours apart; a feed silent for 30 days is checked weekly. 0 fetches every feed on every run. A server's `Retry-After` is honoured either way, and `Cache-Control: max-age` and an RSS `<ttl>` hold a feed back for up to 6 hours.
+- `scheduler.activeDeadlineSeconds` (480): a run that has not finished by then is stopped, so a run that cannot pull its image or hangs does not hold back the next ones. Keep it shorter than the interval of `schedule`.
 
 ### LLM
 - `llm.provider` (`ollama`, `openai`, `gemini` or `aisa`) and `llm.model`: the default for every job.
@@ -110,7 +111,7 @@ Each value is commented in [`values.yaml`](values.yaml); this is the map.
 The model catalog can also be edited in the UI (**Settings**). See [`docs/llm-configuration.md`](../docs/llm-configuration.md).
 
 ### Event groups
-`eventGroups.enabled` (off) groups the articles different publishers write about one event and keeps such a group as an Issue. It needs `redis.enabled`. The worker downloads an embedding model of about 500 MB at first use into `eventGroups.modelDir`, on a PersistentVolumeClaim (`eventGroups.persistence`, 2 Gi) so that it is not downloaded again when the pod is replaced, and runs with `eventGroups.workerResources` (1–2 Gi of memory) instead of `worker.resources`. `eventGroups.threads` (2) sets the model's CPU threads.
+`eventGroups.enabled` (off) groups the articles different publishers write about one event and keeps such a group as an Issue. It needs `redis.enabled`. The worker downloads an embedding model of about 500 MB at first use into `eventGroups.modelDir`, on a PersistentVolumeClaim (`eventGroups.persistence`, 2 Gi) so that it is not downloaded again when the pod is replaced, and runs with `eventGroups.workerResources` (1–2 Gi of memory) instead of `worker.resources`. `eventGroups.threads` (2) sets the model's CPU threads. With a ReadWriteOnce volume that only one node can attach, set `worker.strategy: Recreate` (see Images and replicas).
 
 ### Sharing to Bluesky
 `bluesky.existingSecret` names a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, the deployment's own account. Empty leaves sharing off.
@@ -168,8 +169,11 @@ AISA first creates the Secret (env is read at container start).
 
 ```bash
 helm upgrade moirai oci://ghcr.io/hlan-net/charts/moirai -n moirai -f my-values.yaml \
-  --set api.image.tag=X.Y.Z --set ui.image.tag=X.Y.Z
+  --set api.image.tag=X.Y.Z --set ui.image.tag=X.Y.Z \
+  --rollback-on-failure --timeout 10m
 ```
+
+`--rollback-on-failure` is the flag of Helm 4; with Helm 3, write `--atomic` in its place. Either waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Before the upgrade, check that the images of the tag can be pulled: [`docs/releasing.md`](../docs/releasing.md) describes the check.
 
 Read the upgrade notes of the release in [`CHANGELOG.md`](../CHANGELOG.md) first. With `--reuse-values` a default that changed in the chart (an image tag, a new value) is not picked up: pass it with `--set`. A value the chart no longer has is ignored.
 
