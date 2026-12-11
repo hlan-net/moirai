@@ -52,7 +52,7 @@ Feeds → Articles → Annotations (LLM) → Stream page (/api/stream.rss)
 
 What is planned, and in what order, is in [`ROADMAP.md`](../ROADMAP.md); what changed is in [`CHANGELOG.md`](../CHANGELOG.md).
 
-**Latest Version:** v0.13.1
+**Latest Version:** v0.13.2
 
 ## Archive
 
