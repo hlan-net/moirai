@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from api.passwords import hash_password
 from ..core import admin_required, experimental_tool
 from ..db import db_request, update_doc, delete_doc, store_doc
@@ -108,7 +108,7 @@ def add_user(email: str, password: str, role: str = "user") -> dict:
         "password_hash": hashed,
         "role": role,
         "settings": {},
-        "created_at": datetime.now().isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
     try:

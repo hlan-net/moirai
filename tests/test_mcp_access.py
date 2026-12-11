@@ -27,6 +27,28 @@ from mcp_service.caller import (  # noqa: E402
     set_caller,
 )
 
+
+def test_add_user_records_created_at_in_utc():
+    """Like the other writers of a user document, not in naive local time."""
+    from datetime import datetime, timedelta
+    from unittest.mock import MagicMock
+
+    from mcp_service.tools import users
+
+    found_none = MagicMock(status_code=200)
+    found_none.json.return_value = dict(docs=[])
+    with (
+        caller(ADMIN),
+        patch.object(users, "db_request", return_value=found_none),
+        patch.object(users, "store_doc", return_value="u1") as store,
+    ):
+        result = users.add_user("new@example.com", "x" * 12)
+
+    assert result["status"] == "success"
+    created_at = datetime.fromisoformat(store.call_args.args[1]["created_at"])
+    assert created_at.utcoffset() == timedelta(0)
+
+
 USER = {"sub": "user-1", "role": "user"}
 ADMIN = {"sub": "admin-1", "role": "admin"}
 
