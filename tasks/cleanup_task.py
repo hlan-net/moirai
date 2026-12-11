@@ -218,9 +218,11 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
             )
             if delete_doc("issues", issue_id, issue.get("_rev")):
                 issues_deleted += 1
-        else:
-            issues_kept += 1
-            active_article_links.update(_collect_article_links(issue))
+                continue
+            # Still there: it keeps its articles until the next run.
+
+        issues_kept += 1
+        active_article_links.update(_collect_article_links(issue))
 
     return issues_deleted, issues_kept, active_article_links
 
