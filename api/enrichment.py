@@ -353,18 +353,24 @@ def _enrich_article_issues(article, article_issue_map):
         article["issues"] = article_issue_map[article_link]
 
 
-def enrich_issues_with_constituents(issues, recursive=True):
+def enrich_issues_with_constituents(issues, recursive=True, _seen=None):
     """
     Enriches a list of issues with their full member objects (articles or nested issues).
+
+    A nested issue is expanded once: issues that hold each other, or one
+    that holds itself, would otherwise be followed without end.
     """
     if not issues:
         return issues
 
+    seen = set() if _seen is None else _seen
+    seen.update(issue.get("_id") for issue in issues)
+
     for issue in issues:
-        members = issue.get("members", [])
+        members = issue.get("members") or []
         enriched_members = []
         for member in members:
-            doc = _fetch_member_doc(member, recursive)
+            doc = _fetch_member_doc(member, recursive, seen)
             if doc:
                 enriched_members.append(doc)
 
@@ -372,8 +378,10 @@ def enrich_issues_with_constituents(issues, recursive=True):
     return issues
 
 
-def _fetch_member_doc(member, recursive):
+def _fetch_member_doc(member, recursive, seen):
     """Helper to fetch a single member document from CouchDB."""
+    if not isinstance(member, dict):
+        return None
     m_type = member.get("type")
     m_id = member.get("id")
     if not m_id:
@@ -384,8 +392,8 @@ def _fetch_member_doc(member, recursive):
             return fetch_from_couchdb("articles", m_id)
         elif m_type == "issue":
             doc = fetch_from_couchdb("issues", m_id)
-            if doc and recursive:
-                enrich_issues_with_constituents([doc], recursive=True)
+            if doc and recursive and m_id not in seen:
+                enrich_issues_with_constituents([doc], recursive=True, _seen=seen)
             return doc
     except Exception as e:
         logger.warning(f"Could not fetch member {m_id} of type {m_type}: {e}")

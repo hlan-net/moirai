@@ -49,3 +49,22 @@ def test_a_member_without_an_id_is_skipped() -> None:
 def test_an_issue_that_does_not_exist_is_none() -> None:
     with patch("api.article_ops.fetch_from_couchdb", return_value=None):
         assert _get_article_ids_from_issue("gone") is None
+
+
+def test_enrichment_expands_issues_that_hold_each_other_once() -> None:
+    from api import enrichment
+
+    def fetch(db_name, doc_id=None):
+        other = "b" if doc_id == "a" else "a"
+        return dict(_id=doc_id, members=[dict(type="issue", id=other), "not a member"])
+
+    top = fetch("issues", "a")
+    with patch("api.enrichment.fetch_from_couchdb", side_effect=fetch) as fetched:
+        enrichment.enrich_issues_with_constituents([top])
+
+    # b is expanded, and the a it holds is shown but not expanded again.
+    assert fetched.call_count == 2
+    (b,) = top["enriched_members"]
+    (a_again,) = b["enriched_members"]
+    assert (b["_id"], a_again["_id"]) == ("b", "a")
+    assert "enriched_members" not in a_again
