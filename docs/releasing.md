@@ -118,7 +118,7 @@ helm upgrade moirai-release "$CHART_DIR/helm" \
 
 The chart comes from the release tag. `main` can hold chart changes that are not released, and the OCI chart (`oci://ghcr.io/hlan-net/charts/moirai`) is pushed again by every change to `helm/` on `main`, under the version that `Chart.yaml` holds there. The tag's chart includes its CouchDB dependency (`helm/charts/`), so it installs as it is.
 
-`--rollback-on-failure` (`--atomic` in Helm 3) waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Ten minutes leaves time for the first pull of the API image on the arm64 nodes, which takes minutes; an image that cannot be pulled is stopped by step 5, not by the timeout.
+`--rollback-on-failure` is the flag of Helm 4. **With Helm 3, write `--atomic` in its place**: Helm 3 does not know `--rollback-on-failure` and stops with an error before it upgrades. Either waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Ten minutes leaves time for the first pull of the API image on the arm64 nodes, which takes minutes; an image that cannot be pulled is stopped by step 5, not by the timeout.
 
 ### 7. Verify
 

@@ -199,6 +199,24 @@ def test_a_network_error_cannot_be_told(capsys) -> None:
     assert "Network is unreachable" in capsys.readouterr().out
 
 
+def test_a_malformed_answer_cannot_be_told_and_the_other_image_is_checked(
+    registry: FakeRegistry, capsys
+) -> None:
+    """A platform entry without a digest is not a missing image."""
+    registry.set(
+        "GET",
+        f"/v2/{API}/manifests/1.2.3",
+        200,
+        {"manifests": [{"platform": {"os": "linux", "architecture": "arm64"}}]},
+    )
+
+    assert main(["1.2.3"], fetch=registry) == 2
+
+    out = capsys.readouterr().out
+    assert f"??  ghcr.io/{API}:1.2.3 linux/arm64: unexpected answer" in out
+    assert f"ok  ghcr.io/{UI}:1.2.3 linux/arm64" in out
+
+
 def test_a_missing_image_outweighs_one_that_cannot_be_told(
     registry: FakeRegistry,
 ) -> None:

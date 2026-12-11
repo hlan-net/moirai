@@ -20,7 +20,7 @@ Moirai creates its CouchDB databases and indexes itself at start-up.
 
 ## Prerequisites
 
-- Kubernetes 1.24 or later and Helm 3.
+- Kubernetes 1.24 or later and Helm 3 or 4.
 - A StorageClass for the CouchDB volume (and for the embedding model, when event groups are on).
 - An ingress controller, or set `nginx.ingress.enabled=false` and expose `<release>-nginx` another way.
 - The Prometheus Operator, for the ServiceMonitor that is on by default. Without its CRDs the install fails: set `prometheus.serviceMonitor.enabled=false`.
@@ -173,7 +173,7 @@ helm upgrade moirai oci://ghcr.io/hlan-net/charts/moirai -n moirai -f my-values.
   --rollback-on-failure --timeout 10m
 ```
 
-`--rollback-on-failure` (`--atomic` in Helm 3) waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Before the upgrade, check that the images of the tag can be pulled: [`docs/releasing.md`](../docs/releasing.md) describes the check.
+`--rollback-on-failure` is the flag of Helm 4; with Helm 3, write `--atomic` in its place. Either waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Before the upgrade, check that the images of the tag can be pulled: [`docs/releasing.md`](../docs/releasing.md) describes the check.
 
 Read the upgrade notes of the release in [`CHANGELOG.md`](../CHANGELOG.md) first. With `--reuse-values` a default that changed in the chart (an image tag, a new value) is not picked up: pass it with `--set`. A value the chart no longer has is ignored.
 

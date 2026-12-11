@@ -19,6 +19,7 @@ anonymously, an unexpected answer).
 """
 
 import argparse
+import http.client
 import json
 import sys
 import urllib.error
@@ -221,8 +222,17 @@ def main(argv: list[str] | None = None, fetch: Fetch = _urlopen_fetch) -> int:
             problems, digest = check_image(
                 args.registry, repository, version, args.platform, fetch
             )
-        except (CannotTell, OSError) as error:
+        except (CannotTell, OSError, http.client.HTTPException) as error:
             print(f"??  {image} {args.platform}: {error}")
+            cannot_tell = True
+            continue
+        except (KeyError, TypeError, AttributeError) as error:
+            # An answer that is not shaped like a manifest: the registry did
+            # not say that the image is missing, so this is not a "NO".
+            print(
+                f"??  {image} {args.platform}: unexpected answer from the "
+                f"registry ({type(error).__name__}: {error})"
+            )
             cannot_tell = True
             continue
         if problems:
