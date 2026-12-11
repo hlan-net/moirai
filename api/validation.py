@@ -329,27 +329,6 @@ class EventCreateRequest(BaseModel):
         return v
 
 
-class EventUpdateRequest(BaseModel):
-    """Validation for event updates"""
-
-    title: Optional[str] = Field(None, max_length=300)
-    description: Optional[str] = Field(None, max_length=2000)
-    article_links: Optional[list[str]] = Field(None, max_length=100)
-
-    @field_validator("title", "description")
-    @classmethod
-    def sanitize_text(cls, v: Optional[str]) -> Optional[str]:
-        return _sanitize_optional_text(v)
-
-    @field_validator("article_links")
-    @classmethod
-    def validate_links(cls, v: Optional[list[str]]) -> Optional[list[str]]:
-        if v is None:
-            return v
-        _ensure_valid_url_list(v)
-        return v
-
-
 class TrendCreateRequest(BaseModel):
     """Validation for trend creation"""
 
@@ -361,19 +340,6 @@ class TrendCreateRequest(BaseModel):
     @classmethod
     def sanitize_text(cls, v: str) -> str:
         return _sanitize_text(v)
-
-
-class TrendUpdateRequest(BaseModel):
-    """Validation for trend updates"""
-
-    title: Optional[str] = Field(None, max_length=300)
-    description: Optional[str] = Field(None, max_length=2000)
-    event_ids: Optional[list[str]] = Field(None, max_length=50)
-
-    @field_validator("title", "description")
-    @classmethod
-    def sanitize_text(cls, v: Optional[str]) -> Optional[str]:
-        return _sanitize_optional_text(v)
 
 
 class ConfigUpdateRequest(BaseModel):
@@ -440,41 +406,6 @@ class ShareIssueRequest(BaseModel):
     """Validation for sharing an issue to a social platform."""
 
     platform: SocialPlatform
-
-
-def sanitize_html_content(html: str, max_length: int = 10000) -> str:
-    """
-    Sanitize HTML content from RSS feeds
-    Allows safe HTML tags but removes scripts and dangerous attributes
-    """
-    if not html:
-        return ""
-
-    # Truncate if too long
-    html = html[:max_length]
-
-    # Allow only safe tags and attributes
-    allowed_tags = [
-        "p",
-        "br",
-        "strong",
-        "em",
-        "u",
-        "a",
-        "ul",
-        "ol",
-        "li",
-        "blockquote",
-        "code",
-        "pre",
-    ]
-    allowed_attrs = {"a": ["href", "title"]}
-
-    cleaned = bleach.clean(
-        html, tags=allowed_tags, attributes=allowed_attrs, strip=True
-    )
-
-    return cleaned
 
 
 # --- Model catalog (admin UI) ---

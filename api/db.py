@@ -386,16 +386,6 @@ def create_user(user_doc):
     return False, "Database error"
 
 
-def update_user(user_id, updates):
-    """Update user document."""
-    user = fetch_from_couchdb("users", user_id)
-    if not user:
-        return False, "User not found"
-
-    user.update(updates)
-    return update_couchdb_doc("users", user_id, user)
-
-
 def query_view_keys(
     db_name: str, design_doc: str, view_name: str, keys: list
 ) -> list[dict] | None:
