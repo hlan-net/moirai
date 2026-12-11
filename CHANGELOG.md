@@ -11,6 +11,7 @@ The tool `publish_to_bluesky` was defined but the MCP server never loaded its mo
 
 **Upgrade notes**
 - An agent whose logic calls `publish_to_bluesky` now posts for real. Set `require_approval: true` on such an agent to review each post first.
+- The chat of an admin (the side panel of the Stream page) gives the model every MCP tool with the admin's rights, so the model can now call `publish_to_bluesky` during a conversation. The approval gate does not cover the chat: the post goes out without a confirmation. This is accepted (owner, 2026-12-11).
 - A post that fails is not tried again by itself: the answer may have been lost after the post was published. Check the account before posting the Issue again.
 
 ### Deploy: an image that cannot be pulled no longer stops the worker and the scheduler (#480)
