@@ -6,6 +6,12 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Bluesky: the account that posts go out under is shown, and an admin can test its sign-in (#483)
+The deployment's Bluesky account stays in the Secret (`BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`, Helm `bluesky.existingSecret`), the only place the password is kept (owner, 2026-12-11); nothing is stored in CouchDB. `GET /api/auth/config` names the handle as `bluesky_handle` to a signed-in caller, empty when sharing is off, so whoever shares can see the account it goes out under; an anonymous caller, who can reach the route when public reading is on, is not told it. A new admin route, `POST /api/bluesky/account/test` (experimental), signs in with those credentials and answers with the account as Bluesky sees it: handle, display name, avatar and DID. Without credentials it answers 400, and when the sign-in fails 502, without the password or the error's text, which could quote the request. It is limited to 3 calls a minute and 20 an hour, one sign-in each. Settings > System Settings has a Bluesky section for admins: the handle and a "Test sign-in" button, or a line saying sharing is off and which variables turn it on.
+
+**Upgrade notes**
+- Nothing to do. Naming the account in the share dialog of the Stream page comes with that dialog (#471, #474).
+
 ### MCP: `publish_to_bluesky` is served, for admins (#475)
 The tool `publish_to_bluesky` was defined but the MCP server never loaded its module, so no client or agent could call it. It is now served, as an experimental tool. An MCP caller who is not an admin is refused (`PERMISSION_DENIED`) and nothing is posted. An agent running inside the server has no caller and may call it: the model writes the post from the Issue and its articles, and it goes out at once, in public, from the deployment's Bluesky account (`BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`), with nobody reviewing the text. The tool is in the approval gate's list of destructive tools, so an agent whose config has `require_approval: true` waits for a human's decision before it posts (when the server has Redis). Without credentials the tool answers with a validation error.
 

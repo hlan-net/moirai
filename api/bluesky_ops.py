@@ -103,6 +103,29 @@ def post_to_bluesky(handle: str, app_password: str, text: str) -> str:
     return response.uri
 
 
+def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
+    """Sign in as the deployment's account and say who Bluesky says it is (#483).
+
+    Returns the handle, display name, avatar URL and DID of the profile. A
+    server that does not serve the Bluesky profile still lets the sign-in
+    through; the configured handle is then all there is. Raises on a failed
+    sign-in; the caller must not pass the exception's text on, as it may
+    quote the request.
+    """
+    from atproto import Client
+
+    client = Client()
+    profile = client.login(handle, app_password)
+    if profile is None:
+        return {"handle": handle, "display_name": None, "avatar": None, "did": None}
+    return {
+        "handle": profile.handle,
+        "display_name": profile.display_name or None,
+        "avatar": profile.avatar or None,
+        "did": profile.did,
+    }
+
+
 def bluesky_uri_to_url(uri: str, handle: str) -> Optional[str]:
     """Convert an atproto URI (at://did:.../rkey) to a Bluesky web URL."""
     try:

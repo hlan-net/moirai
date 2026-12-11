@@ -1548,3 +1548,53 @@ def search_issues_endpoint():
         )
 
     return jsonify({"total": len(results), "query": query, "results": results})
+
+
+# --- Bluesky account (#483) ---
+# One sign-in against Bluesky per call: few are needed, and Bluesky limits
+# sign-ins per account, so the rate is kept below that of the share route.
+BLUESKY_ACCOUNT_TEST_RATE_LIMIT = "3/minute;20/hour"
+
+
+@api_blueprint.route("/bluesky/account/test", methods=["POST"])
+@admin_required
+@limiter.limit(BLUESKY_ACCOUNT_TEST_RATE_LIMIT)
+def test_bluesky_account():
+    """Sign in with the deployment's Bluesky credentials and show the account.
+
+    The credentials come from the environment (the Secret) only; nothing is
+    stored or taken from the request. The answer names the account as
+    Bluesky sees it, never the app password, and a failed sign-in answers
+    without the exception's text, which may quote the request.
+    """
+    from .bluesky_ops import bluesky_account
+
+    handle, app_password = bluesky_credentials()
+    if not handle or not app_password:
+        return (
+            jsonify(
+                {
+                    "error": "Bluesky credentials not configured: set BLUESKY_HANDLE "
+                    "and BLUESKY_APP_PASSWORD"
+                }
+            ),
+            400,
+        )
+
+    try:
+        account = bluesky_account(handle, app_password)
+    except Exception as exc:
+        # The type only: the message of an atproto error can carry the request.
+        logger.error("Bluesky sign-in test failed: %s", type(exc).__name__)
+        return (
+            jsonify(
+                {
+                    "error": "Bluesky sign-in failed: check the handle and the app "
+                    "password in the deployment's Secret",
+                    "handle": handle,
+                }
+            ),
+            502,
+        )
+
+    return jsonify({"status": "ok", **account})

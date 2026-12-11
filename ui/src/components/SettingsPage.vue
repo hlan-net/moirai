@@ -6,9 +6,12 @@ import { useTheme, type Theme } from '../composables/useTheme'
 import { authFetch } from '../utils/authFetch'
 import ModelCatalogEditor from './ModelCatalogEditor.vue'
 import FeedManager from './FeedManager.vue'
+import BlueskyAccount from './BlueskyAccount.vue'
 
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
+// The Bluesky section tests the deployment's account, an admin's business (#483).
+const isAdmin = computed(() => authStore.user?.role === 'admin')
 
 const uiVersion =
   __APP_BUILD__ !== 'dev'
@@ -870,6 +873,8 @@ onMounted(() => {
       </div>
 
       <ModelCatalogEditor />
+
+      <BlueskyAccount v-if="isAdmin" />
 
       <div class="settings-section">
         <h2>
