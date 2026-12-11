@@ -6,6 +6,12 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### The post of a shared Issue is written from its articles (#473)
+An Issue shared to Bluesky (`POST /api/issues/<id>/share`, and the code of the tool `publish_to_bluesky`) was meant to give the model the titles of the Issue's articles. It gave none: an Issue names its articles by their links, the lookup asked for documents by `_id`, which is a hash, and the prompt always said "(no linked articles)". Both now use one function, `articles_of_issue()` in `api/article_ops.py`, which asks by link, for members of type `article` only, at most ten.
+
+**Upgrade notes**
+- A new index on `articles.link` (`link-index`) is created at start-up; CouchDB builds it once.
+
 ### Stream: a ring on an Event's flag when it is reported in several languages (#469)
 The numbered flag of an automatic Event says how many publishers report it. It now also shows when the story has crossed a language border: an Event whose articles are in two or more languages has a ring around the flag, and the popover and the side column name the number of languages. The number on the flag is still the publisher count.
 

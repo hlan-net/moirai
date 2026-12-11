@@ -12,7 +12,8 @@ from api.bluesky_ops import (
     generate_bluesky_post_text,
     post_to_bluesky,
 )
-from api.db import fetch_from_couchdb, query_couchdb, update_couchdb_doc_safe
+from api.article_ops import articles_of_issue
+from api.db import fetch_from_couchdb, update_couchdb_doc_safe
 from api.llm.catalog import PURPOSE_SOCIAL_EXPORT
 from api.llm.catalog import resolve_llm_config
 from mcp_service.core import mcp
@@ -49,19 +50,8 @@ def publish_to_bluesky(issue_id: str) -> dict:
             "Bluesky credentials not configured (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD)."
         ).to_dict()
 
-    # Fetch linked articles in a single bulk query
-    members = issue.get("members") or []
-    article_ids = [
-        m.get("id") if isinstance(m, dict) else m
-        for m in members[:10]
-        if (m.get("id") if isinstance(m, dict) else m)
-    ]
-    articles = (
-        query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
-    )
-
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    post_text = generate_bluesky_post_text(issue, articles, llm_config)
+    post_text = generate_bluesky_post_text(issue, articles_of_issue(issue), llm_config)
 
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)

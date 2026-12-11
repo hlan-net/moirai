@@ -75,6 +75,8 @@ def create_articles_indexes() -> int:
 
     indexes = [
         {"index": {"fields": ["published"]}, "name": "idx_published", "type": "json"},
+        # The articles of an Issue, which names them by their links (#473).
+        {"index": {"fields": ["link"]}, "name": "idx_link", "type": "json"},
         {
             "index": {"fields": ["feed_url", "published"]},
             "name": "idx_feed_url_published",
