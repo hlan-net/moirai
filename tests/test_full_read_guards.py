@@ -153,7 +153,9 @@ def test_fetch_from_couchdb_still_reads_single_articles():
     assert req.call_args.args[1] == "http://couch/articles/a1"
 
 
-@pytest.mark.parametrize("doc_id", ["_all_docs", "_security", "_changes", "a/b", ".."])
+@pytest.mark.parametrize(
+    "doc_id", ["_all_docs", "_security", "_changes", "a/b", "..", "."]
+)
 def test_fetch_from_couchdb_refuses_an_id_that_is_not_a_document(doc_id):
     from werkzeug.exceptions import BadRequest
 

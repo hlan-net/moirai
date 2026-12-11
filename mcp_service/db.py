@@ -62,9 +62,15 @@ def doc_path(doc_id) -> str | None:
     URL as it is, ``../users/<id>`` read another database, ``_all_docs`` an
     endpoint and ``_design/validation`` a design document. The id is
     therefore quoted whole, and an empty one or one that starts with ``_``
-    (reserved by CouchDB) is refused.
+    (reserved by CouchDB) is refused. So are ``.`` and ``..``: quoting leaves
+    them as they are, and as a path segment of their own an HTTP stack may
+    resolve them to the database or to the server's root.
     """
-    if not isinstance(doc_id, str) or not doc_id or doc_id.startswith("_"):
+    if (
+        not isinstance(doc_id, str)
+        or doc_id in ("", ".", "..")
+        or doc_id.startswith("_")
+    ):
         return None
     return "/" + urllib.parse.quote(doc_id, safe="")
 

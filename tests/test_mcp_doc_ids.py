@@ -16,7 +16,7 @@ import pytest  # noqa: E402
 from mcp_service import db  # noqa: E402
 from mcp_service.tools import annotations, feeds, issues  # noqa: E402
 
-BAD_IDS = ["", "_all_docs", "_design/validation", "_local/x", None, 7]
+BAD_IDS = ["", ".", "..", "_all_docs", "_design/validation", "_local/x", None, 7]
 
 
 def _found(doc: dict) -> MagicMock:
@@ -47,6 +47,16 @@ def test_an_id_cannot_leave_its_database() -> None:
     )
 
 
+@pytest.mark.parametrize("doc_id", [".", ".."])
+def test_a_dot_segment_is_not_a_path(doc_id) -> None:
+    assert db.doc_path(doc_id) is None
+
+
+def test_dots_within_an_id_stay_in_one_segment() -> None:
+    assert db.doc_path("../x") == "/..%2Fx"
+    assert db.doc_path("a.b") == "/a.b"
+
+
 def test_an_ordinary_id_is_read_updated_and_deleted_as_before() -> None:
     doc = {"_id": "abc-123", "_rev": "1-x"}
     with (
@@ -68,6 +78,8 @@ def test_the_tools_answer_not_found_for_a_design_document() -> None:
             issues._read_issue_internal("_all_docs"),
             issues._delete_issue_internal("_design/members"),
             annotations.reannotate_article("_design/stats"),
+            feeds.delete_feed(".."),
+            issues._read_issue_internal("."),
         ]
     request.assert_not_called()
     assert [r["error_code"] for r in results] == [
@@ -75,4 +87,6 @@ def test_the_tools_answer_not_found_for_a_design_document() -> None:
         "ISSUE_NOT_FOUND",
         "ISSUE_NOT_FOUND",
         "ARTICLE_NOT_FOUND",
+        "FEED_NOT_FOUND",
+        "ISSUE_NOT_FOUND",
     ]
