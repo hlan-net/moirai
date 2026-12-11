@@ -60,7 +60,9 @@ VERSIONS = (
 CUTOFF = "2026-12-20T00:00:00Z"
 
 
-def _kept(keep: int = 5, versions: list | None = None) -> list[dict]:
+def _kept(
+    keep: int = 5, versions: list | None = None, cutoff: str = CUTOFF
+) -> list[dict]:
     return json.loads(
         _jq(
             "ghcr-kept-roots.jq",
@@ -68,6 +70,9 @@ def _kept(keep: int = 5, versions: list | None = None) -> list[dict]:
             "--argjson",
             "keep",
             str(keep),
+            "--arg",
+            "cutoff",
+            cutoff,
         )
     )
 
@@ -134,6 +139,43 @@ def test_the_latest_of_each_major_is_kept_after_a_new_major_is_released():
         "release",  # 0.13.1, the last 0.x
         "one-zero-one",
     }
+
+
+def test_the_previous_release_stays_while_the_latest_is_younger_than_a_day():
+    """A release built today has not been deployed yet: production still
+    pulls the one before it."""
+    versions = (
+        _image(10, "older", ["0.12.1"], 1)
+        + _image(20, "previous", ["0.13.1"], 2)
+        + _image(30, "today", ["0.14.0", "0.14", "0", "latest"], 11)
+    )
+
+    young = _kept(keep=0, versions=versions, cutoff="2026-12-10T12:00:00Z")
+    assert _names(young) == {"previous", "today"}
+
+    a_day_later = _kept(keep=0, versions=versions, cutoff="2026-12-11T12:00:00Z")
+    assert _names(a_day_later) == {"today"}
+
+
+def test_versions_without_tags_or_metadata_are_not_releases():
+    versions = [
+        {"id": 1, "name": "sha256:a", "created_at": "2026-12-01T00:00:00Z"},
+        {
+            "id": 2,
+            "name": "sha256:b",
+            "created_at": "2026-12-01T00:00:00Z",
+            "metadata": {},
+        },
+        {
+            "id": 3,
+            "name": "sha256:c",
+            "created_at": "2026-12-01T00:00:00Z",
+            "metadata": {"container": {"tags": None}},
+        },
+    ]
+
+    assert _kept(versions=versions) == []
+    assert _kept(versions=[]) == []
 
 
 def test_latest_is_by_version_number_not_by_date():
