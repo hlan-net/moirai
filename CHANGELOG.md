@@ -4,9 +4,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## [Unreleased / In Development]
+## [v0.13.2] — 2026-12-11
 
-For a maintenance release from the `release/0.13` branch. It carries the deploy hardening of #481 from `main`; the work for 1.0 that is on `main` is not in it.
+A maintenance release from the `release/0.13` branch, cut from v0.13.1. It carries the deploy hardening of #481 from `main` (the chart, the release procedure and a script that checks a release's images); the application is the same as in 0.13.1, and the work for 1.0 that is on `main` is not in it. Nothing changes for callers.
 
 ### Deploy: an image that cannot be pulled no longer stops the worker and the scheduler (#480, backport of #481)
 The deploy of 0.13.1 failed because its arm64 images were missing from GHCR (#478). The worker, which used `Recreate` with event groups on, was down for nine minutes because its old pod was deleted before the new one could start. The scheduler did not run for forty minutes, also after the rollback, because the job created during the upgrade never left `ErrImagePull` and the CronJob's `concurrencyPolicy: Forbid` held back every later run. The scheduler's job now has a deadline, `scheduler.activeDeadlineSeconds` (480 s), after which a run that cannot pull its image or hangs is stopped and its job fails; a run that has not started 5 minutes after its time is skipped (`startingDeadlineSeconds: 300`), and a failed run is retried once (`backoffLimit: 1`). The worker rolls: the new pod starts before the old one stops (`worker.strategy`, `RollingUpdate` by default, with `Recreate` for a model volume that two pods cannot mount). `scripts/check_release_images.py X.Y.Z` checks, anonymously and with the standard library only, that both images of a tag can be pulled for linux/arm64, down to the platform manifest and its layers, and `docs/releasing.md` runs it before the deploy. The documented deploy takes the chart from the release tag and runs `helm upgrade` with `--rollback-on-failure --timeout 10m`.
