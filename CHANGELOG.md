@@ -6,6 +6,23 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Fixes from a review of the code for technical debt (2026-12-11)
+Found by reading the code, not reported from use. Each is a commit of its own on `chore/tech-debt-20261211`.
+
+- **MCP: an id given to a tool cannot leave the tool's database.** The id of `read_issue`, `update_issue`, `delete_issue`, `delete_feed`, `update_feed_category`, `reannotate_article`, `delete_user` and `update_user_role` went into the CouchDB URL as the client or the model wrote it. For any signed-in MCP caller, `../users/<id>` in place of an Issue id answered with a user document, password hash included, and `_design/validation` in place of a feed id deleted the design document. The id is now quoted whole, and an empty one or one that starts with `_` is answered as not found.
+- **REST: a document id may not start with an underscore.** `_all_docs`, `_security` and `_changes` passed as a document id and were answered with the endpoint of the database (a 500 on `DELETE /api/feeds/_all_docs`). Now a 400.
+- **Sign-in input must be strings.** An object in place of the email in `POST /api/auth/login` went into the Mango selector as an operator and matched any user; a body that was not an object was a 500. Login answers 401 and registration 400. The admin's Basic credentials are compared in constant time.
+- **`GET /api/feeds` no longer lists CouchDB's design documents** (`_design/validation` with the source of its function, `_design/health`); the UI had been filtering them out. When CouchDB does not answer, the route says 503 instead of `null`, and the stream goes out without feed titles instead of failing.
+- **`POST /api/issues` answers with the id of the Issue** in `issue_id`. It was CouchDB's whole answer (`{ok, id, rev}`).
+- **A request body that is not a JSON object is a 400**, not a 500, on `POST /api/issues`, `PUT /api/config`, `PUT /api/feeds/<id>`, `POST /api/chat`, the chat history routes and `PUT /api/auth/me/settings`.
+- **Cleanup: an Event older than a year whose delete fails keeps its articles** for that run, as an automatic Event already did.
+- **The age of a feed entry is measured in UTC.** It was compared with the local clock, which matters only where the process does not run in UTC (local development). `add_user` records `created_at` in UTC like the other writers of a user.
+- Removed, because nothing referred to them: the scratch script `test` at the repository root, `EventUpdateRequest`, `TrendUpdateRequest` and `sanitize_html_content` in `api/validation.py`, `update_user` in `api/db.py`, `fetch_url` in `api/routes.py`.
+
+**Upgrade notes**
+- A client that read `issue_id.id` from the answer of `POST /api/issues` must read `issue_id`.
+- A client of `GET /api/feeds` that relied on the design documents being in the list no longer gets them.
+
 ### The post of a shared Issue is written from its newest articles (#482)
 `articles_of_issue()` looked up the first ten article members of an Issue. Members are appended over time and articles expire after `ARTICLE_EXPIRATION_DAYS`, so an Issue older than that got the titles of articles that were gone, and its post was written from the title and description alone ("(no linked articles)"), although it had newer articles. The links are now walked from the newest member until ten articles are found, and returned in the order of the members. A share asks for at most thirty links (`LOOKUPS_PER_ARTICLE` times the limit), so an Issue with hundreds of expired members stays cheap; a link that appears more than once is asked for once. This applies to `POST /api/issues/<id>/share` and to `publish_to_bluesky`.
 
