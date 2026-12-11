@@ -23,6 +23,8 @@ os.environ.setdefault(
 
 from flask import g  # noqa: E402
 
+from api.bluesky_ops import IssuePostProposal  # noqa: E402
+
 FOREIGN = "33333333-3333-4333-8333-333333333333"
 PAYLOAD = {
     "title": "Storm",
@@ -130,7 +132,10 @@ def _share(app, monkeypatch, handle: str, password: str):
             return_value={"_id": "i1", "userspace": FOREIGN, "members": []},
         ),
         patch("api.routes.resolve_llm_config", return_value={}),
-        patch("api.routes.generate_bluesky_post_text", return_value="Storm"),
+        patch(
+            "api.routes.propose_issue_post_text",
+            return_value=IssuePostProposal("Storm", True),
+        ),
         patch("api.routes.post_to_bluesky", return_value="at://did/post/1") as post,
         patch("api.routes.update_couchdb_doc_safe"),
     ):

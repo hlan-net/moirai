@@ -8,10 +8,12 @@ from the deployment's account (#475).
 import logging
 
 from api.bluesky_ops import (
+    BLUESKY_MAX_CHARS,
     bluesky_credentials,
     bluesky_uri_to_url,
-    generate_bluesky_post_text,
+    existing_bluesky_post,
     post_to_bluesky,
+    propose_issue_post_text,
 )
 from api.article_ops import articles_of_issue
 from api.db import fetch_from_couchdb, update_couchdb_doc_safe
@@ -44,12 +46,20 @@ def publish_to_bluesky(issue_id: str) -> dict:
     not the caller's. The post's URI is recorded in the Issue's
     ``social_posts.bluesky``.
 
+    An Issue is posted once: one whose ``social_posts.bluesky`` is set is
+    refused, and nothing is written or posted. When the model fails or
+    answers with nothing, nothing is posted either: the Issue's title and
+    description are never published in place of the model's text.
+
     Args:
         issue_id: The ``_id`` of the Issue to share.
 
     Returns:
         Standardized MCPResponse as dict: the post's URL and URI on success; a
-        validation error when the account is not configured.
+        validation error when the account is not configured, or when the Issue
+        was already shared (the message names that post, and ``data`` carries
+        its ``post_url`` and ``post_uri``); a non-retryable error when the
+        model could not write the post or the post failed.
     """
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
@@ -61,8 +71,37 @@ def publish_to_bluesky(issue_id: str) -> dict:
             "Bluesky credentials not configured (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD)."
         ).to_dict()
 
+    posted = existing_bluesky_post(issue)
+    if posted:
+        # Once only (#494): a second post would leave the first one public
+        # and unknown to Moirai. No override has been decided.
+        posted_url = bluesky_uri_to_url(posted, bluesky_handle) or posted
+        refusal = validation_error(
+            f"This Issue was already shared to Bluesky: {posted_url}. "
+            "It is not posted again."
+        )
+        refusal.data = {
+            "post_url": posted_url,
+            "post_uri": posted,
+            "issue_id": issue_id,
+        }
+        return refusal.to_dict()
+
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    post_text = generate_bluesky_post_text(issue, articles_of_issue(issue), llm_config)
+    proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+    if not proposal.generated:
+        logger.error("The model could not write the post of issue %s", issue_id)
+        # Not retryable by itself (#495), as a failed post (#486): the agent
+        # runtime would repeat the call without a new approval. Nothing was
+        # posted; the title and description are not published in its place.
+        return error(
+            MCPErrorCode.INTERNAL_ERROR,
+            "The model could not write the post (it failed or answered with "
+            "nothing). Nothing was posted.",
+            retryable=False,
+            next_action=NextAction.ESCALATE,
+        ).to_dict()
+    post_text = proposal.text[:BLUESKY_MAX_CHARS]
 
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
