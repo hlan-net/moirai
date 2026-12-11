@@ -52,7 +52,7 @@ def _feed_with_item_published(pub_date: datetime) -> str:
     """
 
 
-@pytest.fixture()
+@pytest.fixture
 def local_time_ahead_of_utc(monkeypatch):
     """A machine whose local time is 14 hours ahead of UTC."""
     monkeypatch.setenv("TZ", "Pacific/Kiritimati")
