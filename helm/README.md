@@ -175,7 +175,16 @@ helm upgrade moirai oci://ghcr.io/hlan-net/charts/moirai -n moirai -f my-values.
 
 `--rollback-on-failure` is the flag of Helm 4; with Helm 3, write `--atomic` in its place. Either waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Before the upgrade, check that the images of the tag can be pulled: [`docs/releasing.md`](../docs/releasing.md) describes the check.
 
-Read the upgrade notes of the release in [`CHANGELOG.md`](../CHANGELOG.md) first. With `--reuse-values` a default that changed in the chart (an image tag, a new value) is not picked up: pass it with `--set`. A value the chart no longer has is ignored.
+Read the upgrade notes of the release in [`CHANGELOG.md`](../CHANGELOG.md) first.
+
+With `--reuse-values` Helm renders the new templates with the values of the previous release: the `values.yaml` of the chart that was installed, plus every `--set` and `-f` given then. The new chart's `values.yaml` is not read. So:
+
+- What was set before is kept, including the image tags: pass the new ones with `--set`.
+- A default that changed in `values.yaml` is not picked up; the old default stays. Pass the new one with `--set` if it is wanted.
+- A value added to the chart since the installed release does not exist in the stored values. The templates give each such value its default themselves (#504); pass it with `--set` only to choose something else (for example `bluesky.existingSecret` when upgrading from 0.13). `tests/test_helm_chart.py` renders the templates with the values of v0.13.1 to check this.
+- A value the chart's own templates no longer read is ignored. Anything under `couchdb:` is passed to the CouchDB subchart as it is, though: `couchdb.couchdbConfig.databaseConfig`, removed in 1.0 (#450), stays in the values of a 0.13 release and is still written to CouchDB's `local.ini` as a `[databaseConfig]` section. That is harmless, as CouchDB ignores the section (0.13 has it already); `--reset-then-reuse-values` leaves it out.
+
+`--reset-then-reuse-values` (Helm 3.14 and later) keeps what was set before but reads the new chart's `values.yaml`, so new and changed defaults are picked up as well.
 
 Start-up brings the stored data up to date (for example renamed Issue fields); no separate migration step exists.
 

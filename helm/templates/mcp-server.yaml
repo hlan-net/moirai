@@ -11,7 +11,8 @@ metadata:
     {{- . | nindent 4 }}
   {{- end }}
 spec:
-  replicas: {{ .Values.mcpServer.replicaCount }}
+  {{- /* Values stored by a 0.13 release lack it (#504); dig keeps an explicit 0. */}}
+  replicas: {{ dig "replicaCount" 1 .Values.mcpServer }}
   selector:
     matchLabels:
       {{- include "moirai.selectorLabels" . | nindent 6 }}
