@@ -77,8 +77,10 @@ def fetch_from_couchdb(db_name, doc_id=None):
     if db_name not in ALLOWED_DBS:
         abort(400, description=ERROR_INVALID_DB_NAME)
 
-    # Validate doc_id format if provided
-    if doc_id and not re.match(r"^[A-Za-z0-9\-_]+$", doc_id):
+    # Validate doc_id format if provided. A leading underscore is CouchDB's
+    # own: `_all_docs`, `_security` and `_changes` are endpoints of the
+    # database, not documents, and must not be read as one.
+    if doc_id and not re.match(r"^[A-Za-z0-9\-][A-Za-z0-9\-_]*$", doc_id):
         abort(400, description="Invalid document id.")
 
     if not doc_id and db_name in NO_FULL_READ_DBS:

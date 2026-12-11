@@ -153,6 +153,16 @@ def test_fetch_from_couchdb_still_reads_single_articles():
     assert req.call_args.args[1] == "http://couch/articles/a1"
 
 
+@pytest.mark.parametrize("doc_id", ["_all_docs", "_security", "_changes", "a/b", ".."])
+def test_fetch_from_couchdb_refuses_an_id_that_is_not_a_document(doc_id):
+    from werkzeug.exceptions import BadRequest
+
+    with patch("api.db._request") as request:
+        with pytest.raises(BadRequest):
+            db.fetch_from_couchdb("feeds", doc_id)
+    request.assert_not_called()
+
+
 def test_fetch_from_couchdb_list_leaves_design_documents_out():
     rows = {
         "rows": [
