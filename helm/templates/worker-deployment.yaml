@@ -10,14 +10,37 @@ metadata:
     {{- . | nindent 4 }}
   {{- end }}
 spec:
-  # Only one enrichment worker may run at a time to avoid duplicate processing
-  # of the CouchDB changes feed.
+  # One replica: each changes-feed listener keeps one position in CouchDB
+  # (config/*_last_seq), and a second worker would process every change twice.
   replicas: 1
-  {{- if .Values.eventGroups.enabled }}
-  # The old pod must let go of the model volume before the new one starts.
-  strategy:
-    type: Recreate
+  # The worker has no readiness probe, so a new pod would count as available the
+  # moment its container starts. It must run this long first: a worker that
+  # crashes at start (bad settings, no database) then does not replace a working
+  # one. A crash later than this is not caught.
+  minReadySeconds: 30
+  # A rollout starts the new pod before it stops the old one, so a release whose
+  # image cannot be pulled, or whose worker does not stay up, leaves the old
+  # worker running (#480). They overlap for about half a minute; what both
+  # process in that time is done twice, which the listeners tolerate (an article
+  # already stored or annotated is skipped, grouping is under a lock). The model volume
+  # (eventGroups.persistence) then has two pods for a moment, which works when both
+  # can mount it: an NFS or ReadWriteMany volume, or a local-path volume that pins
+  # the new pod to its node. Recreate stops the old pod first; it is needed when a
+  # second pod cannot mount the volume, e.g. a ReadWriteOnce block volume that only
+  # one node can attach.
+  {{- $strategy := .Values.worker.strategy | default "RollingUpdate" }}
+  {{- if not (has $strategy (list "RollingUpdate" "Recreate")) }}
+  {{- fail "worker.strategy must be RollingUpdate or Recreate" }}
   {{- end }}
+  strategy:
+    {{- if eq $strategy "Recreate" }}
+    type: Recreate
+    {{- else }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+    {{- end }}
   selector:
     matchLabels:
       {{- include "moirai.selectorLabels" . | nindent 6 }}

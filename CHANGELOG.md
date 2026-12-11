@@ -4,6 +4,21 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## [Unreleased / In Development]
+
+For a maintenance release from the `release/0.13` branch. It carries the deploy hardening of #481 from `main`; the work for 1.0 that is on `main` is not in it.
+
+### Deploy: an image that cannot be pulled no longer stops the worker and the scheduler (#480, backport of #481)
+The deploy of 0.13.1 failed because its arm64 images were missing from GHCR (#478). The worker, which used `Recreate` with event groups on, was down for nine minutes because its old pod was deleted before the new one could start. The scheduler did not run for forty minutes, also after the rollback, because the job created during the upgrade never left `ErrImagePull` and the CronJob's `concurrencyPolicy: Forbid` held back every later run. The scheduler's job now has a deadline, `scheduler.activeDeadlineSeconds` (480 s), after which a run that cannot pull its image or hangs is stopped and its job fails; a run that has not started 5 minutes after its time is skipped (`startingDeadlineSeconds: 300`), and a failed run is retried once (`backoffLimit: 1`). The worker rolls: the new pod starts before the old one stops (`worker.strategy`, `RollingUpdate` by default, with `Recreate` for a model volume that two pods cannot mount). `scripts/check_release_images.py X.Y.Z` checks, anonymously and with the standard library only, that both images of a tag can be pulled for linux/arm64, down to the platform manifest and its layers, and `docs/releasing.md` runs it before the deploy. The documented deploy takes the chart from the release tag and runs `helm upgrade` with `--rollback-on-failure --timeout 10m`.
+
+**Upgrade notes**
+- A scheduler job started before this upgrade has no deadline. If one is stuck, delete it (`kubectl delete job <name>`).
+- The worker's new pod must stay up for 30 seconds (`minReadySeconds`) before the old one is stopped. A worker that fails later than that is not caught by the rollout; the verification in `docs/releasing.md` checks it.
+- With event groups on, the worker now briefly runs a second pod, which requests 1 Gi of memory, beside the old one. Both mount the model volume, which works with an NFS, ReadWriteMany or `local-path` volume. With a volume that a second node cannot attach, set `worker.strategy=Recreate`.
+- An upgrade with `--reuse-values` gets both new defaults from the template.
+
+---
+
 ## [v0.13.1] — 2026-12-07
 
 A maintenance release from the `release/0.13` branch, cut from v0.13.0. It carries dependency updates only; the work for 1.0 that is on `main` (the removal of the userspace, #438, and what followed) is not in it. Nothing changes for callers, and there are no upgrade steps.

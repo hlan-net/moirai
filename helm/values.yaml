@@ -52,6 +52,12 @@ ui:
 
 # Enrichment worker (consumes the CouchDB changes feed). Single replica only.
 worker:
+  # -- How a new worker pod replaces the old one. RollingUpdate starts the new pod
+  # first, so the old one keeps working if the new image cannot be pulled (#480).
+  # Recreate stops the old pod first: use it when the event groups' model volume
+  # cannot be mounted by two pods at once (a ReadWriteOnce volume on network block
+  # storage that a second node cannot attach). An NFS volume can be mounted by both.
+  strategy: RollingUpdate
   resources:
     requests:
       cpu: 100m
@@ -148,6 +154,11 @@ scheduler:
   schedule: "*/10 * * * *"
   # -- Maximum concurrent feed fetches per scheduler run (SCHEDULER_MAX_WORKERS)
   maxWorkers: 4
+  # -- Longest time, in seconds, a scheduler run may take from the start of its job.
+  # A run that cannot pull its image or hangs is then stopped, so that it does not
+  # hold back the next runs (concurrencyPolicy Forbid, #480). A run takes 1–3
+  # minutes. Keep it shorter than the interval of `schedule`.
+  activeDeadlineSeconds: 480
   resources:
     requests:
       cpu: 100m

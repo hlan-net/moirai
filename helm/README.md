@@ -26,9 +26,12 @@ Pin to a release version:
 ```bash
 helm upgrade moirai . \
   -n moirai \
-  --set api.image.tag=0.6.1 \
-  --set ui.image.tag=0.6.1
+  --set api.image.tag=0.13.2 \
+  --set ui.image.tag=0.13.2 \
+  --rollback-on-failure --timeout 10m
 ```
+
+`--rollback-on-failure` is the flag of Helm 4; with Helm 3, write `--atomic` in its place. Either waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Before the upgrade, check that the images of the tag can be pulled: [`docs/releasing.md`](../docs/releasing.md) describes the check.
 
 ## Configuration
 
@@ -39,6 +42,8 @@ See `values.yaml` for all available options:
 - **Environment:** `environment` (development/production)
 - **Resources:** CPU/memory requests and limits per service
 - **Probes:** Readiness and liveness probe settings
+- **Scheduler deadline:** `scheduler.activeDeadlineSeconds` (480): a run that has not finished by then is stopped, so a run that cannot pull its image or hangs does not hold back the next ones (`concurrencyPolicy: Forbid`). Keep it shorter than the interval of `scheduler.schedule`.
+- **Worker rollout:** `worker.strategy` (`RollingUpdate`) starts a new worker pod before the old one stops, so the old worker keeps running when the new image cannot be pulled. `Recreate` stops the old pod first: use it when the event groups' model volume cannot be mounted by two pods at once, such as a ReadWriteOnce volume on block storage that only one node can attach. An NFS volume, a ReadWriteMany volume or a `local-path` volume (which keeps the new pod on its node) works with `RollingUpdate`.
 
 ### AISA (in-cluster inference proxy)
 
