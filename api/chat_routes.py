@@ -1088,7 +1088,9 @@ def export_chat_session(session_id):
     llm_endpoint = session.get("llm_endpoint", "Unknown")
 
     markdown_content = f"# {title}\n\n"
-    markdown_content += f"Exported: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+    markdown_content += (
+        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+    )
     markdown_content += f"Provider: {llm_endpoint}\n"
     markdown_content += f"Model: {model}\n\n"
     markdown_content += (
