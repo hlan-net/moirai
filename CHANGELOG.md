@@ -24,6 +24,7 @@ Found by reading the code, not reported from use. Each is a commit of its own on
 - The `app_info` metric of the API carries the version of the build; it said `1.0.0` whatever ran.
 - **The legacy `POST /mcp/events` and `POST /mcp/trends` answer the id of the Issue when the same content is sent again** (200 instead of 201). The id is a hash of the content, so the repeat was a conflict in CouchDB and a 500.
 - The `Exported:` line of a chat export is in UTC and says so; it was the server's local time without a zone. The scheduler logs a warning when it cannot read `iteration_interval` instead of silently using the default.
+- MCP: `delete_user` and `update_user_role` answer `RESOURCE_NOT_FOUND` for a user that does not exist; it was an internal error.
 - Removed, because nothing referred to them: the scratch script `test` at the repository root, `EventUpdateRequest`, `TrendUpdateRequest` and `sanitize_html_content` in `api/validation.py`, `update_user` in `api/db.py`, `fetch_url` in `api/routes.py`.
 
 **Upgrade notes**
