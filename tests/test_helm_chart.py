@@ -152,6 +152,9 @@ def test_the_worker_starts_the_new_pod_first(args: list[str]) -> None:
     worker = _worker(_render(*args))
 
     assert worker["spec"]["strategy"] == ROLLING
+    # Without a readiness probe the new pod is "available" at once; it must
+    # stay up for a while before the old one is stopped.
+    assert worker["spec"]["minReadySeconds"] == 30
 
 
 def test_the_worker_can_be_recreated() -> None:

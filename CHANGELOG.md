@@ -11,6 +11,7 @@ The deploy of 0.13.1 failed because its arm64 images were missing from GHCR (#47
 
 **Upgrade notes**
 - A scheduler job started before this upgrade has no deadline. If one is stuck, delete it (`kubectl delete job <name>`).
+- The worker's new pod must stay up for 30 seconds (`minReadySeconds`) before the old one is stopped. A worker that fails later than that is not caught by the rollout; the verification in `docs/releasing.md` checks it.
 - With event groups on, the worker now briefly runs a second pod, which requests 1 Gi of memory, beside the old one. Both mount the model volume, which works with an NFS, ReadWriteMany or `local-path` volume. With a volume that a second node cannot attach, set `worker.strategy=Recreate`.
 - An upgrade with `--reuse-values` gets both new defaults from the template.
 

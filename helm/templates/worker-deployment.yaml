@@ -13,10 +13,16 @@ spec:
   # One replica: each changes-feed listener keeps one position in CouchDB
   # (config/*_last_seq), and a second worker would process every change twice.
   replicas: 1
+  # The worker has no readiness probe, so a new pod would count as available the
+  # moment its container starts. It must run this long first: a worker that
+  # crashes at start (bad settings, no database) then does not replace a working
+  # one. A crash later than this is not caught.
+  minReadySeconds: 30
   # A rollout starts the new pod before it stops the old one, so a release whose
-  # image cannot be pulled leaves the old worker running (#480). They overlap for
-  # seconds: the worker has no readiness probe, the old pod exits at SIGTERM, and
-  # the new one is still starting (init.run). The model volume
+  # image cannot be pulled, or whose worker does not stay up, leaves the old
+  # worker running (#480). They overlap for about half a minute; what both
+  # process in that time is done twice, which the listeners tolerate (an article
+  # already stored or annotated is skipped, grouping is under a lock). The model volume
   # (eventGroups.persistence) then has two pods for a moment, which works when both
   # can mount it: an NFS or ReadWriteMany volume, or a local-path volume that pins
   # the new pod to its node. Recreate stops the old pod first; it is needed when a

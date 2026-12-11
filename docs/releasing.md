@@ -123,7 +123,8 @@ The chart comes from the release tag. `main` can hold chart changes that are not
 ### 7. Verify
 
 - `helm history moirai-release -n moirai-release --max 3`: the last revision is `deployed` with the new chart. A description "Rollback to N" means that the upgrade failed and was undone.
-- `kubectl get deploy -n moirai-release -o wide`: every image ends in `:X.Y.Z`, and every Deployment is READY.
+- `kubectl get deploy -n moirai-release -o wide`: the images of the api, mcp-server, worker and ui Deployments end in `:X.Y.Z` (nginx and redis have their own), and every Deployment is READY.
+- `kubectl get pods -n moirai-release` a minute or two later: the worker pod has RESTARTS 0, and `kubectl logs deploy/moirai-release-worker -n moirai-release` has reached "Starting workers". The worker has no readiness probe: the rollout waits 30 seconds for it to stay up, and a worker that fails later than that is seen only here.
 - `kubectl get cronjob,jobs -n moirai-release -o wide`: no scheduler job is active with an image other than `:X.Y.Z`, and at the next 10-minute slot a job with `:X.Y.Z` reaches COMPLETIONS 1/1.
 - After a rollback, a scheduler job of the failed version ends by itself after `scheduler.activeDeadlineSeconds` (8 minutes); `kubectl delete job <name> -n moirai-release` ends it at once. A job started before the chart of #480 was deployed has no deadline and must be deleted by hand.
 - The About page shows `Moirai vX.Y.Z (<build number>)`.
