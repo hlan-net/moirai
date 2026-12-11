@@ -10,12 +10,25 @@ from urllib.parse import urlparse
 
 import bleach
 import validators
+from flask import abort, request
 from pydantic import BaseModel, Field, HttpUrl, field_validator, model_validator
 
 from api.issue_fields import KIND_EVENT, KINDS
 
 
 # Enums for AgentConfig
+def request_json_object() -> dict:
+    """The body of the request, which must be a JSON object: else a 400.
+
+    `Model(**request.json)` and `request.json.get()` raise on a list, a
+    string or null, which the client then sees as a 500.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400, description="Request body must be a JSON object")
+    return data
+
+
 class AgentTriggerType(str, Enum):
     ON_NEW_ARTICLE = "on_new_article"
     SCHEDULED = "scheduled"

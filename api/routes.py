@@ -42,6 +42,7 @@ from .validation import (
     FeedUpdateRequest,
     ConfigUpdateRequest,
     IssueCreateRequest,
+    request_json_object,
     ShareIssueRequest,
 )
 from .validation import LlmCatalogUpdateRequest
@@ -359,7 +360,7 @@ def update_feed(feed_id):
 
     # Validate input
     try:
-        validated = FeedUpdateRequest(**request.json)
+        validated = FeedUpdateRequest(**request_json_object())
     except ValidationError as e:
         abort(400, description=str(e))
 
@@ -854,7 +855,7 @@ def list_issues():
 @limiter.limit("30 per minute")
 def create_issue():
     try:
-        validated = IssueCreateRequest(**request.json)
+        validated = IssueCreateRequest(**request_json_object())
     except ValidationError as e:
         abort(400, description=str(e))
 
@@ -1100,8 +1101,9 @@ def get_config():
 @admin_required
 def update_config():
     # Validate input
+    body = request_json_object()
     try:
-        validated = ConfigUpdateRequest(**request.json)
+        validated = ConfigUpdateRequest(**body)
     except ValidationError as e:
         abort(400, description=str(e))
 
@@ -1131,11 +1133,11 @@ def update_config():
     # We can allow dynamic fields for now or update the model.
     # Let's assume request.json has them if passed.
 
-    if "github_client_id" in request.json:
-        new_doc["github_client_id"] = request.json["github_client_id"]
+    if "github_client_id" in body:
+        new_doc["github_client_id"] = body["github_client_id"]
 
-    if "github_client_secret" in request.json:
-        new_doc["github_client_secret"] = request.json["github_client_secret"]
+    if "github_client_secret" in body:
+        new_doc["github_client_secret"] = body["github_client_secret"]
 
     if update_couchdb_doc("config", "main", new_doc):
         return jsonify({"status": "updated", "config": new_doc})
