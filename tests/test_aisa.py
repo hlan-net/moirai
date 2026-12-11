@@ -211,15 +211,21 @@ class TestCallSites:
 
         assert _call_llm("prompt", {"provider": "aisa", "model": "x"}) is None
 
-    def test_bluesky_falls_back_when_aisa_unconfigured(self):
-        from api.bluesky_ops import generate_bluesky_post_text
-
-        text = generate_bluesky_post_text(
-            {"title": "Headline", "description": "Body"},
-            [],
-            {"provider": "aisa", "model": "x"},
+    def test_bluesky_marks_the_fallback_when_aisa_unconfigured(self):
+        from api.bluesky_ops import (
+            PostTextNotGenerated,
+            generate_bluesky_post_text,
+            propose_issue_post_text,
         )
-        assert text.startswith("Headline")
+
+        issue = {"title": "Headline", "description": "Body"}
+        llm_config = {"provider": "aisa", "model": "x"}
+        proposal = propose_issue_post_text(issue, [], llm_config)
+        assert proposal.text.startswith("Headline")
+        assert proposal.generated is False
+        # The fallback is never handed out as a post to send unseen (#495).
+        with pytest.raises(PostTextNotGenerated):
+            generate_bluesky_post_text(issue, [], llm_config)
 
     def test_annotator_default_backend_uses_aisa_model(self, monkeypatch):
         from tasks.annotator import _default_backend

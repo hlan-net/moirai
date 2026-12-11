@@ -100,10 +100,12 @@ spec:
             value: "http://{{ include "moirai.fullname" . }}-couchdb:5984/"
           - name: HTTP_PORT
             value: {{ .Values.api.service.port | quote }}
+          {{- /* dig, not default: values stored by a 0.13 release lack these (#504),
+          and an explicit false must stay false. */}}
           - name: ALLOW_PUBLIC_READ
-            value: {{ .Values.api.allowPublicRead | toString | quote }}
+            value: {{ dig "allowPublicRead" false .Values.api | toString | quote }}
           - name: ALLOW_REGISTRATION
-            value: {{ .Values.api.allowRegistration | toString | quote }}
+            value: {{ dig "allowRegistration" false .Values.api | toString | quote }}
           - name: OPENAI_API_KEY
             valueFrom:
               secretKeyRef:

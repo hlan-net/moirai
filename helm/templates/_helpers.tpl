@@ -183,19 +183,21 @@ redis.enabled.
 {{/*
 The deployment's Bluesky account (#438), from an existing Secret. Optional
 keys, so pods start without it; sharing then answers that it is not set.
+Values stored by a 0.13 release have no bluesky map at all (#504).
 */}}
 {{- define "moirai.blueskyEnv" -}}
-{{- if .Values.bluesky.existingSecret }}
+{{- $secret := (.Values.bluesky | default dict).existingSecret }}
+{{- if $secret }}
 - name: BLUESKY_HANDLE
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.bluesky.existingSecret | quote }}
+      name: {{ $secret | quote }}
       key: BLUESKY_HANDLE
       optional: true
 - name: BLUESKY_APP_PASSWORD
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.bluesky.existingSecret | quote }}
+      name: {{ $secret | quote }}
       key: BLUESKY_APP_PASSWORD
       optional: true
 {{- end }}
