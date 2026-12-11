@@ -83,6 +83,12 @@ def test_without_redis_no_workload_is_given_it() -> None:
     assert _workloads_with(docs, "REDIS_HOST") == {}
 
 
+ROLLING = {
+    "type": "RollingUpdate",
+    "rollingUpdate": {"maxSurge": 1, "maxUnavailable": 0},
+}
+
+
 def _worker(docs: list[dict]) -> dict:
     (worker,) = [d for d in docs if d["metadata"]["name"] == "moirai-worker"]
     return worker
@@ -99,7 +105,7 @@ def test_event_groups_are_off_by_default() -> None:
         "moirai-worker",
         "moirai-scheduler",
     }
-    assert "strategy" not in worker["spec"]
+    assert worker["spec"]["strategy"] == ROLLING
     assert not [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
     container = _pod_spec(worker)["containers"][0]
     assert container["resources"]["limits"]["memory"] == "512Mi"
@@ -126,11 +132,71 @@ def test_event_groups_give_the_worker_the_model_redis_and_memory() -> None:
         "persistentVolumeClaim": {"claimName": "moirai-embedding-models"},
     } in spec["volumes"]
     assert spec["securityContext"] == {"fsGroup": 1000}
-    # One pod at a time: the volume can be mounted by one.
-    assert worker["spec"]["strategy"] == {"type": "Recreate"}
     (claim,) = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
     assert claim["metadata"]["name"] == "moirai-embedding-models"
     assert claim["spec"]["resources"]["requests"]["storage"] == "2Gi"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [],
+        ["--set", "eventGroups.enabled=true"],
+        # The stored values of an upgrade with --reuse-values from before #480.
+        ["--set", "worker.strategy=null"],
+        ["--set", "eventGroups.enabled=true", "--set", "worker.strategy=null"],
+    ],
+)
+def test_the_worker_starts_the_new_pod_first(args: list[str]) -> None:
+    """A release whose image cannot be pulled leaves the old worker running (#480)."""
+    worker = _worker(_render(*args))
+
+    assert worker["spec"]["strategy"] == ROLLING
+
+
+def test_the_worker_can_be_recreated() -> None:
+    docs = _render(
+        "--set", "eventGroups.enabled=true", "--set", "worker.strategy=Recreate"
+    )
+
+    assert _worker(docs)["spec"]["strategy"] == {"type": "Recreate"}
+
+
+def test_an_unknown_worker_strategy_is_refused() -> None:
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        _render("--set", "worker.strategy=BlueGreen")
+
+    assert "worker.strategy must be RollingUpdate or Recreate" in error.value.stderr
+
+
+def _cronjob(docs: list[dict]) -> dict:
+    (cronjob,) = [d for d in docs if d.get("kind") == "CronJob"]
+    return cronjob
+
+
+def test_a_scheduler_run_ends_by_itself() -> None:
+    """A run that cannot pull its image does not hold back the next ones (#480)."""
+    cronjob = _cronjob(_render())
+
+    assert cronjob["spec"]["concurrencyPolicy"] == "Forbid"
+    assert cronjob["spec"]["startingDeadlineSeconds"] == 300
+    job = cronjob["spec"]["jobTemplate"]["spec"]
+    assert job["activeDeadlineSeconds"] == 480
+    assert job["backoffLimit"] == 1
+    assert job["ttlSecondsAfterFinished"] == 3600
+
+
+def test_the_scheduler_deadline_can_be_set() -> None:
+    cronjob = _cronjob(_render("--set", "scheduler.activeDeadlineSeconds=300"))
+
+    assert cronjob["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 300
+
+
+def test_values_without_the_deadline_still_get_one() -> None:
+    # The stored values of an upgrade with --reuse-values from before #480.
+    cronjob = _cronjob(_render("--set", "scheduler.activeDeadlineSeconds=null"))
+
+    assert cronjob["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 480
 
 
 def test_event_groups_without_a_claim_keep_the_model_in_the_pod() -> None:

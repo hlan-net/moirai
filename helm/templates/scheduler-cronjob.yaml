@@ -8,10 +8,17 @@ metadata:
 spec:
   schedule: {{ .Values.scheduler.schedule | quote }}
   concurrencyPolicy: Forbid
+  # A run that has not started 5 minutes after its time is skipped; the next one fetches.
+  startingDeadlineSeconds: 300
   jobTemplate:
     spec:
       # Automatically clean up finished jobs after one hour.
       ttlSecondsAfterFinished: 3600
+      # A run that cannot pull its image, or hangs, is stopped and its job fails, so that
+      # concurrencyPolicy Forbid does not hold back the next runs (#480).
+      activeDeadlineSeconds: {{ .Values.scheduler.activeDeadlineSeconds | default 480 | int }}
+      # One retry of a failed run, within the deadline; the next run is 10 minutes away.
+      backoffLimit: 1
       template:
         metadata:
           labels:
