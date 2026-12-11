@@ -1,5 +1,4 @@
 import json
-import os
 import time
 import requests
 import datetime
@@ -7,9 +6,7 @@ import threading
 import logging
 from collections.abc import Iterator
 from urllib.parse import quote
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from api.db_config import get_article_expiration_days, get_couchdb_uri
 from api.issue_fields import (
     ARTICLE,

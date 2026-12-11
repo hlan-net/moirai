@@ -20,6 +20,8 @@ Found by reading the code, not reported from use. Each is a commit of its own on
 - **Cleanup: an Event older than a year whose delete fails keeps its articles** for that run, as an automatic Event already did.
 - **The age of a feed entry is measured in UTC.** It was compared with the local clock, which matters only where the process does not run in UTC (local development). `add_user` records `created_at` in UTC like the other writers of a user.
 - **An approval request is decided by the agent's owner or an admin.** Any signed-in user could approve or deny the pending destructive action of anybody's agent (`POST /api/approvals/<id>/approve`), `publish_to_bluesky` of an admin's agent among them, and cancel anybody's running session (`POST /api/sessions/<id>/cancel`). The approval gate now writes the agent's `owner_user_id` on the request and the session; another user gets 403, and `GET /api/approvals/pending` lists what the caller may decide. A request or session without an owner is an admin's.
+- **An Issue cannot be added to itself** with `update_issue` (a validation error). Longer cycles are still accepted; the readers read each Issue once.
+- The `app_info` metric of the API carries the version of the build; it said `1.0.0` whatever ran.
 - Removed, because nothing referred to them: the scratch script `test` at the repository root, `EventUpdateRequest`, `TrendUpdateRequest` and `sanitize_html_content` in `api/validation.py`, `update_user` in `api/db.py`, `fetch_url` in `api/routes.py`.
 
 **Upgrade notes**
