@@ -14,6 +14,7 @@ os.environ.setdefault("ADMIN_PASSWORD", "test-password")
 
 import pytest  # noqa: E402
 
+from api.bluesky_ops import IssuePostProposal  # noqa: E402
 from mcp_service import main  # noqa: E402,F401  (imports the tool modules)
 from mcp_service.caller import reset_caller, set_caller  # noqa: E402
 from mcp_service.core import EXPERIMENTAL_NOTE, mcp  # noqa: E402
@@ -44,7 +45,9 @@ def backend(monkeypatch):
         patch.object(social_export, "articles_of_issue", return_value=[]),
         patch.object(social_export, "resolve_llm_config", return_value={}),
         patch.object(
-            social_export, "generate_bluesky_post_text", return_value="A post."
+            social_export,
+            "propose_issue_post_text",
+            return_value=IssuePostProposal("A post.", True),
         ) as generate,
         patch.object(
             social_export, "post_to_bluesky", return_value="at://did:plc:x/post/1"

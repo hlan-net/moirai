@@ -28,8 +28,10 @@ from .db import (
 from .bluesky_ops import (
     bluesky_credentials,
     bluesky_uri_to_url,
-    generate_bluesky_post_text,
+    existing_bluesky_post,
     post_to_bluesky,
+    propose_issue_post_text,
+    BLUESKY_MAX_CHARS,
 )
 from .llm.catalog import resolve_llm_config
 from .llm.aisa import aisa_status
@@ -1036,7 +1038,12 @@ def get_mythology():
 @jwt_required
 @limiter.limit("10/minute")
 def share_issue(issue_id: str):
-    """Share an issue to a social platform (currently Bluesky)."""
+    """Share an issue to a social platform (currently Bluesky).
+
+    An Issue already shared is refused with 409 and the URL of its post
+    (#494). When the model cannot write the post, nothing is posted (502,
+    #495).
+    """
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
@@ -1050,8 +1057,21 @@ def share_issue(issue_id: str):
     if not bluesky_handle or not bluesky_app_password:
         return jsonify({"error": "Bluesky credentials not configured"}), 400
 
+    posted = existing_bluesky_post(issue)
+    if posted:
+        error = {
+            "error": "This Issue was already shared to Bluesky",
+            "uri": posted,
+            "url": bluesky_uri_to_url(posted, bluesky_handle) or posted,
+        }
+        return jsonify(error), 409
+
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    post_text = generate_bluesky_post_text(issue, articles_of_issue(issue), llm_config)
+    proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+    if not proposal.generated:
+        error = {"error": "The model could not write the post; nothing was posted"}
+        return jsonify(error), 502
+    post_text = proposal.text[:BLUESKY_MAX_CHARS]
 
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
