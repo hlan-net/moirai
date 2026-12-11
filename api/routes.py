@@ -864,11 +864,12 @@ def create_issue():
     )
     issue_doc["public"] = validated.public
 
-    doc_id = store_to_couchdb("issues", issue_doc)
-    if not doc_id:
+    # CouchDB's answer to the POST: {"ok": true, "id": ..., "rev": ...}.
+    stored = store_to_couchdb("issues", issue_doc)
+    if not stored or not stored.get("id"):
         abort(500, description="Failed to create issue")
 
-    return jsonify({"issue_id": doc_id, "title": validated.title}), 201
+    return jsonify({"issue_id": stored["id"], "title": validated.title}), 201
 
 
 @api_blueprint.route("/issues/<issue_id>", methods=["GET"])
@@ -1067,17 +1068,6 @@ def share_issue(issue_id: str):
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
     return jsonify({"status": "shared", "uri": post_uri, "url": post_url})
-
-
-def fetch_url(url):
-    try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            return {"url": url, "status": "success"}
-        else:
-            return {"url": url, "status": "failed", "code": response.status_code}
-    except requests.exceptions.RequestException as e:
-        return {"url": url, "status": "error", "message": str(e)}
 
 
 # --- Config ---

@@ -52,11 +52,16 @@ def app():
 def test_an_issue_is_stored_without_a_userspace(app) -> None:
     with (
         patch("api.auth.verify_request_auth", side_effect=_as("user-1")),
-        patch("api.routes.store_to_couchdb", return_value="new-id") as store,
+        patch(
+            "api.routes.store_to_couchdb",
+            return_value={"ok": True, "id": "new-id", "rev": "1-abc"},
+        ) as store,
     ):
         res = app.test_client().post("/api/issues", json=PAYLOAD)
 
     assert res.status_code == 201
+    # The id itself, not CouchDB's whole answer.
+    assert res.get_json()["issue_id"] == "new-id"
     assert "userspace" not in store.call_args.args[1]
 
 
