@@ -1,5 +1,6 @@
 import hashlib
 import json
+import urllib.parse
 import requests
 import logging
 from api.db_config import get_couchdb_uri
@@ -53,8 +54,26 @@ def db_request(method, db_name, path="", json_data=None, params=None):
         raise RuntimeError(f"Database connection error: {e}")
 
 
+def doc_path(doc_id) -> str | None:
+    """The path of a document under its database, or None for an id that
+    cannot name one.
+
+    A tool's id argument comes from an MCP client or a model. Put into the
+    URL as it is, ``../users/<id>`` read another database, ``_all_docs`` an
+    endpoint and ``_design/validation`` a design document. The id is
+    therefore quoted whole, and an empty one or one that starts with ``_``
+    (reserved by CouchDB) is refused.
+    """
+    if not isinstance(doc_id, str) or not doc_id or doc_id.startswith("_"):
+        return None
+    return "/" + urllib.parse.quote(doc_id, safe="")
+
+
 def get_doc(db_name, doc_id):
-    res = db_request("GET", db_name, path=f"/{doc_id}")
+    path = doc_path(doc_id)
+    if path is None:
+        return None
+    res = db_request("GET", db_name, path=path)
     if res.status_code == 200:
         return res.json()
     return None
@@ -89,7 +108,7 @@ def update_doc(db_name, doc_id, updates):
         return None, "Document not found."
 
     doc.update(updates)
-    res = db_request("PUT", db_name, path=f"/{doc_id}", json_data=doc)
+    res = db_request("PUT", db_name, path=doc_path(doc_id), json_data=doc)
     if res.status_code in (200, 201):
         return doc_id, None
     else:
@@ -104,7 +123,9 @@ def delete_doc(db_name, doc_id):
     if not doc:
         return False, "Document not found."
 
-    res = db_request("DELETE", db_name, path=f"/{doc_id}", params={"rev": doc["_rev"]})
+    res = db_request(
+        "DELETE", db_name, path=doc_path(doc_id), params={"rev": doc["_rev"]}
+    )
     if res.status_code in (200, 202):
         return True, None
     else:
