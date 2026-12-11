@@ -95,6 +95,11 @@ jobs:
               "ghcr.io/${OWNER,,}/$package_name@$digest" | jq -r '.manifests[]?.digest'
           }
 
+          # First the plan for every package, then the deletions: a manifest
+          # that cannot be read in the last package stops the run before the
+          # first package is touched.
+          declare -A PLAN
+
           for package_name in "${PACKAGES[@]}"; do
             echo "=== Processing package: $package_name ==="
 
@@ -116,7 +121,11 @@ jobs:
             referenced=""
             while read -r digest; do
               [[ -z "$digest" ]] && continue
-              referenced+="$(referenced_digests "$package_name" "$digest")"$'\n'
+              if ! digests="$(referenced_digests "$package_name" "$digest")"; then
+                echo "Cannot read $package_name@$digest: nothing is deleted from any package"
+                exit 1
+              fi
+              referenced+="$digests"$'\n'
             done < <(jq -r '.[] | select(.resolve) | .name' <<< "$kept_json")
             referenced_json="$(jq -R -s 'split("\n") | map(select(length > 0)) | unique' <<< "$referenced")"
             echo "Versions kept because a kept version refers to them: $(jq 'length' <<< "$referenced_json")"
@@ -132,10 +141,12 @@ jobs:
               continue
             fi
 
-            delete_count="$(wc -w <<< "$deletable_ids" | tr -d ' ')"
-            echo "Non-release versions to delete: $delete_count"
+            echo "Non-release versions to delete: $(wc -w <<< "$deletable_ids" | tr -d ' ')"
+            PLAN["$package_name"]="$deletable_ids"
+          done
 
-            for version_id in $deletable_ids; do
+          for package_name in "${PACKAGES[@]}"; do
+            for version_id in ${PLAN["$package_name"]:-}; do
               if [[ "$DRY_RUN" == "true" ]]; then
                 echo "[dry-run] Would delete $package_name version id=$version_id"
               else
