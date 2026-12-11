@@ -181,6 +181,19 @@ def retrieve_articles():
 # Events Endpoints
 
 
+def _store_once(doc: dict) -> tuple[str, int]:
+    """Store an Issue whose id is the hash of its content: (id, HTTP status).
+
+    The same content sent again has the same id, which CouchDB refuses with
+    a conflict (answered as a 500). It is the document that is already
+    there, so the answer is its id, with 200 instead of 201.
+    """
+    if fetch_from_couchdb("issues", doc["_id"]):
+        return doc["_id"], 200
+    result = store_to_couchdb("issues", doc)
+    return result.get("id", doc["_id"]), 201
+
+
 @mcp_blueprint.route("/events", methods=["POST"])
 def create_event():
     """
@@ -208,9 +221,8 @@ def create_event():
     ).hexdigest()
     event_doc["_id"] = event_hash
 
-    result = store_to_couchdb("issues", event_doc)
-
-    return jsonify({"status": "success", "event_id": result.get("id", event_hash)}), 201
+    event_id, status = _store_once(event_doc)
+    return jsonify({"status": "success", "event_id": event_id}), status
 
 
 @mcp_blueprint.route("/events", methods=["GET"])
@@ -283,9 +295,8 @@ def create_trend():
     ).hexdigest()
     trend_doc["_id"] = trend_hash
 
-    result = store_to_couchdb("issues", trend_doc)
-
-    return jsonify({"status": "success", "trend_id": result.get("id", trend_hash)}), 201
+    trend_id, status = _store_once(trend_doc)
+    return jsonify({"status": "success", "trend_id": trend_id}), status
 
 
 @mcp_blueprint.route("/trends", methods=["GET"])

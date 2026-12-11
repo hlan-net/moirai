@@ -321,3 +321,25 @@ def test_span_exporter_follows_otel_traces_exporter(monkeypatch, value, expected
     exporter = _span_exporter()
 
     assert (type(exporter).__name__ if exporter else None) == expected
+
+
+@pytest.mark.parametrize(
+    "path, key", [("/mcp/events", "event_id"), ("/mcp/trends", "trend_id")]
+)
+@pytest.mark.parametrize("stored_before, status", [(False, 201), (True, 200)])
+def test_mcp_create_twice_answers_the_same_id(path, key, stored_before, status):
+    """The id is a hash of the content: a repeat was CouchDB's 409, sent as 500."""
+    body = dict(title="A title", description="A description")
+    existing = dict(_id="x") if stored_before else None
+    with (
+        patch(
+            "api.mcp_routes.verify_request_auth", side_effect=_authenticated_as("admin")
+        ),
+        patch("api.mcp_routes.fetch_from_couchdb", return_value=existing) as fetch,
+        patch("api.mcp_routes.store_to_couchdb", return_value=dict()) as store,
+    ):
+        res = app.test_client().post(path, json=body)
+
+    assert res.status_code == status
+    assert res.get_json()[key] == fetch.call_args.args[1]
+    assert store.called is not stored_before
