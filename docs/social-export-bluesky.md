@@ -16,7 +16,7 @@ Key goals include:
 ## Technical Architecture
 
 ### 1. AT Protocol Integration
-We utilize the `atproto` SDK to interact with the Bluesky API. The integration is encapsulated within a specialized MCP tool, allowing both human users and agents to trigger exports.
+We utilize the `atproto` SDK to interact with the Bluesky API. An Issue is shared in two ways: the REST route `POST /api/issues/<id>/share`, and the MCP tool `publish_to_bluesky` (experimental, served since #475). The tool is for admins: an MCP caller who is not an admin is refused. An agent running inside the server has no caller and may call it; it then posts the generated text at once, with no review, unless the agent's config has `require_approval: true`, which holds the call for a human's decision (see [observability-intervention-ui.md](observability-intervention-ui.md)).
 
 ### 2. Post Generation Logic
 Exporting an Issue involves more than just copying a title. Our agent-powered generation logic:

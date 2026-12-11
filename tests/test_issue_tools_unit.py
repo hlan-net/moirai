@@ -178,4 +178,5 @@ def test_the_experimental_tools_say_so_first():
         "list_agent_configs",
         "update_agent_config",
         "delete_agent_config",
+        "publish_to_bluesky",
     }

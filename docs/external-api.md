@@ -35,6 +35,7 @@ From 1.0.0 the interfaces below marked **stable** are kept compatible: a stable 
 | Stable | Annotations: `reannotate_article`, `list_unannotated_articles`, `get_annotation_stats` |
 | Experimental | Users: `list_users`, `add_user`, `delete_user`, `update_user_role` |
 | Experimental | Agents: `add_agent_config`, `get_agent_config`, `list_agent_configs`, `update_agent_config`, `delete_agent_config` |
+| Experimental | Sharing: `publish_to_bluesky` (admin only; posts in public from the deployment's account, without review) |
 | Removed in 1.0 | The Event and Trend aliases (`add_event`, `list_events`, `read_event`, `get_event`, `update_event`, `delete_event`, the same six for trends, `search_events`, `search_trends`) and the previous names `forge_issue`, `measure_issue`, `seal_issue`. Use the Issue tools with `kind` |
 
 An experimental MCP tool says so in the first sentence of its description, which is what a client and the model see in the tool list.

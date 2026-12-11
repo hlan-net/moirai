@@ -1,7 +1,8 @@
 """
 Social export MCP tool.
 
-Allows agents to share Moirai Issues to Bluesky.
+Lets an admin, or an agent inside the server, share a Moirai Issue to Bluesky
+from the deployment's account (#475).
 """
 
 import logging
@@ -16,7 +17,7 @@ from api.article_ops import articles_of_issue
 from api.db import fetch_from_couchdb, update_couchdb_doc_safe
 from api.llm.catalog import PURPOSE_SOCIAL_EXPORT
 from api.llm.catalog import resolve_llm_config
-from mcp_service.core import mcp
+from mcp_service.core import admin_required, experimental_tool
 
 from ..responses import (
     success,
@@ -28,17 +29,24 @@ from ..responses import (
 logger = logging.getLogger(__name__)
 
 
-@mcp.tool()
+@experimental_tool()
+@admin_required
 def publish_to_bluesky(issue_id: str) -> dict:
-    """Share a Moirai Issue to Bluesky.
+    """Post an Issue to Bluesky, in public, from the deployment's account. (Admin only)
 
-    Fetches the issue and its linked articles, generates a post via the
-    social export model (<=300 chars), posts it with the deployment's account
-    (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD), submits it via atproto, and records the
-    post URI on the issue document.
+    The model of the social export purpose writes the post (at most 300
+    characters) from the Issue and the titles of its articles, and the post is
+    sent at once: nobody reviews the text before it is public. The account is
+    the deployment's one Bluesky account (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD),
+    not the caller's. The post's URI is recorded in the Issue's
+    ``social_posts.bluesky``.
+
+    Args:
+        issue_id: The ``_id`` of the Issue to share.
 
     Returns:
-        Standardized MCPResponse as dict.
+        Standardized MCPResponse as dict: the post's URL and URI on success; a
+        validation error when the account is not configured.
     """
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:

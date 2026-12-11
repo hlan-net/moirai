@@ -15,7 +15,7 @@ Every agent run, chat turn, or `on_new_article` dispatch is a **session**. A ses
 Sessions are intentionally **ephemeral** — Redis-backed with a 7-day TTL. They are debugging and intervention surfaces, not a permanent audit log. Persistence (compliance, long-term analytics) is an explicitly deferred concern. The platform's persistent record of meaning lives in Issues, not in agent run history.
 
 ### Approvals as a guardrail, not a gate
-The approval mechanism wraps a hardcoded list of destructive tools (`delete_*`, `publish_to_bluesky`, `delete_user`). An agent configured with `require_approval: true` pauses before invoking any of them; a pending request appears in the human's inbox and the agent blocks (up to a timeout) on the human's decision.
+The approval mechanism wraps a hardcoded list of destructive tools (`DESTRUCTIVE_TOOLS` in `tasks/tracing_mcp_client.py`: `delete_issue`, `delete_feed`, `delete_stale_entities`, `delete_user`, `publish_to_bluesky`). An agent configured with `require_approval: true` pauses before invoking any of them; a pending request appears in the human's inbox and the agent blocks (up to a timeout) on the human's decision. The gate needs Redis: when the MCP server has no Redis connection, the tools run without asking. An agent without `require_approval` runs them without asking too, so an agent whose logic calls `publish_to_bluesky` posts in public with no review.
 
 The intent is **selective human review of irreversible actions**, not a general workflow approval system. Non-destructive tool calls are not gated — agents are trusted to read, annotate, and create freely.
 
