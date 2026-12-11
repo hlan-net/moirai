@@ -25,6 +25,11 @@ updates:
       # makes the requirements unresolvable. Drop this when atproto lifts the cap.
       - dependency-name: httpx
         versions: [">=0.29"]
+      # atproto requires cryptography<51 (as of atproto 0.0.75); a bump past
+      # it makes the requirements unresolvable (#459). Drop this when atproto
+      # lifts the cap.
+      - dependency-name: cryptography
+        versions: [">=51"]
     # Group minor/patch updates into a single PR to reduce noise
     groups:
       opentelemetry:
