@@ -3,6 +3,9 @@
 An Issue names its articles by their links, while an article document's
 ``_id`` is a hash. The route and the MCP tool looked the articles up by
 ``_id``, found none, and the prompt said "(no linked articles)".
+
+Members are appended over time and articles expire, so the newest members
+are looked up first, with a bounded number of lookups (#482).
 """
 
 import os
@@ -16,7 +19,7 @@ os.environ.setdefault("ADMIN_PASSWORD", "test_password_123")
 
 import pytest  # noqa: E402
 
-from api.article_ops import articles_of_issue  # noqa: E402
+from api.article_ops import LOOKUPS_PER_ARTICLE, articles_of_issue  # noqa: E402
 from main import app  # noqa: E402
 from mcp_service.core import mcp  # noqa: E402
 from mcp_service.local_client import InProcessMCPClient  # noqa: E402
@@ -70,13 +73,13 @@ def prompt(monkeypatch):
         ]
 
 
-def test_the_articles_are_asked_for_by_link_in_the_order_of_the_members(articles):
+def test_the_articles_are_asked_for_by_link_and_returned_in_member_order(articles):
     found = articles_of_issue(ISSUE)
 
     assert [a["title"] for a in found] == ["Storm hits the coast", "Rivers rise inland"]
     assert [call.args[1] for call in articles.call_args_list] == [
-        {"link": "https://example.com/storm"},
         {"link": "https://example.com/flood"},
+        {"link": "https://example.com/storm"},
     ]
 
 
@@ -86,16 +89,73 @@ def test_a_nested_issue_is_not_looked_up_as_an_article(articles):
     articles.assert_not_called()
 
 
-def test_a_link_is_asked_for_once_and_no_more_than_the_limit(articles):
-    members = [{"type": "article", "id": "https://example.com/storm"}] * 3 + [
-        {"type": "article", "id": f"https://example.com/{n}"} for n in range(20)
-    ]
+def _members(count):
+    return [{"type": "article", "id": f"https://example.com/{n}"} for n in range(count)]
 
-    articles_of_issue({"members": members}, limit=5)
+
+def _stored(links):
+    """CouchDB holding the articles of *links* only; the rest have expired."""
+
+    def query(db_name, selector, **kwargs):
+        link = selector["link"]
+        return [{"link": link, "title": link}] if link in links else []
+
+    return query
+
+
+def test_when_the_oldest_articles_have_expired_the_newest_are_returned(articles):
+    members = _members(15)
+    articles.side_effect = _stored({m["id"] for m in members[10:]})
+
+    found = articles_of_issue({"members": members})
+
+    assert [a["link"] for a in found] == [m["id"] for m in members[10:]]
+
+
+def test_the_newest_ten_are_returned_in_member_order(articles):
+    members = _members(25)
+    articles.side_effect = _stored({m["id"] for m in members})
+
+    found = articles_of_issue({"members": members})
+
+    assert [a["link"] for a in found] == [m["id"] for m in members[15:]]
+    assert articles.call_count == 10
+
+
+def test_the_lookups_are_bounded_when_nothing_is_found(articles):
+    articles.side_effect = _stored(set())
+
+    assert articles_of_issue({"members": _members(100)}) == []
+    assert articles.call_count == LOOKUPS_PER_ARTICLE * 10
+
+
+def test_a_link_is_asked_for_once_and_no_more_than_the_limit(articles):
+    members = (
+        _members(20) + [{"type": "article", "id": "https://example.com/storm"}] * 3
+    )
+    articles.side_effect = _stored({m["id"] for m in members})
+
+    found = articles_of_issue({"members": members}, limit=5)
 
     assert articles.call_count == 5
-    assert articles.call_args_list[0].args[1] == {"link": "https://example.com/storm"}
-    assert articles.call_args_list[1].args[1] == {"link": "https://example.com/0"}
+    assert [call.args[1]["link"] for call in articles.call_args_list] == [
+        "https://example.com/storm",
+        "https://example.com/19",
+        "https://example.com/18",
+        "https://example.com/17",
+        "https://example.com/16",
+    ]
+    assert [a["link"] for a in found][-1] == "https://example.com/storm"
+
+
+def test_a_repeated_link_does_not_use_up_the_bound(articles):
+    members = _members(1) + [{"type": "article", "id": "https://example.com/gone"}] * 50
+    articles.side_effect = _stored({"https://example.com/0"})
+
+    found = articles_of_issue({"members": members})
+
+    assert [a["link"] for a in found] == ["https://example.com/0"]
+    assert articles.call_count == 2
 
 
 @pytest.mark.parametrize(

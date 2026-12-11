@@ -24,30 +24,44 @@ def _get_article_ids_from_issue(issue_id):
     return list(set(article_links))
 
 
+LOOKUPS_PER_ARTICLE = 3
+
+
 def articles_of_issue(issue: dict, limit: int = 10) -> list[dict]:
-    """The stored articles an Issue holds itself, in the order of its members.
+    """The newest stored articles an Issue holds itself, in member order.
 
     A member of type ``article`` names the article by its link; a document's
-    ``_id`` is a hash, so a query by ``_id`` finds nothing (#473). At most
-    *limit* links are looked up, each by equality so that the index on
-    ``link`` answers it (``$in`` is filtered in memory). A link that several
-    feeds carry is stored once per feed; the first document is taken. The
-    articles of nested Issues are not included.
+    ``_id`` is a hash, so a query by ``_id`` finds nothing (#473). Members are
+    appended over time and articles expire, so the links are walked from the
+    newest until *limit* articles are found (#482), with at most
+    ``LOOKUPS_PER_ARTICLE * limit`` lookups, so that an Issue with many
+    expired members stays cheap. Each lookup is by equality so that the index
+    on ``link`` answers it (``$in`` is filtered in memory). A link that
+    several feeds carry is stored once per feed; the first document is taken.
+    The articles of nested Issues are not included.
     """
-    links: list[str] = []
-    for member in issue.get(MEMBERS) or []:
-        if not isinstance(member, dict) or member.get("type") != ARTICLE:
-            continue
-        link = member.get("id")
-        if isinstance(link, str) and link and link not in links:
-            links.append(link)
+    if limit <= 0:
+        return []
+    links = [
+        member.get("id")
+        for member in issue.get(MEMBERS) or []
+        if isinstance(member, dict) and member.get("type") == ARTICLE
+    ]
 
-    articles = []
-    for link in links[:limit]:
+    newest_first: list[dict] = []
+    asked: set[str] = set()
+    for link in reversed(links):
+        if not isinstance(link, str) or not link or link in asked:
+            continue
+        if len(asked) == LOOKUPS_PER_ARTICLE * limit:
+            break
+        asked.add(link)
         found = query_couchdb("articles", {"link": link}, limit=1)
         if found:
-            articles.append(found[0])
-    return articles
+            newest_first.append(found[0])
+            if len(newest_first) == limit:
+                break
+    return newest_first[::-1]
 
 
 def build_article_selector(since=None, feed_id=None, issue_id=None):
