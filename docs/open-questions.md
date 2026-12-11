@@ -22,7 +22,7 @@ Decisions that are not yet taken, in one place. A question is here when work is 
 
 | | Question | Comes from | Waits for it | Suggestion |
 |---|---|---|---|---|
-| Q5 | **Does a Mango `$in` on `articles.link` use the index?** #476 asks for each link by equality (up to ten queries) on the understanding that `$in` is filtered in memory. This was not measured against a real CouchDB. | #476 | Nothing blocks; one query would be simpler if it is as fast | Measure once on the production database (`_explain` and the time of both forms) and write the result to #476 or a follow-up. |
+| Q5 | **Does a Mango `$in` on `articles.link` use the index?** #476 asks for each link by equality (up to ten queries; since #482 up to thirty, walking from the newest member) on the understanding that `$in` is filtered in memory. This was not measured against a real CouchDB. | #476, #482 | Nothing blocks; one query would be simpler if it is as fast | Measure once on the production database (`_explain` and the time of both forms) and write the result to #476 or a follow-up. |
 
 ### Releases and dependencies
 
