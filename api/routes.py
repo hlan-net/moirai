@@ -1596,3 +1596,61 @@ def search_issues_endpoint():
         )
 
     return jsonify({"total": len(results), "query": query, "results": results})
+
+
+# --- Bluesky account (#483) ---
+# One sign-in against Bluesky per call: few are needed, and Bluesky limits
+# sign-ins per account, so the rate is kept below that of the share route.
+# The deployment has one account, so the count is one for all callers, not
+# one per token (_bluesky_account_rate_limit_key): a second admin, or a
+# new token, gets no fresh budget. It is shared across processes and
+# replicas when the limiter counts in Redis (REDIS_HOST, the Helm default);
+# without Redis each API process counts on its own. The limit is checked
+# after admin_required, so a caller who is not an admin cannot use it up.
+BLUESKY_ACCOUNT_TEST_RATE_LIMIT = "3/minute;20/hour"
+
+
+def _bluesky_account_rate_limit_key() -> str:
+    """One key for every caller: the budget is the account's, not a token's."""
+    return "bluesky-account"
+
+
+@api_blueprint.route("/bluesky/account/test", methods=["POST"])
+@admin_required
+@limiter.limit(
+    BLUESKY_ACCOUNT_TEST_RATE_LIMIT, key_func=_bluesky_account_rate_limit_key
+)
+def test_bluesky_account():
+    """Sign in with the deployment's Bluesky credentials and show the account.
+
+    The credentials come from the environment (the Secret) only; nothing is
+    stored or taken from the request. The answer names the account as
+    Bluesky sees it, never the app password, and a failed sign-in answers
+    without the exception's text, which may quote the request.
+    """
+    from .bluesky_ops import bluesky_account, sign_in_failure
+
+    handle, app_password = bluesky_credentials()
+    if not handle or not app_password:
+        return (
+            jsonify(
+                {
+                    "error": "Bluesky credentials not configured: set BLUESKY_HANDLE "
+                    "and BLUESKY_APP_PASSWORD"
+                }
+            ),
+            400,
+        )
+
+    try:
+        account = bluesky_account(handle, app_password)
+    except Exception as exc:
+        # The type only: the message of an atproto error can carry the request.
+        logger.error("Bluesky sign-in test failed: %s", type(exc).__name__)
+        reason, message = sign_in_failure(exc)
+        return (
+            jsonify({"error": message, "reason": reason, "handle": handle}),
+            502,
+        )
+
+    return jsonify({"status": "ok", **account})

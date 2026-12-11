@@ -26,7 +26,7 @@ Exporting an Issue involves more than just copying a title. Our agent-powered ge
 - Formats mentions and hashtags for optimal engagement.
 
 ### 3. Security & Credentials
-The deployment's account comes from the environment: `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, from the Secret named in Helm `bluesky.existingSecret` (Docker Compose: the variables of the same names). Until #438 it was on the userspace document.
+The deployment's account comes from the environment: `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, from the Secret named in Helm `bluesky.existingSecret` (Docker Compose: the variables of the same names). Until #438 it was on the userspace document. The Secret is the only place the password is kept (owner, 2026-12-11, #483): nothing is stored in CouchDB, and the UI shows and tests the account but does not set it. A signed-in user is told the handle by `GET /api/auth/config` (`bluesky_handle`), so the share can name the account it goes out under, and an admin can test the sign-in in Settings > System Settings > Bluesky (`POST /api/bluesky/account/test`), which shows the account's display name and avatar or why the sign-in failed.
 
 ## Functional Components
 
