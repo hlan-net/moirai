@@ -17,7 +17,6 @@ Decisions that are not yet taken, in one place. A question is here when work is 
 |---|---|---|---|---|
 | Q1 | **May the server still post a text for an Issue that nobody has reviewed?** `POST /api/issues/<id>/share` without `text` generates a post and sends it in one call. When the review step comes to Issues, such a request can keep working or be refused. | #474 | #474 | Refuse it from 1.0 on: the plan of #379 says the server never posts a text the reader has not seen, and the UI has no caller of the one-call form. |
 | Q2 | **Does the post of an Event or a Trend carry a link, and to what?** An article's post holds the article's link. An Issue has no address of its own outside the deployment. | #474 | #474 | Text only, until an Issue has a public page. |
-| Q3 | **Is `publish_to_bluesky` removed or served?** The MCP tool is defined and named in the approval gate's documentation, but the MCP server has never registered it. Serving it lets an agent post in public from the deployment's one account. | #475 | #475; the tool's half of #476 is unreachable until then | Remove it: the owner's decision of 2026-12-08 on #379 is that an admin shares after reviewing the text. |
 | Q4 | **Do the articles of nested Issues count when an Issue is shared?** The post is written from the articles the Issue holds itself. A Trend that holds only Events gives the model no article titles. | #476 | The quality of a Trend's post; #474 | Include them, up to the same limit of ten, when #474 gives Trends a share action. |
 
 ### Storage
@@ -38,4 +37,4 @@ Decisions that are not yet taken, in one place. A question is here when work is 
 
 | | Question | Answer | Date | Recorded in |
 |---|---|---|---|---|
-| | *(none yet)* | | | |
+| Q3 | **Is `publish_to_bluesky` removed or served?** | Served, as an experimental tool for admins; an agent inside the server may call it, and posts without review unless its config has `require_approval`. | 2026-12-11 | #475 |

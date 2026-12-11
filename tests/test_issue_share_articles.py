@@ -5,9 +5,7 @@ An Issue names its articles by their links, while an article document's
 ``_id``, found none, and the prompt said "(no linked articles)".
 """
 
-import importlib
 import os
-import sys
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault(
@@ -21,6 +19,8 @@ import pytest  # noqa: E402
 from api.article_ops import articles_of_issue  # noqa: E402
 from main import app  # noqa: E402
 from mcp_service.core import mcp  # noqa: E402
+from mcp_service.local_client import InProcessMCPClient  # noqa: E402
+from mcp_service.tools import social_export  # noqa: E402  (registers the tool)
 
 STORED = {
     "https://example.com/storm": {"_id": "hash-1", "title": "Storm hits the coast"},
@@ -49,20 +49,6 @@ def _by_link(db_name, selector, **kwargs):
 def articles():
     with patch("api.article_ops.query_couchdb", side_effect=_by_link) as query:
         yield query
-
-
-@pytest.fixture
-def social_export():
-    """The module of ``publish_to_bluesky``, which the MCP server does not load.
-
-    Importing it registers the tool; it is taken out again, so that the tools
-    the other tests see are those the server serves.
-    """
-    name = "mcp_service.tools.social_export"
-    module = importlib.import_module(name)
-    yield module
-    mcp.remove_tool("publish_to_bluesky")
-    sys.modules.pop(name, None)
 
 
 @pytest.fixture
@@ -138,9 +124,7 @@ def test_the_route_writes_the_post_from_the_issues_articles(articles, prompt):
     assert "(no linked articles)" not in prompt()
 
 
-def test_the_mcp_tool_writes_the_post_from_the_issues_articles(
-    articles, prompt, social_export
-):
+def test_the_mcp_tool_writes_the_post_from_the_issues_articles(articles, prompt):
     with (
         patch.object(social_export, "fetch_from_couchdb", return_value=dict(ISSUE)),
         patch.object(
@@ -149,7 +133,7 @@ def test_the_mcp_tool_writes_the_post_from_the_issues_articles(
         patch.object(social_export, "post_to_bluesky", return_value="at://did/post/1"),
         patch.object(social_export, "update_couchdb_doc_safe"),
     ):
-        result = social_export.publish_to_bluesky("i1")
+        result = InProcessMCPClient(mcp).call_tool("publish_to_bluesky", issue_id="i1")
 
     assert result["status"] == "success", result
     assert "- Storm hits the coast" in prompt()

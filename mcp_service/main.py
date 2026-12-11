@@ -16,6 +16,7 @@ from .tools import (  # noqa: F401  (imported to register the MCP tools)
     users,
     agent_configs,
     annotations,
+    social_export,
 )
 from api.llm.aisa import log_llm_startup_config
 from version import get_version_string

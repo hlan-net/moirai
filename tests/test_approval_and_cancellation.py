@@ -173,6 +173,43 @@ class TestApprovalGate:
         # Approval request was written
         mock_redis.hset.assert_called_once()
 
+    def test_publish_to_bluesky_waits_for_approval(
+        self, mock_inner_client, mock_session_logger, mock_redis
+    ):
+        """An agent with require_approval does not post before a decision (#475)."""
+        mock_redis.get.side_effect = [None, b"denied"]
+        client = _make_tracing_client(
+            mock_inner_client,
+            mock_session_logger,
+            redis=mock_redis,
+            require_approval=True,
+            approval_timeout=5,
+        )
+
+        result = client.call_tool("publish_to_bluesky", issue_id="i1")
+
+        assert result["error_code"] == "APPROVAL_DENIED"
+        mock_inner_client.call_tool.assert_not_called()
+        mapping = mock_redis.hset.call_args[1]["mapping"]
+        assert mapping["tool_name"] == "publish_to_bluesky"
+
+    def test_publish_to_bluesky_runs_unasked_without_require_approval(
+        self, mock_inner_client, mock_session_logger, mock_redis
+    ):
+        """Without require_approval the agent posts with no human asked (#475)."""
+        mock_redis.get.return_value = None
+        mock_inner_client.call_tool.return_value = {"status": "success", "data": {}}
+        client = _make_tracing_client(
+            mock_inner_client, mock_session_logger, redis=mock_redis
+        )
+
+        client.call_tool("publish_to_bluesky", issue_id="i1")
+
+        mock_inner_client.call_tool.assert_called_once_with(
+            "publish_to_bluesky", issue_id="i1"
+        )
+        mock_redis.hset.assert_not_called()
+
     def test_denied_action_returns_error(
         self, mock_inner_client, mock_session_logger, mock_redis
     ):
