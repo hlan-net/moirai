@@ -2,14 +2,14 @@
 Bluesky social export helpers.
 
 Provides LLM-based post generation and atproto Client posting.
-Used by the POST /api/issues/<id>/share endpoint, the two article routes
-(POST /api/articles/share/preview and /share, #379) and the
-publish_to_bluesky MCP tool.
+Used by the two Issue routes (POST /api/issues/<id>/share/preview and
+/share, #474), the two article routes (POST /api/articles/share/preview and
+/share, #379) and the publish_to_bluesky MCP tool.
 """
 
 import logging
 import os
-from typing import Optional
+from typing import NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -60,14 +60,27 @@ def _complete_post_text(prompt: str, llm_config: dict) -> str:
     return response.choices[0].message.content.strip()
 
 
-def generate_bluesky_post_text(
+class IssuePostProposal(NamedTuple):
+    """The text proposed for the post of an Issue, and whether the model
+    wrote it. ``generated`` is False when the model failed or answered with
+    nothing, and ``text`` is then the Issue's title and description (#495)."""
+
+    text: str
+    generated: bool
+
+
+def propose_issue_post_text(
     issue: dict,
     articles: list[dict],
     llm_config: dict,
-) -> str:
-    """Call the configured LLM to generate a ≤300-character Bluesky post.
+) -> IssuePostProposal:
+    """Ask the configured LLM for the post of an Issue, and say whether it did.
 
-    Falls back to a plain-text summary if the LLM call fails.
+    The model's text is returned as it answered (stripped, not cut): a reader
+    who reviews it sees all of it. When the model fails, or answers with an
+    empty text, the Issue's title and description, cut at 300 characters,
+    are returned with ``generated=False``, so that a caller can tell them
+    from a written post (#495).
     """
     article_lines = []
     for art in articles[:5]:
@@ -89,11 +102,44 @@ def generate_bluesky_post_text(
     )
 
     try:
-        return _complete_post_text(prompt, llm_config)[:BLUESKY_MAX_CHARS]
+        text = _complete_post_text(prompt, llm_config)
+        if text:
+            return IssuePostProposal(text, True)
+        logger.warning("LLM answered with an empty post, using fallback")
     except Exception as exc:
         logger.warning("LLM post generation failed, using fallback: %s", exc)
-        fallback = f"{issue.get('title', 'Moirai issue')}: {issue.get('description', '')}".strip()
-        return fallback[:BLUESKY_MAX_CHARS]
+    fallback = (
+        f"{issue.get('title', 'Moirai issue')}: {issue.get('description', '')}".strip()
+    )
+    return IssuePostProposal(fallback[:BLUESKY_MAX_CHARS], False)
+
+
+def generate_bluesky_post_text(
+    issue: dict,
+    articles: list[dict],
+    llm_config: dict,
+) -> str:
+    """Call the configured LLM to generate a ≤300-character Bluesky post.
+
+    Falls back to a plain-text summary if the LLM call fails, without saying
+    so: the MCP tool ``publish_to_bluesky`` still posts that (#495). A caller
+    that needs to know uses ``propose_issue_post_text``.
+    """
+    return propose_issue_post_text(issue, articles, llm_config).text[:BLUESKY_MAX_CHARS]
+
+
+def existing_bluesky_post(issue: dict) -> Optional[str]:
+    """The URI of the post an Issue was already shared by, or None (#494).
+
+    The one check of whether an Issue was posted: a second post about the
+    same Issue is refused, and the refusal names this post.
+    """
+    posts = issue.get("social_posts")
+    if isinstance(posts, dict):
+        uri = posts.get("bluesky")
+        if isinstance(uri, str) and uri.strip():
+            return uri
+    return None
 
 
 def generate_article_post_text(article: dict, llm_config: dict) -> str:
