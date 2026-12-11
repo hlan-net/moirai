@@ -60,7 +60,7 @@ Two faults of the GitHub sign-in are fixed with it. The return from GitHub (`/lo
 The installation documents now describe the product as it is. `README.md` gives a quick start that works on a clean checkout: the settings in `.env`, the UI built once (the compose file serves `ui/dist`), the scheduler run by hand or from cron (the compose file has none), and the admin's sign-in email `<ADMIN_USERNAME>@localhost.local`. `docs/tutorial-admin.md` is rewritten: Kubernetes with the Helm chart for a deployment that stays up and docker-compose to try it out, users and roles, feeds and how often they are fetched, agents, health, compaction, backup and updating, checked against the code; its invented parts (`init_dbs`, Prometheus at port 9000, a scaling recipe, a Slack workspace) are gone. `helm/README.md` lists what the chart installs, the values that must be set and every value by area. `.env.example` has `JWT_SECRET_KEY`. The install notes of the chart print the address of the UI.
 
 **Upgrade notes**
-- Helm values removed, as nothing read them: `environment` (the `ENVIRONMENT` variable), `openWebui.endpoint` (`OPEN_WEBUI_ENDPOINT`) and `couchdb.couchdbConfig.databaseConfig` (a section CouchDB ignored). An upgrade with `--reuse-values` or an old values file is not affected: Helm ignores a value the chart does not use.
+- Helm values removed, as nothing read them: `environment` (the `ENVIRONMENT` variable), `openWebui.endpoint` (`OPEN_WEBUI_ENDPOINT`) and `couchdb.couchdbConfig.databaseConfig` (a section CouchDB ignored). An upgrade with `--reuse-values` or an old values file is not affected: the templates ignore the first two, and `databaseConfig`, which the CouchDB subchart still writes to `local.ini` from such values, is the section CouchDB ignores and 0.13 has already.
 - The top-level `replicaCount` is now `mcpServer.replicaCount` (1); it set only the MCP server's replicas. Keep it at 1: the MCP server's SSE sessions are not shared between replicas.
 - New: `api.allowPublicRead` (false) sets `ALLOW_PUBLIC_READ`, which the chart had hard-coded to false.
 
@@ -103,6 +103,12 @@ Moirai is one shared space; 1.0 removes the userspace and keeps users and roles.
 - MCP clients: drop the `userspace` argument. One that still sends it keeps working, because the MCP SDK ignores an argument a tool does not take; it no longer chooses anything.
 - What was stored without a userspace, or under another one (#429), is seen by every list and tool again; nothing is rewritten, and the `userspace` field of existing documents stays and is ignored.
 - Event groups (if they were switched on): the Redis keys of the previous release expire by themselves within six days, except each userspace's window (`events:window:<userspace>`, which had no TTL); the worker deletes those when it starts. The window starts empty, so articles of the last days are not grouped with new ones. Event Issues made before keep their ids and are found as before.
+
+### Helm: an upgrade from 0.13 with `--reuse-values` renders (#504)
+With `--reuse-values` Helm renders the new templates with the values of the previous release, not the new chart's `values.yaml`, so a value added since 0.13 did not exist. The upgrade of `docs/releasing.md` stopped at rendering (`nil pointer evaluating interface {}.existingSecret`) unless `bluesky.existingSecret` was passed, and `ALLOW_PUBLIC_READ` and `ALLOW_REGISTRATION` rendered as `"<nil>"`, `FEED_BACKOFF_MAX_HOURS` and the MCP server's `replicas:` empty. The templates now give every value added since v0.13.1 its default themselves: `bluesky.existingSecret` (empty), `api.allowPublicRead` and `api.allowRegistration` (false), `scheduler.feedBackoffMaxHours` (6) and `mcpServer.replicaCount` (1), besides `scheduler.activeDeadlineSeconds` and `worker.strategy`, which had theirs since #480. An explicit `false` or `0` is kept. A fresh install renders as before. A chart test renders the templates with the values of v0.13.1.
+
+**Upgrade notes**
+- A 0.13.x release upgrades to 1.0 with the command of `docs/releasing.md` and no extra `--set`; pass a new value only to choose something other than its default (for example `bluesky.existingSecret`). `helm/README.md` says what `--reuse-values` carries and what it does not.
 
 ## [v0.13.1] — 2026-12-07
 
