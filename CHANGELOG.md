@@ -104,6 +104,12 @@ Moirai is one shared space; 1.0 removes the userspace and keeps users and roles.
 - What was stored without a userspace, or under another one (#429), is seen by every list and tool again; nothing is rewritten, and the `userspace` field of existing documents stays and is ignored.
 - Event groups (if they were switched on): the Redis keys of the previous release expire by themselves within six days, except each userspace's window (`events:window:<userspace>`, which had no TTL); the worker deletes those when it starts. The window starts empty, so articles of the last days are not grouped with new ones. Event Issues made before keep their ids and are found as before.
 
+### Helm: an upgrade from 0.13 with `--reuse-values` renders (#504)
+With `--reuse-values` Helm renders the new templates with the values of the previous release, not the new chart's `values.yaml`, so a value added since 0.13 did not exist. The upgrade of `docs/releasing.md` stopped at rendering (`nil pointer evaluating interface {}.existingSecret`) unless `bluesky.existingSecret` was passed, and `ALLOW_PUBLIC_READ` and `ALLOW_REGISTRATION` rendered as `"<nil>"`, `FEED_BACKOFF_MAX_HOURS` and the MCP server's `replicas:` empty. The templates now give every value added since v0.13.1 its default themselves: `bluesky.existingSecret` (empty), `api.allowPublicRead` and `api.allowRegistration` (false), `scheduler.feedBackoffMaxHours` (6) and `mcpServer.replicaCount` (1), besides `scheduler.activeDeadlineSeconds` and `worker.strategy`, which had theirs since #480. An explicit `false` or `0` is kept. A fresh install renders as before. A chart test renders the templates with the values of v0.13.1.
+
+**Upgrade notes**
+- A 0.13.x release upgrades to 1.0 with the command of `docs/releasing.md` and no extra `--set`; pass a new value only to choose something other than its default (for example `bluesky.existingSecret`). `helm/README.md` says what `--reuse-values` carries and what it does not.
+
 ## [v0.13.1] — 2026-12-07
 
 A maintenance release from the `release/0.13` branch, cut from v0.13.0. It carries dependency updates only; the work for 1.0 that is on `main` (the removal of the userspace, #438, and what followed) is not in it. Nothing changes for callers, and there are no upgrade steps.

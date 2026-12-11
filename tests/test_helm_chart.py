@@ -1,5 +1,6 @@
 """The rendered Helm chart gives every workload the settings it reads."""
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -266,6 +267,82 @@ def test_the_release_values_render() -> None:
     docs = _render("-f", str(CHART / "values-release.yaml"))
 
     assert any(doc.get("kind") == "CronJob" for doc in docs)
+
+
+V0_13_VALUES = Path(__file__).resolve().parent / "fixtures" / "helm-values-v0.13.1.yaml"
+
+# The kind of overrides a production release carries in its stored values.
+PRODUCTION_OVERRIDES = [
+    "--set", "api.image.tag=1.0.0",
+    "--set", "ui.image.tag=1.0.0",
+    "--set", "nginx.ingress.host=moirai.example.net",
+    "--set", "eventGroups.enabled=true",
+    "--set", "defaultUserspace=23452b08-0000-4000-8000-000000000000",
+]  # fmt: skip
+
+
+def _render_reusing_v0_13_values(tmp_path: Path, *args: str) -> str:
+    """Render as `helm upgrade --reuse-values` does from a 0.13.x release (#504).
+
+    Helm then takes the chart defaults of the previous release, not the new
+    chart's values.yaml, so a value added since 0.13 does not exist.
+    """
+    chart = tmp_path / "helm"
+    shutil.copytree(CHART, chart)
+    shutil.copyfile(V0_13_VALUES, chart / "values.yaml")
+    return subprocess.run(
+        ["helm", "template", "moirai", str(chart), *PRODUCTION_OVERRIDES, *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def test_an_upgrade_with_reused_0_13_values_renders_the_new_defaults(
+    tmp_path: Path,
+) -> None:
+    out = _render_reusing_v0_13_values(tmp_path)
+    docs = [doc for doc in yaml.safe_load_all(out) if doc]
+
+    assert "<nil>" not in out
+    assert not re.search(r"^\s*(- )?(value|replicas):\s*$", out, re.MULTILINE)
+    assert _workloads_with(docs, "ALLOW_PUBLIC_READ") == {"moirai-api": "false"}
+    assert _workloads_with(docs, "ALLOW_REGISTRATION") == {"moirai-api": "false"}
+    assert _workloads_with(docs, "FEED_BACKOFF_MAX_HOURS") == {
+        "moirai-worker": "6",
+        "moirai-scheduler": "6",
+    }
+    assert _workloads_with(docs, "BLUESKY_HANDLE") == {}
+    replicas = {
+        d["metadata"]["name"]: d["spec"].get("replicas")
+        for d in docs
+        if d["kind"] == "Deployment"
+    }
+    assert replicas["moirai-mcp-server"] == 1
+    assert _worker(docs)["spec"]["strategy"] == ROLLING
+    job = _cronjob(docs)["spec"]["jobTemplate"]["spec"]
+    assert job["activeDeadlineSeconds"] == 480
+
+
+def test_an_upgrade_with_reused_0_13_values_can_set_the_new_values(
+    tmp_path: Path,
+) -> None:
+    out = _render_reusing_v0_13_values(
+        tmp_path,
+        "--set", "bluesky.existingSecret=moirai-bluesky",
+        "--set", "api.allowPublicRead=true",
+        "--set", "scheduler.feedBackoffMaxHours=0",
+    )  # fmt: skip
+    docs = [doc for doc in yaml.safe_load_all(out) if doc]
+
+    assert _workloads_with(docs, "BLUESKY_HANDLE").keys() == {
+        "moirai-api",
+        "moirai-mcp-server",
+    }
+    assert 'name: "moirai-bluesky"' in out
+    assert _workloads_with(docs, "ALLOW_PUBLIC_READ") == {"moirai-api": "true"}
+    # 0 turns the backoff off; it is not replaced by the default.
+    assert set(_workloads_with(docs, "FEED_BACKOFF_MAX_HOURS").values()) == {"0"}
 
 
 def test_couchdb_gets_no_section_it_ignores() -> None:
