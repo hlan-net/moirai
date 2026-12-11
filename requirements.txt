@@ -19,7 +19,7 @@ validators==0.36.0
 bleach==6.4.0
 starlette==1.10.0
 prometheus_client==0.26.0
-google-genai==3.7.0
+google-genai==3.8.0
 # Not imported here: websockets is needed by google-genai and atproto, google-auth
 # by google-genai; pinned for reproducible builds.
 websockets==17.4
