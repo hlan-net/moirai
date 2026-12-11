@@ -28,8 +28,10 @@ from .db import (
 from .bluesky_ops import (
     bluesky_credentials,
     bluesky_uri_to_url,
-    generate_bluesky_post_text,
+    existing_bluesky_post,
     post_to_bluesky,
+    propose_issue_post_text,
+    BLUESKY_MAX_CHARS,
 )
 from .llm.catalog import resolve_llm_config
 from .llm.aisa import aisa_status
@@ -1040,7 +1042,14 @@ def get_mythology():
 @jwt_required
 @limiter.limit("10/minute")
 def share_issue(issue_id: str):
-    """Share an issue to a social platform (currently Bluesky)."""
+    """Share an issue to a social platform (currently Bluesky).
+
+    An Issue already shared is refused with 409 and the URL of its post
+    (#494). When the model cannot write the post, nothing is posted (502,
+    #495). When Bluesky fails the answer is 502 too, but the post may have
+    gone out. A post that could not be recorded on the Issue is still 200,
+    with a ``warning`` not to post it again.
+    """
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
@@ -1054,21 +1063,60 @@ def share_issue(issue_id: str):
     if not bluesky_handle or not bluesky_app_password:
         return jsonify({"error": "Bluesky credentials not configured"}), 400
 
+    posted = existing_bluesky_post(issue)
+    if posted:
+        error = {
+            "error": "This Issue was already shared to Bluesky",
+            "uri": posted,
+            "url": bluesky_uri_to_url(posted, bluesky_handle) or posted,
+        }
+        return jsonify(error), 409
+
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    post_text = generate_bluesky_post_text(issue, articles_of_issue(issue), llm_config)
+    proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+    if not proposal.generated:
+        error = {"error": "The model could not write the post; nothing was posted"}
+        return jsonify(error), 502
+    post_text = proposal.text[:BLUESKY_MAX_CHARS]
 
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
     except Exception:
+        # The post may be public already (a timeout after Bluesky accepted
+        # it), so the answer does not say that nothing was posted.
         logger.error("Bluesky post failed", exc_info=True)
-        return jsonify({"error": "Bluesky post failed"}), 502
+        return (
+            jsonify(
+                {
+                    "error": "Bluesky post failed. It may still have been "
+                    "published; check the account before trying again."
+                }
+            ),
+            502,
+        )
 
     social_posts = issue.get("social_posts") or {}
     social_posts["bluesky"] = post_uri
-    update_couchdb_doc_safe("issues", issue_id, {"social_posts": social_posts})
+    recorded = update_couchdb_doc_safe(
+        "issues", issue_id, {"social_posts": social_posts}
+    )
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
-    return jsonify({"status": "shared", "uri": post_uri, "url": post_url})
+    body = {"status": "shared", "uri": post_uri, "url": post_url}
+    if not recorded:
+        # The post is public; only the record is missing, so the next share
+        # would not be refused (#494). Said, so that nobody posts it again.
+        # The id logged is the stored document's, not the request path's.
+        logger.error(
+            "Issue %s was posted to Bluesky (%s) but not marked",
+            issue.get("_id"),
+            post_uri,
+        )
+        body["warning"] = (
+            "Shared, but the Issue could not be updated to record it. "
+            "Do not post it again."
+        )
+    return jsonify(body)
 
 
 # --- Config ---
@@ -1542,3 +1590,61 @@ def search_issues_endpoint():
         )
 
     return jsonify({"total": len(results), "query": query, "results": results})
+
+
+# --- Bluesky account (#483) ---
+# One sign-in against Bluesky per call: few are needed, and Bluesky limits
+# sign-ins per account, so the rate is kept below that of the share route.
+# The deployment has one account, so the count is one for all callers, not
+# one per token (_bluesky_account_rate_limit_key): a second admin, or a
+# new token, gets no fresh budget. It is shared across processes and
+# replicas when the limiter counts in Redis (REDIS_HOST, the Helm default);
+# without Redis each API process counts on its own. The limit is checked
+# after admin_required, so a caller who is not an admin cannot use it up.
+BLUESKY_ACCOUNT_TEST_RATE_LIMIT = "3/minute;20/hour"
+
+
+def _bluesky_account_rate_limit_key() -> str:
+    """One key for every caller: the budget is the account's, not a token's."""
+    return "bluesky-account"
+
+
+@api_blueprint.route("/bluesky/account/test", methods=["POST"])
+@admin_required
+@limiter.limit(
+    BLUESKY_ACCOUNT_TEST_RATE_LIMIT, key_func=_bluesky_account_rate_limit_key
+)
+def test_bluesky_account():
+    """Sign in with the deployment's Bluesky credentials and show the account.
+
+    The credentials come from the environment (the Secret) only; nothing is
+    stored or taken from the request. The answer names the account as
+    Bluesky sees it, never the app password, and a failed sign-in answers
+    without the exception's text, which may quote the request.
+    """
+    from .bluesky_ops import bluesky_account, sign_in_failure
+
+    handle, app_password = bluesky_credentials()
+    if not handle or not app_password:
+        return (
+            jsonify(
+                {
+                    "error": "Bluesky credentials not configured: set BLUESKY_HANDLE "
+                    "and BLUESKY_APP_PASSWORD"
+                }
+            ),
+            400,
+        )
+
+    try:
+        account = bluesky_account(handle, app_password)
+    except Exception as exc:
+        # The type only: the message of an atproto error can carry the request.
+        logger.error("Bluesky sign-in test failed: %s", type(exc).__name__)
+        reason, message = sign_in_failure(exc)
+        return (
+            jsonify({"error": message, "reason": reason, "handle": handle}),
+            502,
+        )
+
+    return jsonify({"status": "ok", **account})

@@ -5,6 +5,7 @@ import logging
 from functools import wraps
 from flask import Blueprint, request, jsonify, g
 from api.extensions import AUTH_RATE_LIMIT, AUTH_RATE_LIMIT_KEY, limiter
+from api.bluesky_ops import bluesky_credentials
 from api.passwords import hash_password, verify_password
 from api.db import (
     get_user_by_email,
@@ -81,9 +82,24 @@ def get_public_auth_config():
     }
 
 
+def bluesky_handle_for_caller() -> dict:
+    """The handle of the deployment's Bluesky account, for a signed-in caller (#483).
+
+    The person who shares sees the account the post goes out under. The
+    route is open to anybody, so an anonymous caller is not told which
+    account the deployment posts from, nor whether it has one; only the
+    handle, never the app password. Empty when sharing is off.
+    """
+    signed_in, _, _ = verify_auth_header(request.headers.get("Authorization"))
+    if not signed_in:
+        return {}
+    handle, app_password = bluesky_credentials()
+    return {"bluesky_handle": handle if handle and app_password else ""}
+
+
 @auth_blueprint.route("/config", methods=["GET"])
 def auth_config():
-    return jsonify(get_public_auth_config())
+    return jsonify({**get_public_auth_config(), **bluesky_handle_for_caller()})
 
 
 def _json_object() -> dict:
