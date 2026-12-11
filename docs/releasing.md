@@ -30,7 +30,7 @@ Every release updates these files together, in the release PR:
 
 `version.py` is not edited. It reads `APP_VERSION` and `BUILD_NUMBER` from `/etc/moirai/build-info`, which the image build writes from the git tag.
 
-The lifecycle is: **release PR → merge → tag → image build → GitHub Release → deploy → verify**.
+The lifecycle is: **release PR → merge → tag → image build → GitHub Release → image check → deploy → verify**.
 
 ---
 
@@ -82,18 +82,50 @@ gh run watch "$RUN_ID" --exit-status
 gh release create vX.Y.Z --generate-notes --verify-tag
 ```
 
-### 5. Deploy to Production
+### 5. Check that the images can be pulled
 
 ```bash
-helm upgrade moirai-release helm/ \
+git checkout main && git pull
+python3 scripts/check_release_images.py X.Y.Z
+```
+
+The script reads GHCR anonymously, so it needs no login while the packages are public, and it needs only `python3`. For both images, `ghcr.io/hlan-net/moirai` and `ghcr.io/hlan-net/moirai-ui`, it fetches the index of the tag, the linux/arm64 image it lists, and checks that the image's config and layers are there. It prints one line per image and exits 0 when both can be pulled, 1 when one cannot, and 2 when it could not tell (a network error, or a package that cannot be read anonymously).
+
+Every node of the production cluster is arm64. To confirm that once:
+
+```bash
+kubectl get nodes -o jsonpath='{range .items[*]}{.status.nodeInfo.architecture}{"\n"}{end}' | sort -u
+```
+
+For another platform, pass `--platform linux/amd64`.
+
+Do not deploy if it fails. The likely causes are that the image build of step 3 has not finished, or that housekeeping deleted platform images of the release (#478).
+
+### 6. Deploy to Production
+
+```bash
+git fetch --tags
+CHART_DIR=$(mktemp -d)
+git archive vX.Y.Z helm | tar -x -C "$CHART_DIR"
+helm upgrade moirai-release "$CHART_DIR/helm" \
   --namespace moirai-release \
   --reuse-values \
   --set api.image.tag=X.Y.Z \
-  --set ui.image.tag=X.Y.Z
+  --set ui.image.tag=X.Y.Z \
+  --rollback-on-failure \
+  --timeout 10m
 ```
 
-### 6. Verify
+The chart comes from the release tag. `main` can hold chart changes that are not released, and the OCI chart (`oci://ghcr.io/hlan-net/charts/moirai`) is pushed again by every change to `helm/` on `main`, under the version that `Chart.yaml` holds there. The tag's chart includes its CouchDB dependency (`helm/charts/`), so it installs as it is.
 
+`--rollback-on-failure` (`--atomic` in Helm 3) waits for the workloads and returns to the previous revision if they are not ready within `--timeout`. Ten minutes leaves time for the first pull of the API image on the arm64 nodes, which takes minutes; an image that cannot be pulled is stopped by step 5, not by the timeout.
+
+### 7. Verify
+
+- `helm history moirai-release -n moirai-release --max 3`: the last revision is `deployed` with the new chart. A description "Rollback to N" means that the upgrade failed and was undone.
+- `kubectl get deploy -n moirai-release -o wide`: every image ends in `:X.Y.Z`, and every Deployment is READY.
+- `kubectl get cronjob,jobs -n moirai-release -o wide`: no scheduler job is active with an image other than `:X.Y.Z`, and at the next 10-minute slot a job with `:X.Y.Z` reaches COMPLETIONS 1/1.
+- After a rollback, a scheduler job of the failed version ends by itself after `scheduler.activeDeadlineSeconds` (8 minutes); `kubectl delete job <name> -n moirai-release` ends it at once. A job started before the chart of #480 was deployed has no deadline and must be deleted by hand.
 - The About page shows `Moirai vX.Y.Z (<build number>)`.
 - Work through the "after deploy" items in the release PR and in the changelog entries of the release.
 
@@ -103,7 +135,7 @@ helm upgrade moirai-release helm/ \
 
 - **Tag Alignment:** The tag must point exactly to the version-bump commit. Check with `git show vX.Y.Z`.
 - **Order of Operations:** Never create a GitHub Release before the git tag is pushed and its image build has succeeded.
-- **Which images are kept:** the nightly `ghcr-housekeeping.yml` keeps the latest release of each major version (the last `0.x`, the last `1.x`, ...), the newest development images and the build cache, each with what it refers to (the platform images and attestations of a multi-platform image are versions without a tag). An older release of the same major is deleted in the first nightly run after the newer one is a day old. So deploy a new release within a day of building it, and note that **a rollback to the previous release then works only while its image is in the nodes' cache**. It plans the deletions of every package first, and stops without deleting anything from any of them if it cannot read a kept manifest. Before a deploy, `docker buildx imagetools inspect ghcr.io/hlan-net/moirai:X.Y.Z` shows whether the platforms are there.
+- **Which images are kept:** the nightly `ghcr-housekeeping.yml` keeps the latest release of each major version (the last `0.x`, the last `1.x`, ...), the newest development images and the build cache, each with what it refers to (the platform images and attestations of a multi-platform image are versions without a tag). An older release of the same major is deleted in the first nightly run after the newer one is a day old. So deploy a new release within a day of building it, and note that **a rollback to the previous release then works only while its image is in the nodes' cache**. It plans the deletions of every package first, and stops without deleting anything from any of them if it cannot read a kept manifest. Before a deploy, step 5 checks that the platform images are there. `docker buildx imagetools inspect` is not enough: it shows the index, not whether the platform images behind it still exist, and in 0.13.1 the index survived its arm64 images.
 - **Every version gets a tag.** A release commit without a tag has no images (this happened to v0.10.1; its changes shipped in v0.10.2).
 
 ### Correcting Mistakes
