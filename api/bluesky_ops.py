@@ -108,22 +108,61 @@ def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
 
     Returns the handle, display name, avatar URL and DID of the profile. A
     server that does not serve the Bluesky profile still lets the sign-in
-    through; the configured handle is then all there is. Raises on a failed
-    sign-in; the caller must not pass the exception's text on, as it may
-    quote the request.
+    through; the handle and DID then come from the session, which has them
+    without the profile. Raises on a failed sign-in (see
+    ``sign_in_failure()``); the caller must not pass the exception's text
+    on, as it may quote the request.
     """
     from atproto import Client
 
     client = Client()
+    sessions = []
+    client.on_session_change(lambda _event, session: sessions.append(session))
     profile = client.login(handle, app_password)
     if profile is None:
-        return {"handle": handle, "display_name": None, "avatar": None, "did": None}
+        session = sessions[-1] if sessions else None
+        return {
+            "handle": getattr(session, "handle", None) or handle,
+            "display_name": None,
+            "avatar": None,
+            "did": getattr(session, "did", None),
+        }
     return {
         "handle": profile.handle,
         "display_name": profile.display_name or None,
         "avatar": profile.avatar or None,
         "did": profile.did,
     }
+
+
+def sign_in_failure(exc: Exception) -> tuple[str, str]:
+    """Why a sign-in failed, as a reason code and a short message (#483).
+
+    Told apart by the exception's type only, never its text, which can quote
+    the request and so the password. atproto raises UnauthorizedError for a
+    401/403 (a wrong handle or app password), RateLimitExceededError for a
+    429, and NetworkError (InvokeTimeoutError among them) when Bluesky
+    cannot be reached, times out or answers 502.
+    """
+    from atproto import exceptions
+
+    if isinstance(exc, exceptions.UnauthorizedError):
+        return (
+            "credentials",
+            "Bluesky refused the sign-in: check the handle and the app password "
+            "in the deployment's Secret",
+        )
+    if isinstance(exc, exceptions.RateLimitExceededError):
+        return (
+            "rate_limited",
+            "Bluesky is limiting sign-ins to this account: try again later",
+        )
+    if isinstance(exc, exceptions.NetworkError):
+        return (
+            "unreachable",
+            "Bluesky could not be reached or did not answer: try again later",
+        )
+    return ("failed", "Bluesky sign-in failed")
 
 
 def bluesky_uri_to_url(uri: str, handle: str) -> Optional[str]:
