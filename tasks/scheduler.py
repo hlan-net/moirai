@@ -39,7 +39,11 @@ def get_dynamic_interval(default_interval: int) -> int:
             config = res.json()
             return int(config.get("iteration_interval", default_interval))
     except Exception:
-        pass
+        logger.warning(
+            "Could not read iteration_interval from the config; using %s",
+            default_interval,
+            exc_info=True,
+        )
     return default_interval
 
 
