@@ -14,11 +14,15 @@ import pytest  # noqa: E402
 
 from api import auth_utils  # noqa: E402
 from api.auth import create_access_token  # noqa: E402
+from api.extensions import limiter  # noqa: E402
 from main import app  # noqa: E402
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    # These tests are about the input; the sign-in rate limit would count
+    # them together with the requests of the other test files.
+    monkeypatch.setattr(limiter, "enabled", False)
     app.config["TESTING"] = True
     with app.test_client() as test_client:
         yield test_client
