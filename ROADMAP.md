@@ -159,6 +159,7 @@ Issue creation had its UI in the views #375 removed; the backend remains. Both i
 
 ## 📚 Reference Documentation
 
+- **[Open questions](docs/open-questions.md):** Decisions not yet taken, and what waits for each.
 - **[Architecture Overview](docs/architecture.md):** The high-level system design.
 - **[Observability & Intervention UI](docs/observability-intervention-ui.md):** Sessions, approvals, cancellation. The backend exists; the UI design predates the Stream-only UI.
 - **[Metrics & Alerting](docs/metrics-and-alerting.md):** Prometheus instrumentation, alerts, and Grafana dashboards.
