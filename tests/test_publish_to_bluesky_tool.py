@@ -8,7 +8,7 @@ agents inside the server have no caller and may call it.
 import asyncio
 import os
 from contextlib import contextmanager
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("ADMIN_PASSWORD", "test-password")
 
@@ -104,3 +104,30 @@ def test_without_credentials_the_tool_gives_a_validation_error(backend, monkeypa
     assert "BLUESKY_HANDLE" in result["message"]
     backend["post"].assert_not_called()
     backend["update"].assert_not_called()
+
+
+def test_a_failed_post_is_not_retried_by_the_agent_runtime(backend):
+    """A post whose answer was lost may be public: one attempt, no more (#475)."""
+    from tasks.tracing_mcp_client import TracingMCPClient
+
+    backend["post"].side_effect = TimeoutError("no answer")
+
+    client = TracingMCPClient(InProcessMCPClient(mcp), MagicMock(), "session-1")
+    result = client.call_tool("publish_to_bluesky", issue_id="i1")
+
+    assert backend["post"].call_count == 1
+    assert result["status"] == "error"
+    assert result["retryable"] is False
+    assert "may still have been published" in result["message"]
+    backend["update"].assert_not_called()
+
+
+def test_a_post_that_could_not_be_recorded_is_not_reported_as_plain_success(backend):
+    backend["update"].return_value = False
+
+    with caller(ADMIN):
+        result = _call(issue_id="i1")
+
+    assert result["status"] != "success"
+    assert result["data"]["post_uri"] == "at://did:plc:x/post/1"
+    assert "Do not post it again" in result["message"]

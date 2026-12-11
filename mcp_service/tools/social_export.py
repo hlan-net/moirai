@@ -20,10 +20,13 @@ from api.llm.catalog import resolve_llm_config
 from mcp_service.core import admin_required, experimental_tool
 
 from ..responses import (
+    MCPErrorCode,
+    NextAction,
+    error,
+    partial_success,
     success,
     validation_error,
     not_found_error,
-    transient_error,
 )
 
 logger = logging.getLogger(__name__)
@@ -65,17 +68,37 @@ def publish_to_bluesky(issue_id: str) -> dict:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
     except Exception as exc:
         logger.error("Bluesky post failed for issue %s: %s", issue_id, exc)
-        return transient_error(
-            message=f"Bluesky post failed: {exc}",
-            retry_after_ms=5000,
+        # Not retryable: a post whose answer was lost may be public already,
+        # and the agent runtime repeats a retryable call by itself, without a
+        # new approval. A human looks at the account before anyone posts again.
+        return error(
+            MCPErrorCode.TRANSIENT_NETWORK,
+            f"Bluesky post failed: {exc}. The post may still have been "
+            "published; check the account before trying again.",
+            retryable=False,
+            next_action=NextAction.ESCALATE,
         ).to_dict()
 
     # Store post URI on the issue document
     social_posts = issue.get("social_posts") or {}
     social_posts["bluesky"] = post_uri
-    update_couchdb_doc_safe("issues", issue_id, {"social_posts": social_posts})
+    recorded = update_couchdb_doc_safe(
+        "issues", issue_id, {"social_posts": social_posts}
+    )
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
+    if not recorded:
+        logger.error(
+            "Issue %s was posted to Bluesky (%s) but not marked", issue_id, post_uri
+        )
+        return partial_success(
+            data={"post_url": post_url, "post_uri": post_uri, "issue_id": issue_id},
+            message=(
+                f"Shared to Bluesky: {post_url}, but the Issue could not be "
+                "updated to record it. Do not post it again."
+            ),
+            next_action=NextAction.ESCALATE,
+        ).to_dict()
     return success(
         data={
             "post_url": post_url,
