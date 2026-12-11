@@ -2,9 +2,9 @@
 Bluesky social export helpers.
 
 Provides LLM-based post generation and atproto Client posting.
-Used by the POST /api/issues/<id>/share endpoint, the two article routes
-(POST /api/articles/share/preview and /share, #379) and the
-publish_to_bluesky MCP tool.
+Used by the two Issue routes (POST /api/issues/<id>/share/preview and
+/share, #474), the two article routes (POST /api/articles/share/preview and
+/share, #379) and the publish_to_bluesky MCP tool.
 """
 
 import logging

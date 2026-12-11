@@ -19,6 +19,7 @@ os.environ.setdefault(
 )
 
 import pytest  # noqa: E402
+from flask import g  # noqa: E402
 
 from api.bluesky_ops import existing_bluesky_post  # noqa: E402
 from mcp_service import main  # noqa: E402,F401  (imports the tool modules)
@@ -55,6 +56,13 @@ def no_rate_limit():
     limiter.enabled = before
 
 
+def _as_admin():
+    """The route is an admin's since #474."""
+    g.user_id = "admin-1"
+    g.user_role = "admin"
+    return True, ""
+
+
 @pytest.fixture
 def world(monkeypatch):
     """The account set, the model's provider and Bluesky mocked, the Issue
@@ -70,7 +78,7 @@ def world(monkeypatch):
 
     with (
         patch("api.llm.factory.LLMProviderFactory.get_provider", return_value=provider),
-        patch("api.auth.verify_request_auth", return_value=(True, "")),
+        patch("api.auth.verify_request_auth", side_effect=_as_admin),
         patch("api.routes.fetch_from_couchdb", side_effect=fetch),
         patch("api.routes.articles_of_issue", return_value=[]),
         patch("api.routes.resolve_llm_config", return_value={"provider": "ollama"}),
