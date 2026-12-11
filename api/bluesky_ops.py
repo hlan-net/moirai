@@ -116,16 +116,20 @@ def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
     from atproto import Client
 
     client = Client()
-    sessions = []
-    client.on_session_change(lambda _event, session: sessions.append(session))
+    session: dict[str, Optional[str]] = {}
+
+    def remember(_event: object, created: object) -> None:
+        session["handle"] = getattr(created, "handle", None)
+        session["did"] = getattr(created, "did", None)
+
+    client.on_session_change(remember)
     profile = client.login(handle, app_password)
     if profile is None:
-        session = sessions[-1] if sessions else None
         return {
-            "handle": getattr(session, "handle", None) or handle,
+            "handle": session.get("handle") or handle,
             "display_name": None,
             "avatar": None,
-            "did": getattr(session, "did", None),
+            "did": session.get("did"),
         }
     return {
         "handle": profile.handle,
