@@ -12,6 +12,9 @@ The deployment's Bluesky account stays in the Secret (`BLUESKY_HANDLE`, `BLUESKY
 **Upgrade notes**
 - Nothing to do. Naming the account in the share dialog of the Stream page comes with that dialog (#471, #474).
 
+### The post of a shared Issue is written from its newest articles (#482)
+`articles_of_issue()` looked up the first ten article members of an Issue. Members are appended over time and articles expire after `ARTICLE_EXPIRATION_DAYS`, so an Issue older than that got the titles of articles that were gone, and its post was written from the title and description alone ("(no linked articles)"), although it had newer articles. The links are now walked from the newest member until ten articles are found, and returned in the order of the members. A share asks for at most thirty links (`LOOKUPS_PER_ARTICLE` times the limit), so an Issue with hundreds of expired members stays cheap; a link that appears more than once is asked for once. This applies to `POST /api/issues/<id>/share` and to `publish_to_bluesky`.
+
 ### MCP: `publish_to_bluesky` is served, for admins (#475)
 The tool `publish_to_bluesky` was defined but the MCP server never loaded its module, so no client or agent could call it. It is now served, as an experimental tool. An MCP caller who is not an admin is refused (`PERMISSION_DENIED`) and nothing is posted. An agent running inside the server has no caller and may call it: the model writes the post from the Issue and its articles, and it goes out at once, in public, from the deployment's Bluesky account (`BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`), with nobody reviewing the text. The tool is in the approval gate's list of destructive tools, so an agent whose config has `require_approval: true` waits for a human's decision before it posts (when the server has Redis). Without credentials the tool answers with a validation error.
 
