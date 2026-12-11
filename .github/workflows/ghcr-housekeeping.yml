@@ -112,11 +112,11 @@ jobs:
             total_count="$(jq 'length' <<< "$versions_json")"
             echo "Total versions found: $total_count"
 
-            # Kept for their own sake: the latest release (x.y.z) of each
-            # major version, the build cache and the newest KEEP_COUNT other
-            # tagged versions. While the latest release of a major is younger
-            # than a day, the release before it is kept as well. Every other
-            # older release of that major is deleted.
+            # Kept for their own sake: the two latest releases (x.y.z) of each
+            # major version (the current one and a rollback reserve), the
+            # build cache and the newest KEEP_COUNT other tagged versions. An
+            # older release is kept as well while the release after it is
+            # younger than a day. Every other older release is deleted.
             kept_json="$(jq --argjson keep "$KEEP_COUNT" --arg cutoff "$CUTOFF" -f "$SCRIPTS/ghcr-kept-roots.jq" <<< "$versions_json")"
             echo "Versions kept by tag: $(jq 'length' <<< "$kept_json")"
 

@@ -45,10 +45,11 @@ def _image(vid: int, name: str, tags: list[str], day: int) -> list[dict]:
     ]
 
 
-# Two releases of 0.x, then seven newer development images, the cache and a
-# leftover.
+# Three releases of 0.x, then seven newer development images, the cache and
+# a leftover.
 VERSIONS = (
-    _image(10, "release-old", ["0.13.0"], 1)
+    _image(5, "release-oldest", ["0.12.1"], 1)
+    + _image(10, "release-old", ["0.13.0"], 1)
     + _image(20, "release", ["0.13.1", "0.13", "0", "latest"], 2)
     + [
         v
@@ -108,26 +109,54 @@ def _names(kept: list[dict]) -> set[str]:
     return {root["name"].removeprefix("sha256:") for root in kept}
 
 
-def test_the_latest_release_the_cache_and_the_newest_tagged_versions_are_kept():
+def test_the_two_latest_releases_the_cache_and_the_newest_tagged_versions_are_kept():
     kept = {root["name"]: root["resolve"] for root in _kept()}
 
     assert kept == {
         "sha256:cache": False,
         "sha256:release": True,
+        "sha256:release-old": True,
         **{f"sha256:dev{d}": True for d in range(3, 8)},
     }
 
 
-def test_an_older_release_of_the_same_major_goes_with_its_platform_images():
+def test_a_third_release_of_the_same_major_goes_with_its_platform_images():
     kept = _kept()
     deleted = _deleted(kept, _referenced(kept))
 
-    # 0.13.0 and its parts, the two oldest development images with theirs,
-    # and the leftover. 0.13.1 and its parts stay.
-    assert deleted == {10, 11, 12, 13, 110, 111, 112, 113, 120, 121, 122, 123, 901}
+    # 0.12.1 and its parts, the two oldest development images with theirs,
+    # and the leftover. 0.13.1, 0.13.0 and their parts stay.
+    assert deleted == {5, 6, 7, 8, 110, 111, 112, 113, 120, 121, 122, 123, 901}
 
 
-def test_the_latest_of_each_major_is_kept_after_a_new_major_is_released():
+def test_the_owners_example():
+    """0.12.1, 0.13.0 and 0.13.1: 0.13.1 and 0.13.0 stay, 0.12.1 goes. After
+    1.0.0, the last two of 0.x stay with it."""
+    versions = (
+        _image(10, "zero-twelve-one", ["0.12.1"], 1)
+        + _image(20, "zero-thirteen-zero", ["0.13.0"], 2)
+        + _image(30, "zero-thirteen-one", ["0.13.1", "0.13", "0", "latest"], 3)
+    )
+    assert _names(_kept(keep=0, versions=versions)) == {
+        "zero-thirteen-one",
+        "zero-thirteen-zero",
+    }
+
+    with_one = versions + _image(40, "one-zero-zero", ["1.0.0", "1.0", "1"], 4)
+    assert _names(_kept(keep=0, versions=with_one)) == {
+        "zero-thirteen-one",
+        "zero-thirteen-zero",
+        "one-zero-zero",
+    }
+
+
+def test_a_major_with_only_one_release_keeps_it():
+    versions = _image(10, "only", ["2.0.0"], 1)
+
+    assert _names(_kept(keep=0, versions=versions)) == {"only"}
+
+
+def test_the_two_latest_of_each_major_are_kept_after_a_new_major_is_released():
     versions = (
         VERSIONS
         + _image(30, "one-zero-zero", ["1.0.0"], 11)
@@ -136,25 +165,40 @@ def test_the_latest_of_each_major_is_kept_after_a_new_major_is_released():
 
     assert _names(_kept(keep=0, versions=versions)) == {
         "cache",
-        "release",  # 0.13.1, the last 0.x
+        "release",  # 0.13.1 and 0.13.0, the last two of 0.x
+        "release-old",
         "one-zero-one",
+        "one-zero-zero",
     }
 
 
-def test_the_previous_release_stays_while_the_latest_is_younger_than_a_day():
-    """A release built today has not been deployed yet: production still
-    pulls the one before it."""
+def test_a_release_stays_while_the_one_after_it_is_younger_than_a_day():
+    """A release built and superseded by a hotfix on the same day has not
+    been deployed: production still pulls the one before both."""
     versions = (
-        _image(10, "older", ["0.12.1"], 1)
-        + _image(20, "previous", ["0.13.1"], 2)
-        + _image(30, "today", ["0.14.0", "0.14", "0", "latest"], 11)
+        _image(10, "oldest", ["0.12.0"], 1)
+        + _image(20, "production", ["0.12.1"], 2)
+        + _image(30, "superseded", ["0.13.0"], 11)
+        + _image(40, "hotfix", ["0.13.1", "0.13", "0", "latest"], 11)
     )
 
     young = _kept(keep=0, versions=versions, cutoff="2026-12-10T12:00:00Z")
-    assert _names(young) == {"previous", "today"}
+    assert _names(young) == {"production", "superseded", "hotfix"}
 
     a_day_later = _kept(keep=0, versions=versions, cutoff="2026-12-11T12:00:00Z")
-    assert _names(a_day_later) == {"today"}
+    assert _names(a_day_later) == {"superseded", "hotfix"}
+
+
+def test_several_releases_on_one_day_keep_the_one_production_runs():
+    versions = (
+        _image(10, "production", ["0.12.1"], 2)
+        + _image(20, "first", ["0.13.0"], 11)
+        + _image(30, "second", ["0.13.1"], 11)
+        + _image(40, "third", ["0.13.2"], 11)
+    )
+
+    young = _kept(keep=0, versions=versions, cutoff="2026-12-10T12:00:00Z")
+    assert _names(young) == {"production", "first", "second", "third"}
 
 
 def test_versions_without_tags_or_metadata_are_not_releases():
@@ -179,14 +223,15 @@ def test_versions_without_tags_or_metadata_are_not_releases():
 
 
 def test_latest_is_by_version_number_not_by_date():
-    """0.9.0 built after 0.13.1, and 0.13.10 against 0.13.9."""
+    """0.9.0 built after 0.13.10, and 0.13.10 against 0.13.9."""
     versions = (
         _image(10, "rebuilt-old", ["0.9.0"], 9)
         + _image(20, "nine", ["0.13.9"], 2)
         + _image(30, "ten", ["0.13.10"], 1)
+        + _image(40, "eight", ["0.13.8"], 3)
     )
 
-    assert _names(_kept(keep=0, versions=versions)) == {"ten"}
+    assert _names(_kept(keep=0, versions=versions)) == {"ten", "nine"}
 
 
 def test_without_the_registry_answer_the_parts_would_be_deleted():
@@ -200,10 +245,10 @@ def test_a_version_younger_than_the_cutoff_is_left_alone():
     kept = _kept()
     deleted = _deleted(kept, _referenced(kept), cutoff="2026-12-04T00:00:00Z")
 
-    # Older than the cutoff: 0.13.0 (day 1), the first development image
+    # Older than the cutoff: 0.12.1 (day 1), the first development image
     # (day 3) and the leftover.
-    assert deleted == {10, 11, 12, 13, 110, 111, 112, 113, 901}
+    assert deleted == {5, 6, 7, 8, 110, 111, 112, 113, 901}
 
 
-def test_keeping_none_still_keeps_the_latest_release_and_the_cache():
-    assert _names(_kept(keep=0)) == {"cache", "release"}
+def test_keeping_none_still_keeps_the_two_latest_releases_and_the_cache():
+    assert _names(_kept(keep=0)) == {"cache", "release", "release-old"}
