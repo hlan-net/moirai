@@ -180,3 +180,16 @@ def test_the_experimental_tools_say_so_first():
         "delete_agent_config",
         "publish_to_bluesky",
     }
+
+
+def test_an_issue_cannot_be_added_to_itself(mock_db):
+    from mcp_service.tools.issues import _update_issue_internal
+
+    result = _update_issue_internal(
+        "issue_1", add_members=[dict(type="issue", id="issue_1")]
+    )
+
+    assert result["status"] == "error"
+    assert "member of itself" in result["message"]
+    mock_db["get"].assert_not_called()
+    mock_db["update"].assert_not_called()

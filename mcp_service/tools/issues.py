@@ -116,6 +116,8 @@ def _update_issue_internal(
     invalid = _invalid_member(list(add_members or []))
     if invalid:
         return validation_error(invalid).to_dict()
+    if any(m["type"] == ISSUE and m["id"] == issue_id for m in add_members or []):
+        return validation_error("An issue cannot be a member of itself.").to_dict()
 
     existing = _get_issue(issue_id)
     if not existing:
