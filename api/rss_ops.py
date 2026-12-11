@@ -1,9 +1,25 @@
-from xml.sax.saxutils import escape, quoteattr
+import re
+from xml.sax.saxutils import escape as _escape, quoteattr
 
 from api.issue_fields import KIND_EVENT
 
 # Namespace of Moirai's own attributes in /api/stream.rss (prefix ``moirai``).
 MOIRAI_RSS_NS = "https://github.com/hlan-net/moirai/ns/rss"
+
+# What XML 1.0 does not allow in a document, escaped or not: the C0 control
+# characters other than tab, line feed and carriage return, the two
+# non-characters and lone surrogates. A feed read by feedparser's tolerant
+# parser can carry them in a title or a summary, and one such article made
+# the whole stream unreadable for the page that parses it.
+_NOT_XML_CHARS = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def escape(value) -> str:
+    """``value`` as XML text: escaped, without what XML cannot hold.
+
+    None is the empty string.
+    """
+    return _escape(_NOT_XML_CHARS.sub("", "" if value is None else str(value)))
 
 
 def _generate_category_tags(article):

@@ -7,7 +7,7 @@ polls Redis for decisions.
 
 import logging
 
-from flask import Blueprint, abort, jsonify
+from flask import Blueprint, abort, g, jsonify
 
 from api.auth import jwt_required
 from api.extensions import get_redis_client
@@ -22,10 +22,28 @@ _APPROVAL_TTL = 600
 approval_blueprint = Blueprint("approvals", __name__)
 
 
+def _decode(value) -> str:
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
+
+def _may_decide(pending: dict) -> bool:
+    """May the caller decide this request?
+
+    An admin decides any request; a user decides those of their own agents
+    (`owner_user_id`, written by the approval gate). A request without an
+    owner belongs to the deployment, so to an admin.
+    """
+    if getattr(g, "user_role", None) == "admin":
+        return True
+    fields = {_decode(k): _decode(v) for k, v in pending.items()}
+    owner = fields.get("owner_user_id")
+    return bool(owner) and owner == getattr(g, "user_id", None)
+
+
 @approval_blueprint.route("/approvals/pending", methods=["GET"])
 @jwt_required
 def list_pending_approvals():
-    """List pending approval requests."""
+    """List the pending approval requests the caller may decide."""
     redis_client = get_redis_client()
     if not redis_client:
         return jsonify([])
@@ -60,12 +78,9 @@ def _read_pending_request(redis_client, rid) -> dict | None:
             return None
         if redis_client.exists(decision_key):
             return None
-        return {
-            (k.decode("utf-8") if isinstance(k, bytes) else k): (
-                v.decode("utf-8") if isinstance(v, bytes) else v
-            )
-            for k, v in data.items()
-        }
+        if not _may_decide(data):
+            return None
+        return {_decode(k): _decode(v) for k, v in data.items()}
     except Exception:
         logger.exception("Failed to read approval request")
         return None
@@ -100,6 +115,9 @@ def _decide(request_id: str, decision: str):
 
     if not data:
         abort(404, description="Approval request not found or expired")
+
+    if not _may_decide(data):
+        abort(403, description="Only the agent's owner or an admin may decide")
 
     decision_key = f"{_APPROVAL_DECISION_PREFIX}{request_id}"
     redis_client.set(decision_key, decision, ex=_APPROVAL_TTL)

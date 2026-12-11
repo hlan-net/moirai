@@ -7,7 +7,7 @@ Provides tools to:
 """
 
 from ..core import mcp
-from ..db import db_request
+from ..db import db_request, doc_path
 import json
 
 from tasks.annotator import (
@@ -59,7 +59,10 @@ def reannotate_article(article_id: str) -> dict:
 
     try:
         # Fetch the article
-        resp = db_request("GET", ARTICLES_DB, path=f"/{article_id}")
+        path = doc_path(article_id)
+        if path is None:
+            return not_found_error("article", article_id).to_dict()
+        resp = db_request("GET", ARTICLES_DB, path=path)
         if resp.status_code == 404:
             return not_found_error("article", article_id).to_dict()
         if resp.status_code >= 500:

@@ -24,6 +24,7 @@ from .db import (
     query_couchdb,
 )
 from .auth import jwt_required
+from .validation import request_json_object
 from .extensions import CHAT_RATE_LIMIT, limiter
 from .db_constants import EVENT_GROUP_ORIGIN
 from .issue_fields import article_member
@@ -851,7 +852,7 @@ def list_models():
 @limiter.limit(CHAT_RATE_LIMIT)
 @jwt_required
 def chat():
-    data = request.json
+    data = request_json_object()
     user_message = data.get("message")
     history = data.get("history", [])
     context = data.get("context")
@@ -979,7 +980,7 @@ def get_chat_session(session_id):
 @chat_blueprint.route("/chat/history", methods=["POST"])
 @jwt_required
 def create_chat_session():
-    data = request.json
+    data = request_json_object()
     context = data.get("context")
     title = _derive_context_session_title(context, data.get("title", "New Chat"))
     session_id = str(uuid.uuid4())
@@ -1009,7 +1010,7 @@ def update_chat_session(session_id):
     if session.get("user_id") != g.user_id:
         abort(403, description=ERROR_ACCESS_DENIED)
 
-    data = request.json
+    data = request_json_object()
 
     # Update fields if provided
     if "messages" in data:
@@ -1087,7 +1088,9 @@ def export_chat_session(session_id):
     llm_endpoint = session.get("llm_endpoint", "Unknown")
 
     markdown_content = f"# {title}\n\n"
-    markdown_content += f"Exported: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+    markdown_content += (
+        f"Exported: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+    )
     markdown_content += f"Provider: {llm_endpoint}\n"
     markdown_content += f"Model: {model}\n\n"
     markdown_content += (

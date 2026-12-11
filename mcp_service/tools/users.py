@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from api.passwords import hash_password
 from ..core import admin_required, experimental_tool
 from ..db import db_request, update_doc, delete_doc, store_doc
@@ -7,12 +7,17 @@ from ..responses import (
     validation_error,
     transient_error,
     internal_error,
+    not_found_error,
     error,
     MCPErrorCode,
     NextAction,
 )
 
 # --- User Management Tools ---
+
+
+# What update_doc() and delete_doc() answer for a document that is not there.
+DOCUMENT_NOT_FOUND = "Document not found."
 
 
 @experimental_tool()
@@ -108,7 +113,7 @@ def add_user(email: str, password: str, role: str = "user") -> dict:
         "password_hash": hashed,
         "role": role,
         "settings": {},
-        "created_at": datetime.now().isoformat(),
+        "created_at": datetime.now(timezone.utc).isoformat(),
     }
 
     try:
@@ -139,8 +144,9 @@ def delete_user(user_id: str) -> dict:
             data={"user_id": user_id},
             message=f"User {user_id} deleted successfully.",
         ).to_dict()
-    else:
-        return internal_error(message=f"Error deleting user: {msg}").to_dict()
+    if msg == DOCUMENT_NOT_FOUND:
+        return not_found_error("user", user_id).to_dict()
+    return internal_error(message=f"Error deleting user: {msg}").to_dict()
 
 
 @experimental_tool()
@@ -167,5 +173,6 @@ def update_user_role(user_id: str, role: str) -> dict:
             data={"user_id": user_id, "role": role},
             message=f"User {user_id} role updated to {role}.",
         ).to_dict()
-    else:
-        return internal_error(message=f"Error updating user: {msg}").to_dict()
+    if msg == DOCUMENT_NOT_FOUND:
+        return not_found_error("user", user_id).to_dict()
+    return internal_error(message=f"Error updating user: {msg}").to_dict()

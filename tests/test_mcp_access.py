@@ -27,6 +27,28 @@ from mcp_service.caller import (  # noqa: E402
     set_caller,
 )
 
+
+def test_add_user_records_created_at_in_utc():
+    """Like the other writers of a user document, not in naive local time."""
+    from datetime import datetime, timedelta
+    from unittest.mock import MagicMock
+
+    from mcp_service.tools import users
+
+    found_none = MagicMock(status_code=200)
+    found_none.json.return_value = dict(docs=[])
+    with (
+        caller(ADMIN),
+        patch.object(users, "db_request", return_value=found_none),
+        patch.object(users, "store_doc", return_value="u1") as store,
+    ):
+        result = users.add_user("new@example.com", "x" * 12)
+
+    assert result["status"] == "success"
+    created_at = datetime.fromisoformat(store.call_args.args[1]["created_at"])
+    assert created_at.utcoffset() == timedelta(0)
+
+
 USER = {"sub": "user-1", "role": "user"}
 ADMIN = {"sub": "admin-1", "role": "admin"}
 
@@ -266,3 +288,32 @@ def test_add_feed_does_not_register_when_the_check_fails():
 
     assert result["retryable"] is True, result
     store.assert_not_called()
+
+
+def test_a_user_that_is_not_there_is_not_found_not_an_internal_error():
+    from unittest.mock import patch
+
+    from mcp_service.tools import users
+
+    missing = (False, users.DOCUMENT_NOT_FOUND)
+    with (
+        patch("mcp_service.tools.users.delete_doc", return_value=missing),
+        patch("mcp_service.tools.users.update_doc", return_value=(None, missing[1])),
+    ):
+        deleted = users.delete_user("nobody")
+        updated = users.update_user_role("nobody", "admin")
+
+    for answer in (deleted, updated):
+        assert answer["status"] == "error"
+        assert answer["error_code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_a_failed_write_of_a_user_stays_an_internal_error():
+    from unittest.mock import patch
+
+    from mcp_service.tools import users
+
+    with patch("mcp_service.tools.users.delete_doc", return_value=(False, "boom")):
+        answer = users.delete_user("u1")
+
+    assert answer["error_code"] != "RESOURCE_NOT_FOUND"
