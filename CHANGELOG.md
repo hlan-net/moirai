@@ -19,11 +19,13 @@ Found by reading the code, not reported from use. Each is a commit of its own on
 - **Issues that hold each other no longer recurse for ever** when the articles of one are asked for (`issue_id` of the article list): each is read once.
 - **Cleanup: an Event older than a year whose delete fails keeps its articles** for that run, as an automatic Event already did.
 - **The age of a feed entry is measured in UTC.** It was compared with the local clock, which matters only where the process does not run in UTC (local development). `add_user` records `created_at` in UTC like the other writers of a user.
+- **An approval request is decided by the agent's owner or an admin.** Any signed-in user could approve or deny the pending destructive action of anybody's agent (`POST /api/approvals/<id>/approve`), `publish_to_bluesky` of an admin's agent among them, and cancel anybody's running session (`POST /api/sessions/<id>/cancel`). The approval gate now writes the agent's `owner_user_id` on the request and the session; another user gets 403, and `GET /api/approvals/pending` lists what the caller may decide. A request or session without an owner is an admin's.
 - Removed, because nothing referred to them: the scratch script `test` at the repository root, `EventUpdateRequest`, `TrendUpdateRequest` and `sanitize_html_content` in `api/validation.py`, `update_user` in `api/db.py`, `fetch_url` in `api/routes.py`.
 
 **Upgrade notes**
 - A client that read `issue_id.id` from the answer of `POST /api/issues` must read `issue_id`.
 - A client of `GET /api/feeds` that relied on the design documents being in the list no longer gets them.
+- Approval requests and sessions written before the upgrade carry no owner: until they expire (ten minutes for a request) only an admin can decide or cancel them.
 
 ### The post of a shared Issue is written from its newest articles (#482)
 `articles_of_issue()` looked up the first ten article members of an Issue. Members are appended over time and articles expire after `ARTICLE_EXPIRATION_DAYS`, so an Issue older than that got the titles of articles that were gone, and its post was written from the title and description alone ("(no linked articles)"), although it had newer articles. The links are now walked from the newest member until ten articles are found, and returned in the order of the members. A share asks for at most thirty links (`LOOKUPS_PER_ARTICLE` times the limit), so an Issue with hundreds of expired members stays cheap; a link that appears more than once is asked for once. This applies to `POST /api/issues/<id>/share` and to `publish_to_bluesky`.

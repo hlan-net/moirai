@@ -2,7 +2,7 @@
 
 import logging
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, g, jsonify, request
 
 from api.auth import jwt_required
 from api.extensions import get_redis_client, get_session_logger
@@ -63,11 +63,18 @@ def get_session_steps(session_id: str):
 @session_blueprint.route("/sessions/<session_id>/cancel", methods=["POST"])
 @jwt_required
 def cancel_session(session_id: str):
-    """Request cancellation of a running agent session."""
+    """Request cancellation of a running agent session.
+
+    For an admin, or the user the session's agent belongs to.
+    """
     sl = get_session_logger()
     session = sl.get_session(session_id)
     if not session:
         abort(404, description=_SESSION_NOT_FOUND)
+
+    owner = session.get("owner_user_id")
+    if g.user_role != "admin" and not (owner and owner == g.user_id):
+        abort(403, description="Only the agent's owner or an admin may cancel")
 
     if session.get("status") != "running":
         abort(409, description="Session is not running")
