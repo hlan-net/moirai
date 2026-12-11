@@ -1,36 +1,44 @@
 <script setup lang="ts">
-// Share an article to Bluesky, reviewed before posting (#379). The server
-// proposes a text (nothing is posted); the reader edits it; Post sends exactly
-// that text. Cancel discards it and calls nothing.
+// Share a subject of the side column to Bluesky, reviewed before posting: an
+// article (#379) or an Event or a Trend (#474). The server proposes a text
+// (nothing is posted); the reader edits it; Post sends exactly that text.
+// Cancel discards it and calls nothing.
 import { computed, ref, watch } from 'vue'
 import { authFetch } from '../utils/authFetch'
 
 const props = defineProps<{
-  // The article's link: what the stream knows an article by.
-  link: string
+  // The share route: `${route}/preview` proposes, `route` posts.
+  route: string
+  // What else the requests name the subject by, e.g. an article's link.
+  subject?: Record<string, string>
 }>()
 
 const state = ref<'idle' | 'loading' | 'editing' | 'sending' | 'shared'>('idle')
 const text = ref('')
 const maxChars = ref(300)
 const error = ref('')
+// Said by the preview when the model did not write the text (#495).
+const notice = ref('')
 const postUrl = ref('')
+// An Issue is posted once (#494): the server names the earlier post.
+const alreadyShared = ref(false)
 
 const remaining = computed(() => maxChars.value - text.value.length)
 const canPost = computed(
   () => state.value === 'editing' && text.value.trim().length > 0 && remaining.value >= 0
 )
 
-// Another article starts over.
-watch(
-  () => props.link,
-  () => {
-    state.value = 'idle'
-    text.value = ''
-    error.value = ''
-    postUrl.value = ''
-  }
-)
+const subjectKey = computed(() => `${props.route} ${JSON.stringify(props.subject ?? {})}`)
+
+// Another subject starts over.
+watch(subjectKey, () => {
+  state.value = 'idle'
+  text.value = ''
+  error.value = ''
+  notice.value = ''
+  postUrl.value = ''
+  alreadyShared.value = false
+})
 
 const errorOf = async (response: Response, fallback: string) => {
   try {
@@ -42,19 +50,36 @@ const errorOf = async (response: Response, fallback: string) => {
 }
 
 const post = async (path: string, extra: Record<string, string> = {}) =>
-  authFetch(`/api/articles/share${path}`, {
+  authFetch(`${props.route}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ platform: 'bluesky', link: props.link, ...extra }),
+    body: JSON.stringify({ platform: 'bluesky', ...props.subject, ...extra }),
   })
 
+// 409: shared before. The earlier post is shown instead of a new one.
+const showEarlierPost = async (response: Response) => {
+  let body: { url?: string } = {}
+  try {
+    body = await response.json()
+  } catch {
+    // No body: "Already shared" still says it.
+  }
+  postUrl.value = body.url || ''
+  alreadyShared.value = true
+  text.value = ''
+  notice.value = ''
+  state.value = 'shared'
+}
+
 const propose = async () => {
-  const link = props.link
+  const key = subjectKey.value
   state.value = 'loading'
   error.value = ''
+  notice.value = ''
   try {
     const response = await post('/preview')
-    if (link !== props.link) return
+    if (key !== subjectKey.value) return
+    if (response.status === 409) return showEarlierPost(response)
     if (!response.ok) {
       error.value = await errorOf(response, 'The post could not be proposed.')
       state.value = 'idle'
@@ -63,10 +88,12 @@ const propose = async () => {
     const body = await response.json()
     text.value = body.text || ''
     maxChars.value = body.max_chars || 300
+    notice.value =
+      body.generated === false ? body.warning || 'The model did not write this text.' : ''
     state.value = 'editing'
   } catch (failure) {
     console.error('Failed to propose a post:', failure)
-    if (link !== props.link) return
+    if (key !== subjectKey.value) return
     error.value = 'The post could not be proposed.'
     state.value = 'idle'
   }
@@ -74,12 +101,13 @@ const propose = async () => {
 
 const send = async () => {
   if (!canPost.value) return
-  const link = props.link
+  const key = subjectKey.value
   state.value = 'sending'
   error.value = ''
   try {
     const response = await post('', { text: text.value })
-    if (link !== props.link) return
+    if (key !== subjectKey.value) return
+    if (response.status === 409) return showEarlierPost(response)
     if (!response.ok) {
       // The text stays for another try.
       error.value = await errorOf(response, 'The post failed.')
@@ -88,10 +116,13 @@ const send = async () => {
     }
     const body = await response.json()
     postUrl.value = body.url || ''
+    // Posted but not recorded on the Issue: said, so that nobody posts again.
+    error.value = body.warning || ''
+    notice.value = ''
     state.value = 'shared'
   } catch (failure) {
-    console.error('Failed to share the article:', failure)
-    if (link !== props.link) return
+    console.error('Failed to share:', failure)
+    if (key !== subjectKey.value) return
     error.value = 'The post failed.'
     state.value = 'editing'
   }
@@ -101,14 +132,15 @@ const cancel = () => {
   state.value = 'idle'
   text.value = ''
   error.value = ''
+  notice.value = ''
 }
 </script>
 
 <template>
-  <div class="article-share">
+  <div class="bluesky-share">
     <template v-if="state === 'shared'">
       <p class="share-done" role="status">
-        Shared
+        {{ alreadyShared ? 'Already shared' : 'Shared' }}
         <template v-if="postUrl">
           ·
           <a :href="postUrl" target="_blank" rel="noopener">Open the post</a>
@@ -118,6 +150,7 @@ const cancel = () => {
 
     <template v-else-if="state === 'editing' || state === 'sending'">
       <label class="share-label" for="share-text">Post to Bluesky</label>
+      <p v-if="notice" class="share-notice" role="status">{{ notice }}</p>
       <textarea
         id="share-text"
         v-model="text"
@@ -157,7 +190,7 @@ const cancel = () => {
 </template>
 
 <style scoped>
-.article-share {
+.bluesky-share {
   margin: 0 0 8px;
 }
 
@@ -227,6 +260,13 @@ textarea {
 button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.share-notice {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-inline-start: 3px solid var(--primary-color);
+  font-size: 0.85rem;
 }
 
 .share-done {

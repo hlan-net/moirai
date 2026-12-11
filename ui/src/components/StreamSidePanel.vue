@@ -3,7 +3,7 @@
 // the flow. An article shows its summary; an issue (an event or a trend) its
 // description and articles. Below either is the conversation about it.
 import { computed, onMounted, ref, watch } from 'vue'
-import ArticleShare from './ArticleShare.vue'
+import BlueskyShare from './BlueskyShare.vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
 import { EVENT_GROUP_ORIGIN, automaticNote, type Article, type IssueRef } from '../utils/article'
@@ -41,7 +41,7 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore()
 // Sharing posts from the deployment's one account: an admin's action, and
-// only when the deployment has an account (#379).
+// only when the deployment has an account (#379, #474).
 const blueskyEnabled = ref(false)
 const canShare = computed(() => blueskyEnabled.value && authStore.user?.role === 'admin')
 
@@ -206,7 +206,11 @@ onMounted(() => {
             <a :href="article.link" target="_blank" rel="noopener">Open the article</a>
           </p>
           <p v-if="plainSummary" class="side-text">{{ plainSummary }}</p>
-          <ArticleShare v-if="canShare" :link="article.link" />
+          <BlueskyShare
+            v-if="canShare"
+            route="/api/articles/share"
+            :subject="{ link: article.link }"
+          />
           <div v-if="articleIssues.length" class="side-refs">
             <span class="side-label">In</span>
             <template v-for="ref in articleIssues" :key="`${ref.kind}:${ref.id || ref.name}`">
@@ -242,6 +246,11 @@ onMounted(() => {
           </p>
           <p v-if="issue.description" class="side-text">{{ issue.description }}</p>
           <p v-else class="side-text muted">No description yet.</p>
+          <!-- Text only: an Issue has no address a reader outside can open. -->
+          <BlueskyShare
+            v-if="canShare"
+            :route="`/api/issues/${encodeURIComponent(issue._id)}/share`"
+          />
           <div v-if="nestedIssues.length" class="side-refs">
             <span class="side-label">Holds</span>
             <button

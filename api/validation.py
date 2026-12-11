@@ -437,16 +437,38 @@ class SocialPlatform(str, Enum):
     BLUESKY = "bluesky"
 
 
-class ShareIssueRequest(BaseModel):
-    """Validation for sharing an issue to a social platform."""
-
-    platform: SocialPlatform
-
-
 def _plain_text(value: str) -> str:
     """bleach.clean() for a field that is posted as plain text: markup is
     dropped, and the characters bleach escapes (&, <) are given back."""
     return html.unescape(bleach.clean(value, tags=[], strip=True)).strip()
+
+
+class ShareIssuePreviewRequest(BaseModel):
+    """Validation for proposing the post about an issue (#474)."""
+
+    platform: SocialPlatform
+
+
+class ShareIssueRequest(ShareIssuePreviewRequest):
+    """Validation for sharing an issue to a social platform.
+
+    With ``text`` (the text the reader reviewed, #474) exactly that is posted.
+    Without it the server writes the post and sends it unseen, as before
+    (owner's decision of 2026-12-11). A text that is given but empty is
+    refused, not taken for a missing one.
+    """
+
+    text: Optional[str] = Field(None, min_length=1, max_length=300)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        text = _plain_text(v)
+        if not text:
+            raise ValueError("The post is empty")
+        return text
 
 
 class ShareArticlePreviewRequest(BaseModel):
