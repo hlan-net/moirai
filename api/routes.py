@@ -1102,8 +1102,11 @@ def share_issue(issue_id: str):
     if not recorded:
         # The post is public; only the record is missing, so the next share
         # would not be refused (#494). Said, so that nobody posts it again.
+        # The id logged is the stored document's, not the request path's.
         logger.error(
-            "Issue %s was posted to Bluesky (%s) but not marked", issue_id, post_uri
+            "Issue %s was posted to Bluesky (%s) but not marked",
+            issue.get("_id"),
+            post_uri,
         )
         body["warning"] = (
             "Shared, but the Issue could not be updated to record it. "
