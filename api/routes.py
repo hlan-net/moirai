@@ -26,8 +26,10 @@ from .db import (
     count_docs,
 )
 from .bluesky_ops import (
+    article_link_card,
     bluesky_credentials,
     bluesky_uri_to_url,
+    generate_article_post_text,
     generate_bluesky_post_text,
     post_to_bluesky,
 )
@@ -42,6 +44,8 @@ from .validation import (
     FeedUpdateRequest,
     ConfigUpdateRequest,
     IssueCreateRequest,
+    ShareArticleRequest,
+    ShareDraftRequest,
     ShareIssueRequest,
 )
 from .validation import LlmCatalogUpdateRequest
@@ -98,6 +102,7 @@ ITERATION_INTERVAL_ENV = int(os.environ.get("ITERATION_INTERVAL", 600))
 # Constants for error messages
 ERROR_FEED_NOT_FOUND = "Feed not found"
 ERROR_ISSUE_NOT_FOUND = "Issue not found"
+ERROR_BLUESKY_NOT_CONFIGURED = "Bluesky credentials not configured"
 ERROR_LIMIT_INTEGER = "limit must be an integer"
 ERROR_QUERY_REQUIRED = "Query parameter 'q' is required"
 # Upper bound on the public issues the Mythology page lists in one response.
@@ -1028,24 +1033,24 @@ def get_mythology():
     )
 
 
-@api_blueprint.route("/issues/<issue_id>/share", methods=["POST"])
-@jwt_required
-@limiter.limit("10/minute")
-def share_issue(issue_id: str):
-    """Share an issue to a social platform (currently Bluesky)."""
-    issue = fetch_from_couchdb("issues", issue_id)
-    if not issue:
-        abort(404, description=ERROR_ISSUE_NOT_FOUND)
+def _bluesky_account() -> tuple[str, str] | None:
+    """The deployment's Bluesky handle and app password, when it has both."""
+    handle, app_password = bluesky_credentials()
+    if not handle or not app_password:
+        return None
+    return handle, app_password
 
+
+def _share_request(model: type) -> tuple[Any, Any]:
+    """The validated body of a share request, or a 400 response to return."""
     try:
-        ShareIssueRequest(**request.json)
+        return model(**request.json), None
     except (ValidationError, TypeError) as exc:
-        return jsonify({"error": str(exc)}), 400
+        return None, (jsonify({"error": str(exc)}), 400)
 
-    bluesky_handle, bluesky_app_password = bluesky_credentials()
-    if not bluesky_handle or not bluesky_app_password:
-        return jsonify({"error": "Bluesky credentials not configured"}), 400
 
+def _issue_post_text(issue: dict) -> str:
+    """The proposed post of an issue, from the issue and its articles."""
     members = issue.get(MEMBERS) or []
     article_ids = [
         m.get("id") if isinstance(m, dict) else m
@@ -1055,21 +1060,148 @@ def share_issue(issue_id: str):
     articles = (
         query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
     )
-
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    post_text = generate_bluesky_post_text(issue, articles, llm_config)
+    return generate_bluesky_post_text(issue, articles, llm_config)
 
+
+def _send_bluesky_post(
+    account: tuple[str, str], text: str, link_card: dict | None = None
+) -> tuple[str, str] | None:
+    """Post *text*; the post's URI and web address, or None when it failed."""
+    handle, app_password = account
     try:
-        post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
+        post_uri = post_to_bluesky(handle, app_password, text, link_card)
     except Exception:
         logger.error("Bluesky post failed", exc_info=True)
+        return None
+    return post_uri, bluesky_uri_to_url(post_uri, handle) or post_uri
+
+
+def _shareable_issue(issue_id: str) -> dict:
+    issue = fetch_from_couchdb("issues", issue_id)
+    if not issue:
+        abort(404, description=ERROR_ISSUE_NOT_FOUND)
+    return issue
+
+
+def _shareable_article(article_id: str) -> dict:
+    article = fetch_from_couchdb("articles", article_id)
+    if not article:
+        abort(404, description="Article not found")
+    return article
+
+
+@api_blueprint.route("/share/status", methods=["GET"])
+@jwt_required
+@limiter.limit("60/minute")
+def share_status():
+    """Where the deployment can share to; the UI offers only that.
+
+    The app password stays on the server: the answer names the handle only.
+    """
+    account = _bluesky_account()
+    return jsonify(
+        {
+            "bluesky": {
+                "configured": account is not None,
+                "handle": account[0] if account else None,
+            }
+        }
+    )
+
+
+@api_blueprint.route("/issues/<issue_id>/share/draft", methods=["POST"])
+@jwt_required
+@limiter.limit("10/minute")
+def draft_issue_share(issue_id: str):
+    """The proposed post of an issue, for review. Nothing is posted."""
+    issue = _shareable_issue(issue_id)
+    _, error = _share_request(ShareDraftRequest)
+    if error:
+        return error
+    if not _bluesky_account():
+        return jsonify({"error": ERROR_BLUESKY_NOT_CONFIGURED}), 400
+    return jsonify({"text": _issue_post_text(issue), "link": None})
+
+
+@api_blueprint.route("/issues/<issue_id>/share", methods=["POST"])
+@jwt_required
+@limiter.limit("10/minute")
+def share_issue(issue_id: str):
+    """Share an issue to a social platform (currently Bluesky).
+
+    A request with ``text`` posts that text, as reviewed; one without it
+    posts the text generated from the issue.
+    """
+    issue = _shareable_issue(issue_id)
+    payload, error = _share_request(ShareIssueRequest)
+    if error:
+        return error
+
+    account = _bluesky_account()
+    if not account:
+        return jsonify({"error": ERROR_BLUESKY_NOT_CONFIGURED}), 400
+
+    post_text = payload.text or _issue_post_text(issue)
+    sent = _send_bluesky_post(account, post_text)
+    if not sent:
         return jsonify({"error": "Bluesky post failed"}), 502
+    post_uri, post_url = sent
 
     social_posts = issue.get("social_posts") or {}
     social_posts["bluesky"] = post_uri
     update_couchdb_doc_safe("issues", issue_id, {"social_posts": social_posts})
 
-    post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
+    return jsonify({"status": "shared", "uri": post_uri, "url": post_url})
+
+
+@api_blueprint.route("/articles/<article_id>/share/draft", methods=["POST"])
+@jwt_required
+@limiter.limit("10/minute")
+def draft_article_share(article_id: str):
+    """The proposed post of an article, for review. Nothing is posted.
+
+    ``link`` is the address that travels with the post as its link card.
+    """
+    article = _shareable_article(article_id)
+    _, error = _share_request(ShareDraftRequest)
+    if error:
+        return error
+    if not _bluesky_account():
+        return jsonify({"error": ERROR_BLUESKY_NOT_CONFIGURED}), 400
+
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
+    card = article_link_card(article)
+    return jsonify(
+        {
+            "text": generate_article_post_text(article, llm_config),
+            "link": card["uri"] if card else None,
+        }
+    )
+
+
+@api_blueprint.route("/articles/<article_id>/share", methods=["POST"])
+@jwt_required
+@limiter.limit("10/minute")
+def share_article(article_id: str):
+    """Post the reviewed text about an article, with the article as its link.
+
+    The text is required: an article is shared only with the text its reader
+    has seen. The article document is not written to, as a change to it
+    would reach the annotation worker and the agents through the changes feed.
+    """
+    article = _shareable_article(article_id)
+    payload, error = _share_request(ShareArticleRequest)
+    if error:
+        return error
+    account = _bluesky_account()
+    if not account:
+        return jsonify({"error": ERROR_BLUESKY_NOT_CONFIGURED}), 400
+
+    sent = _send_bluesky_post(account, payload.text, article_link_card(article))
+    if not sent:
+        return jsonify({"error": "Bluesky post failed"}), 502
+    post_uri, post_url = sent
     return jsonify({"status": "shared", "uri": post_uri, "url": post_url})
 
 

@@ -6,6 +6,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Stream: share an article, an event or a trend to Bluesky (#379)
+Sharing to Bluesky existed for issues only and had lost its place in the UI with the Dashboard (#375). The Stream page's side column now has a "Share to Bluesky" action for the article, event or trend it is open on. The server proposes a text, the reader edits it, and only "Post to Bluesky" sends it; cancelling, Escape or changing subject posts nothing. The action shows only when it can work: the deployment has a Bluesky handle and app password (`BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`; `GET /api/share/status` names the handle and never the password) and, for an article, the stream names its document.
+
+- `POST /api/articles/<id>/share/draft` and `POST /api/issues/<id>/share/draft` propose the text and post nothing.
+- `POST /api/articles/<id>/share` requires the reviewed `text`. The article's address is not in the text: it travels as the post's link card (title, summary), so it does not spend the 300 characters. The article document is not written to, as a change to it would reach the annotation worker and the agents through the changes feed.
+- `POST /api/issues/<id>/share` takes an optional `text`; without it the post is generated, as before. The MCP tool `publish_to_bluesky` is unchanged.
+- The text is stripped of markup but not HTML-escaped, since a post is plain text. Generation tries the model catalog's further entries for `social_export` before it falls back to the title.
+- An item of `stream.rss` carries the article's document id as `moirai:id` on its `<guid>`. A stream cached before the upgrade lacks it for up to an hour, and the action is absent for those rows.
+
 ### Stream: a ring on an Event's flag when it is reported in several languages (#469)
 The numbered flag of an automatic Event says how many publishers report it. It now also shows when the story has crossed a language border: an Event whose articles are in two or more languages has a ring around the flag, and the popover and the side column name the number of languages. The number on the flag is still the publisher count.
 

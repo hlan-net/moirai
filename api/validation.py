@@ -2,6 +2,7 @@
 Input validation utilities for Moirai API
 """
 
+import html
 import re
 import uuid
 from enum import Enum
@@ -436,8 +437,55 @@ class SocialPlatform(str, Enum):
     BLUESKY = "bluesky"
 
 
+# A Bluesky post holds 300 characters (api/bluesky_ops.py, BLUESKY_MAX_CHARS).
+SHARE_TEXT_MAX_CHARS = 300
+
+
+def _sanitize_post_text(value: Optional[str]) -> Optional[str]:
+    """Markup removed, entities left as typed: a post is plain text, so the
+    "&amp;" that bleach writes for "&" would be posted as such."""
+    if value is None:
+        return value
+    text = html.unescape(bleach.clean(value, tags=[], strip=True)).strip()
+    if not text:
+        raise ValueError("The post text is empty")
+    if len(text) > SHARE_TEXT_MAX_CHARS:
+        raise ValueError(
+            f"The post text is longer than {SHARE_TEXT_MAX_CHARS} characters"
+        )
+    return text
+
+
 class ShareIssueRequest(BaseModel):
-    """Validation for sharing an issue to a social platform."""
+    """Validation for sharing an issue to a social platform.
+
+    With ``text`` that text is posted, as reviewed; without it the post is
+    generated from the issue.
+    """
+
+    platform: SocialPlatform
+    text: Optional[str] = Field(None, max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, v: Optional[str]) -> Optional[str]:
+        return _sanitize_post_text(v)
+
+
+class ShareArticleRequest(BaseModel):
+    """Validation for sharing an article: the reviewed text is required."""
+
+    platform: SocialPlatform
+    text: str = Field(..., max_length=2000)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, v: str) -> str:
+        return _sanitize_post_text(v)
+
+
+class ShareDraftRequest(BaseModel):
+    """Validation for asking for the proposed text of a post."""
 
     platform: SocialPlatform
 

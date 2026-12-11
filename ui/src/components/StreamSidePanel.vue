@@ -3,6 +3,7 @@
 // the flow. An article shows its summary; an issue (an event or a trend) its
 // description and articles. Below either is the conversation about it.
 import { computed, onMounted, ref, watch } from 'vue'
+import ShareToBluesky from './ShareToBluesky.vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
 import { EVENT_GROUP_ORIGIN, automaticNote, type Article, type IssueRef } from '../utils/article'
@@ -111,6 +112,18 @@ const kindLabel = computed(() => {
   return issue.value ? issueKind.value : 'Event or trend'
 })
 
+// What the column can share (#379): the article by its document id, which the
+// stream carries, or the loaded issue.
+const shareTarget = computed<{ kind: 'article' | 'issue'; id: string; noun: string } | null>(() => {
+  if (props.subject.type === 'article') {
+    const id = props.article?.docId
+    return id ? { kind: 'article', id, noun: 'article' } : null
+  }
+  return issue.value
+    ? { kind: 'issue', id: issue.value._id, noun: issueKind.value.toLowerCase() }
+    : null
+})
+
 const nestedIssues = computed(() => issue.value?.nested_issues || [])
 
 // The issue's own articles and those of the issues it holds: a trend's
@@ -177,6 +190,14 @@ onMounted(() => closeButton.value?.focus())
         ×
       </button>
     </header>
+
+    <ShareToBluesky
+      v-if="shareTarget"
+      :key="`${shareTarget.kind}:${shareTarget.id}`"
+      :kind="shareTarget.kind"
+      :id="shareTarget.id"
+      :noun="shareTarget.noun"
+    />
 
     <!-- An article of the stream -->
     <template v-if="subject.type === 'article' && article">

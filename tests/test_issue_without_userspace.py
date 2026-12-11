@@ -144,7 +144,7 @@ def test_sharing_posts_with_the_deployments_bluesky_account(app, monkeypatch) ->
     res, post = _share(app, monkeypatch, "moirai.bsky.social", "app-pass")
 
     assert res.status_code == 200
-    post.assert_called_once_with("moirai.bsky.social", "app-pass", "Storm")
+    post.assert_called_once_with("moirai.bsky.social", "app-pass", "Storm", None)
 
 
 def test_sharing_without_an_account_in_the_environment_is_refused(

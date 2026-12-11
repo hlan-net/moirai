@@ -73,7 +73,7 @@ The production instance is close to what its owner uses every day, so the next g
 |---|---|
 | #393 | **Trends**: link event groups into long-term subjects |
 | #398 | **MCP tools for exploring event groups and trends** |
-| #379 | **Share an article to Bluesky**, with the post text reviewed before sending |
+| #379 | **Share an article, an event or a trend to Bluesky** from the side column, with the post text reviewed before sending (implemented, in review) |
 | #309 | **Convergence feed**: an RSS output of subjects several sources pick up, alongside `stream.rss` (idea, not scheduled) |
 
 #378 and #309 need the same answer to "are these two articles the same story"; whatever decides it should serve both.
@@ -153,7 +153,7 @@ Issue creation had its UI in the views #375 removed; the backend remains. Both i
 - **LLM-driven issue creation:** the conversation that raises an issue from an article. Earlier design: [archived](docs/archive/issue-raise-wizard.md).
 
 ### Social
-- **[Social Export (Bluesky)](docs/social-export-bluesky.md):** Shipped in v0.7.0 for issues; reframed as "share something from the reader / from an issue," not "publish agent output." The issue share lost its UI in #375; sharing an article from the Stream page is #379.
+- **[Social Export (Bluesky)](docs/social-export-bluesky.md):** Shipped in v0.7.0 for issues; reframed as "share something from the reader / from an issue," not "publish agent output." The issue share lost its UI in #375; the Stream page's side column shares an article, an event or a trend after the reader has reviewed the text (#379).
 
 ---
 

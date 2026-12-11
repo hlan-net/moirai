@@ -52,6 +52,8 @@ export const refsOfKind = (article: Article, kind: IssueRef['kind']): IssueRef[]
 
 export interface Article {
   _id: string
+  // The article's document id, when the feed carries it (#379).
+  docId?: string
   title: string
   summary: string
   link: string

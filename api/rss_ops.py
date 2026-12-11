@@ -91,6 +91,10 @@ def generate_rss_item_xml(article, feed_title_map, parse_datetime_func):
 
     category_xml = _generate_category_tags(article)
 
+    # The document id, for what the page does to this article (#379: share).
+    article_id = article.get("_id")
+    id_attr = f" moirai:id={quoteattr(str(article_id))}" if article_id else ""
+
     # Add source feed info
     feed_url = article.get("feed_url", "")
     feed_title = feed_title_map.get(feed_url, "Unknown Source")
@@ -105,7 +109,7 @@ def generate_rss_item_xml(article, feed_title_map, parse_datetime_func):
     <link>{link}</link>
     <description>{summary}</description>
     <pubDate>{pub_date}</pubDate>
-    <guid isPermaLink="true">{link}</guid>
+    <guid isPermaLink="true"{id_attr}>{link}</guid>
 {category_xml}
 {source_xml}
   </item>"""

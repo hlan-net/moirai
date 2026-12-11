@@ -219,7 +219,9 @@ const _parseFeedItem = (item: Element, index: number): Article => {
   const link = item.querySelector('link')?.textContent?.trim() || ''
   const summary = item.querySelector('description')?.textContent?.trim() || ''
   const pubDate = item.querySelector('pubDate')?.textContent?.trim() || ''
-  const guid = item.querySelector('guid')?.textContent?.trim() || link || `${title}-${index}`
+  const guidElement = item.querySelector('guid')
+  const guid = guidElement?.textContent?.trim() || link || `${title}-${index}`
+  const docId = guidElement?.getAttributeNS(MOIRAI_RSS_NS, 'id') || undefined
   const sourceTitle =
     item.querySelector('source > title')?.textContent?.trim() ||
     item.querySelector('source')?.textContent?.trim() ||
@@ -254,6 +256,7 @@ const _parseFeedItem = (item: Element, index: number): Article => {
 
   return {
     _id: guid,
+    docId,
     title,
     summary,
     link,
