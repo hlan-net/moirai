@@ -181,8 +181,8 @@ With `--reuse-values` Helm renders the new templates with the values of the prev
 
 - What was set before is kept, including the image tags: pass the new ones with `--set`.
 - A default that changed in `values.yaml` is not picked up; the old default stays. Pass the new one with `--set` if it is wanted.
-- A value added to the chart since the installed release does not exist in the stored values. The templates give each such value its default themselves, so the upgrade renders as a fresh install with defaults would (#504); pass it with `--set` only to choose something else (for example `bluesky.existingSecret` when upgrading from 0.13). `tests/test_helm_chart.py` renders the templates with the values of v0.13.1 to check this.
-- A value the chart no longer has is ignored.
+- A value added to the chart since the installed release does not exist in the stored values. The templates give each such value its default themselves (#504); pass it with `--set` only to choose something else (for example `bluesky.existingSecret` when upgrading from 0.13). `tests/test_helm_chart.py` renders the templates with the values of v0.13.1 to check this.
+- A value the chart's own templates no longer read is ignored. Anything under `couchdb:` is passed to the CouchDB subchart as it is, though: `couchdb.couchdbConfig.databaseConfig`, removed in 1.0 (#450), stays in the values of a 0.13 release and is still written to CouchDB's `local.ini` as a `[databaseConfig]` section. That is harmless, as CouchDB ignores the section (0.13 has it already); `--reset-then-reuse-values` leaves it out.
 
 `--reset-then-reuse-values` (Helm 3.14 and later) keeps what was set before but reads the new chart's `values.yaml`, so new and changed defaults are picked up as well.
 

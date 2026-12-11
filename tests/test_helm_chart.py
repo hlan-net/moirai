@@ -345,6 +345,33 @@ def test_an_upgrade_with_reused_0_13_values_can_set_the_new_values(
     assert set(_workloads_with(docs, "FEED_BACKOFF_MAX_HOURS").values()) == {"0"}
 
 
+def test_an_upgrade_with_reused_0_13_values_keeps_an_explicit_value(
+    tmp_path: Path,
+) -> None:
+    """A set false, true or 0 is not replaced by the templates' default."""
+    out = _render_reusing_v0_13_values(
+        tmp_path,
+        "--set", "mcpServer.replicaCount=0",
+        "--set", "scheduler.feedBackoffMaxHours=0",
+        "--set", "api.allowRegistration=true",
+        "--set", "api.allowPublicRead=true",
+    )  # fmt: skip
+    docs = [doc for doc in yaml.safe_load_all(out) if doc]
+
+    replicas = {
+        d["metadata"]["name"]: d["spec"].get("replicas")
+        for d in docs
+        if d["kind"] == "Deployment"
+    }
+    assert replicas["moirai-mcp-server"] == 0
+    assert _workloads_with(docs, "FEED_BACKOFF_MAX_HOURS") == {
+        "moirai-worker": "0",
+        "moirai-scheduler": "0",
+    }
+    assert _workloads_with(docs, "ALLOW_REGISTRATION") == {"moirai-api": "true"}
+    assert _workloads_with(docs, "ALLOW_PUBLIC_READ") == {"moirai-api": "true"}
+
+
 def test_couchdb_gets_no_section_it_ignores() -> None:
     docs = _render()
     rendered = yaml.safe_dump_all(docs)
