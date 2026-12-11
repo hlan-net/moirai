@@ -60,7 +60,11 @@ from tasks.sections import (
     stream_cache_key,
 )
 from scripts import backfill_sections
-from api.article_ops import build_article_selector, paginate_results
+from api.article_ops import (
+    articles_of_issue,
+    build_article_selector,
+    paginate_results,
+)
 from api.issue_fields import (
     ARTICLE,
     CREATED_AT,
@@ -1046,18 +1050,8 @@ def share_issue(issue_id: str):
     if not bluesky_handle or not bluesky_app_password:
         return jsonify({"error": "Bluesky credentials not configured"}), 400
 
-    members = issue.get(MEMBERS) or []
-    article_ids = [
-        m.get("id") if isinstance(m, dict) else m
-        for m in members[:10]
-        if (m.get("id") if isinstance(m, dict) else m)
-    ]
-    articles = (
-        query_couchdb("articles", {"_id": {"$in": article_ids}}) if article_ids else []
-    )
-
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    post_text = generate_bluesky_post_text(issue, articles, llm_config)
+    post_text = generate_bluesky_post_text(issue, articles_of_issue(issue), llm_config)
 
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from api.db_constants import MONGO_GT, MONGO_IN
-from api.db import fetch_from_couchdb
+from api.db import fetch_from_couchdb, query_couchdb
 from api.issue_fields import ARTICLE, ISSUE, MEMBERS
 
 
@@ -22,6 +22,32 @@ def _get_article_ids_from_issue(issue_id):
                 article_links.extend(nested_links)
 
     return list(set(article_links))
+
+
+def articles_of_issue(issue: dict, limit: int = 10) -> list[dict]:
+    """The stored articles an Issue holds itself, in the order of its members.
+
+    A member of type ``article`` names the article by its link; a document's
+    ``_id`` is a hash, so a query by ``_id`` finds nothing (#473). At most
+    *limit* links are looked up, each by equality so that the index on
+    ``link`` answers it (``$in`` is filtered in memory). A link that several
+    feeds carry is stored once per feed; the first document is taken. The
+    articles of nested Issues are not included.
+    """
+    links: list[str] = []
+    for member in issue.get(MEMBERS) or []:
+        if not isinstance(member, dict) or member.get("type") != ARTICLE:
+            continue
+        link = member.get("id")
+        if isinstance(link, str) and link and link not in links:
+            links.append(link)
+
+    articles = []
+    for link in links[:limit]:
+        found = query_couchdb("articles", {"link": link}, limit=1)
+        if found:
+            articles.append(found[0])
+    return articles
 
 
 def build_article_selector(since=None, feed_id=None, issue_id=None):
