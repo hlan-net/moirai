@@ -6,6 +6,44 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## [Unreleased / In Development]
 
+### Upgrading to v1.0.0
+This release carries the work on `main` since v0.13.0: the userspace is removed (#438), the old Issue names go (#408), registration is closed by default (#452), the Google and Entra sign-in is removed (#453), feeds back off (#414–#416), the Helm values nothing read are removed (#450) and the deploy is hardened (#480). A deployment on 0.13.1 or 0.13.2 comes to it directly; 0.13.2 differs from 0.13.1 only by the chart and deploy changes of #480, which 1.0 also has. Several interfaces change without a transition period; the entries below have the details.
+
+Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its start and the scheduler at each run) changes no stored document in a way that loses data. It creates two indexes on `articles` (`link-index`, `feed-url-published-index`), gives `last_article_at` to the feeds that lack it, rewrites the annotation view of `articles` and the members view of `issues` (CouchDB rebuilds each once), no longer creates the `userspaces` database or a userspace document per user, and still renames an Issue with an old field name (on a 0.13 deployment there is none left). Each step is idempotent. The worker deletes the per-userspace event windows in Redis (`events:window:<userspace>`) when it starts, also with event groups off.
+
+**Before the deploy**
+- **Back up CouchDB** (the volume, as in `docs/tutorial-admin.md`, "Backup and restore"), and the `userspaces` database at least: nothing reads it after this release, and it holds the Bluesky account. Do not delete it until a return to 0.13 is no longer wanted (see "Rolling back" below).
+- **Bluesky.** If Issues are shared to Bluesky, copy `bluesky_handle` and `bluesky_app_password` from the userspace document into a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` and name it in `bluesky.existingSecret` (Docker Compose: the variables of the same names). Without it, sharing answers that no account is set. An agent whose logic calls `publish_to_bluesky` now posts for real (#475): set `require_approval: true` on it to review each post.
+- **Registration.** It is closed unless `api.allowRegistration: true` (`ALLOW_REGISTRATION=true`). Existing accounts sign in as before; an admin adds users with the MCP tool `add_user`. `docker-compose.yml` keeps it open.
+- **Helm values with `--reuse-values`.** That flag renders the new chart with the defaults stored with the previous release, so a value new in 1.0 is missing, not defaulted. `bluesky.existingSecret` must then be passed, or the upgrade stops before it changes anything with `nil pointer evaluating interface {}.existingSecret`. Pass the others too, so the manifests say what they mean (without them they render as `"<nil>"` or empty, which the code reads as off, as 6 hours and as one replica):
+
+  ```bash
+  --set bluesky.existingSecret=moirai-bluesky \
+  --set api.allowRegistration=false \
+  --set api.allowPublicRead=false \
+  --set scheduler.feedBackoffMaxHours=6 \
+  --set mcpServer.replicaCount=1
+  ```
+
+  (`bluesky.existingSecret=` with nothing after it for no sharing.) Run the upgrade command once with `--dry-run=server` first. `api.allowPublicRead` is new (the chart hard-coded `ALLOW_PUBLIC_READ=false`); public read set in Settings still overrides it. `worker.strategy` and `scheduler.activeDeadlineSeconds` have defaults in the templates and need nothing.
+- **Values that no longer exist.** `defaultUserspace` (`DEFAULT_USERSPACE`), `environment`, `openWebui.endpoint`, the top-level `replicaCount` (now `mcpServer.replicaCount`) and `couchdb.couchdbConfig.databaseConfig` are not read by any template or by the code. A value set earlier with `--set defaultUserspace=...` stays in the release's stored values under `--reuse-values` and does nothing. Leave it until 1.0 has settled: `helm rollback` to the 0.13 revision restores that revision's values, and 0.13 needs it where there is more than one userspace document. Afterwards it can be dropped with `--set defaultUserspace=null` (check with `helm get values`).
+- **Images.** `python3 scripts/check_release_images.py 1.0.0` must exit 0 (`docs/releasing.md`, step 5).
+- On a deployment still on the 0.13.1 chart: a scheduler job started before the upgrade has no deadline; delete one that is stuck (#480).
+
+**What callers have to change**
+- REST: `/api/userspaces` is removed, and no route takes or filters by a userspace (`/api/agents`, `/api/sessions` and `/api/approvals` ignore the parameter). Whoever may read reads every Issue. The old Issue names are gone: `GET /api/issues?longevity=` and `status=eternal`, `name` and `longevity` on `POST /api/issues`, and `DELETE /api/issues/<id>/premises` (use `/members`). `POST /api/auth/login/google` and `/login/entra` are removed, and `google_client_id`, `entra_client_id` and `entra_tenant_id` are gone from `GET /api/auth/config` and `GET`/`PUT /api/config`. `POST /api/auth/register` and the first GitHub sign-in of an unknown user answer 403 unless registration is open; `GET /api/auth/config` says which in `allow_registration`. `POST /api/feeds` answers 409 for a feed already registered under another spelling of its address or under the address it redirects to. The default rate limit is 60 requests a minute with no hourly or daily cap; `/api/stream.rss` has 30 a minute; sign-in, registration and `POST /api/chat` 10 a minute and 50 an hour.
+- MCP: no tool takes a `userspace`; a client that sends one is not refused, the argument is dropped. The lists see everything, including what was stored without a userspace or under another (#429), and `list_feeds` is no longer cut at 25. The Issue tools no longer translate an old `kind` or `status` and refuse a member whose type is not `article` or `issue`. A regular user's agent configuration tools reach only their own configurations. `publish_to_bluesky` is served, for admins (experimental). The error code `INVALID_USERSPACE` is gone. `add_feed` refuses a feed registered under another spelling or redirect (`DUPLICATE_RESOURCE`), as `POST /api/feeds` does.
+
+**After the deploy**
+- Follow "Verify" in `docs/releasing.md`: the revision is `deployed`, every Deployment runs `:1.0.0`, the worker has reached "Starting workers", a scheduler job with `:1.0.0` completes, and the About page shows v1.0.0.
+- The first stream request after the deploy, and the first annotation statistics, wait for CouchDB to rebuild a view. While a 0.13 pod still starts (a scheduler job of the old image), it writes its own views back and 1.0 writes them again; this ends with the rollout.
+- The feed list in Settings shows each feed's last article and last successful fetch; the scheduler log counts the feeds left alone as `not_due`.
+- With a Bluesky Secret: the API and MCP server pods have `BLUESKY_HANDLE` in their environment.
+- When a return to 0.13 is no longer wanted: delete the `userspaces` database (it is backed up) and drop `defaultUserspace` from the values.
+
+**Rolling back to 0.13.x**
+Possible, with `helm rollback` to the 0.13 revision, as long as the `userspaces` database is still there and `defaultUserspace` comes back with the revision's values. 0.13 reads the documents 1.0 writes, and its start-up puts back its own views. But what was made under 1.0 has no userspace, and 0.13 narrows by one in places: its REST API shows such Issues, but its MCP `list_issues`, `search_issues` and `list_feeds` do not list them, its orchestrator skips an `on_new_article` agent configuration without a userspace and marks a scheduled one `ERROR`, and sharing uses the account on the userspace document again. Nothing is lost: on the way back to 1.0 they are seen again. The deleted event windows in Redis are not restored; with event groups on, the grouping starts from an empty window.
+
 ### The post of a shared Issue is written from its newest articles (#482)
 `articles_of_issue()` looked up the first ten article members of an Issue. Members are appended over time and articles expire after `ARTICLE_EXPIRATION_DAYS`, so an Issue older than that got the titles of articles that were gone, and its post was written from the title and description alone ("(no linked articles)"), although it had newer articles. The links are now walked from the newest member until ten articles are found, and returned in the order of the members. A share asks for at most thirty links (`LOOKUPS_PER_ARTICLE` times the limit), so an Issue with hundreds of expired members stays cheap; a link that appears more than once is asked for once. This applies to `POST /api/issues/<id>/share` and to `publish_to_bluesky`.
 

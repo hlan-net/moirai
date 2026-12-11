@@ -20,7 +20,7 @@ Three principles flow from that vision:
 
 | Version | Highlights |
 |---|---|
-| **v0.13.x** | The MCP tools check who may use a userspace (#399). First part of the 1.0 cleanup (#423–#426): every REST route and MCP tool is marked stable or experimental, the Event and Trend alias tools and the userspace `llm_config` are removed. Plain names for the Issue fields (#408). Event groups, switched off by default (#378). Article search from an index (#387). The cleanup stops when it cannot read the Issues. v0.13.1, from the `release/0.13` branch, carries dependency updates only. |
+| **v0.13.x** | The MCP tools check who may use a userspace (#399). First part of the 1.0 cleanup (#423–#426): every REST route and MCP tool is marked stable or experimental, the Event and Trend alias tools and the userspace `llm_config` are removed. Plain names for the Issue fields (#408). Event groups, switched off by default (#378). Article search from an index (#387). The cleanup stops when it cannot read the Issues. v0.13.1, from the `release/0.13` branch, carries dependency updates only. v0.13.2, from the same branch, is to carry the deploy hardening of #480 (#481, backported in #498); its release PR (#501) is open. |
 | **v0.12.x** | The UI is the Stream page, Login and Settings (#375): the Dashboard, Lifespan, Chat, Agents, Sessions and Mythology views are removed from the frontend, their backend stays. Feed management moves to a Feeds tab in Settings. In v0.12.1 the first functions return to the Stream page: a side column for a conversation about an article, an event or a trend (#376), and search (#377). |
 | **v0.11.x** | Stream sections: Top stories, Sports, Culture, Business, several at once from one menu. Stream page served from the `stream.rss` cache. Python 3.12. MCP Python SDK 2.x; agents can call tools. Pooled CouchDB connections; bounded whole-database reads. Formatting enforced in CI; Python pins visible to Dependabot. |
 | **v0.10.x** | Single implicit userspace (MCP, REST API, UI). Model catalog for annotation, chat, agents and social export, editable in the admin UI. Bounded feed-fetch pool. Security and dependency updates. |
@@ -39,7 +39,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the latest release and the full history.
 
 The production instance is close to what its owner uses every day, so the next goal is **v1.0.0**. Here 1.0 means that the REST API, the MCP tools and the stored data model are stable, and that the instance can be used daily without surprises. The work order:
 
-1. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches. v0.13.0 shipped the userspace check of the MCP tools (#399) and the first part of the 1.0 cleanup (#423–#426).
+1. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches. v0.13.0 shipped the userspace check of the MCP tools (#399) and the first part of the 1.0 cleanup (#423–#426). The rest of the table below is on `main` except event groups in production (#378) and the search time (#387); the upgrade from 0.13 is described under "Upgrading to v1.0.0" in [`CHANGELOG.md`](CHANGELOG.md).
 2. **After 1.0**: trends, more MCP tools, sharing, then visible agents and the foundation work below.
 3. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
 
@@ -60,10 +60,12 @@ The production instance is close to what its owner uses every day, so the next g
 | #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | Shipped in v0.13.0 |
 | #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
 | #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | On `main` (#451) |
-| #453 | **Sign-in is the password and GitHub**: the Google and Microsoft Entra buttons and settings, which had no working flow, are removed; the GitHub client can be set in Settings | In review (#454) |
-| #452 | **Registration is closed unless the deployment opens it**: `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), off by default, since a signed-in user reads everything and can use the deployment's models | In review (#468) |
-| #469 | **A ring on an Event's flag when it is reported in several languages**: the grouping keeps the languages of an Event's articles on the Issue (`event.languages`) | In review (#470) |
-| #387 | **The search time in production recorded**: the index is shipped (v0.13.0); the time of a search for a rare word and for one that matches nothing is measured after the rollout and written to the issue, which is then closed | Open |
+| #453 | **Sign-in is the password and GitHub**: the Google and Microsoft Entra buttons and settings, which had no working flow, are removed; the GitHub client can be set in Settings | On `main` (#454) |
+| #452 | **Registration is closed unless the deployment opens it**: `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), off by default, since a signed-in user reads everything and can use the deployment's models | On `main` (#468, merged with #454) |
+| #469 | **A ring on an Event's flag when it is reported in several languages**: the grouping keeps the languages of an Event's articles on the Issue (`event.languages`) | On `main` (#470) |
+| #475 | **`publish_to_bluesky` is served**, as an experimental tool for admins; an agent posts without review unless its config has `require_approval` | On `main` (#486) |
+| #480 | **A release whose image cannot be pulled no longer takes the worker and the scheduler down**: the scheduler's job has a deadline, the worker rolls, the images are checked before the deploy | On `main` (#481); for 0.13 in #498, to ship in v0.13.2 (#501, open) |
+| #387 | **The search time in production recorded**: the index is shipped (v0.13.0); the time of a search for a rare word and for one that matches nothing is measured after the rollout and written to the issue, which is then closed | Open: measured after the v0.13.0 deploy (2026-12-02: 10.4 s for a word that matches nothing, 0.9 s for one that matches, one run each) and written to the issue; not closed |
 
 ---
 
