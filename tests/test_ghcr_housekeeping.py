@@ -45,7 +45,8 @@ def _image(vid: int, name: str, tags: list[str], day: int) -> list[dict]:
     ]
 
 
-# Two releases, then seven newer development images, the cache and a leftover.
+# Two releases of 0.x, then seven newer development images, the cache and a
+# leftover.
 VERSIONS = (
     _image(10, "release-old", ["0.13.0"], 1)
     + _image(20, "release", ["0.13.1", "0.13", "0", "latest"], 2)
@@ -59,9 +60,20 @@ VERSIONS = (
 CUTOFF = "2026-12-20T00:00:00Z"
 
 
-def _kept(keep: int = 5) -> list[dict]:
+def _kept(
+    keep: int = 5, versions: list | None = None, cutoff: str = CUTOFF
+) -> list[dict]:
     return json.loads(
-        _jq("ghcr-kept-roots.jq", VERSIONS, "--argjson", "keep", str(keep))
+        _jq(
+            "ghcr-kept-roots.jq",
+            VERSIONS if versions is None else versions,
+            "--argjson",
+            "keep",
+            str(keep),
+            "--arg",
+            "cutoff",
+            cutoff,
+        )
     )
 
 
@@ -92,45 +104,106 @@ def _deleted(kept: list[dict], referenced: list[str], cutoff: str = CUTOFF) -> s
     return {int(line) for line in out.split()}
 
 
-def test_releases_the_cache_and_the_newest_tagged_versions_are_kept():
+def _names(kept: list[dict]) -> set[str]:
+    return {root["name"].removeprefix("sha256:") for root in kept}
+
+
+def test_the_latest_release_the_cache_and_the_newest_tagged_versions_are_kept():
     kept = {root["name"]: root["resolve"] for root in _kept()}
 
     assert kept == {
         "sha256:cache": False,
-        "sha256:release-old": True,
         "sha256:release": True,
         **{f"sha256:dev{d}": True for d in range(3, 8)},
     }
 
 
-def test_the_platform_images_of_a_release_survive_newer_development_images():
+def test_an_older_release_of_the_same_major_goes_with_its_platform_images():
     kept = _kept()
     deleted = _deleted(kept, _referenced(kept))
 
-    # The two oldest development images with their parts, and the leftover.
-    assert deleted == {110, 111, 112, 113, 120, 121, 122, 123, 901}
+    # 0.13.0 and its parts, the two oldest development images with theirs,
+    # and the leftover. 0.13.1 and its parts stay.
+    assert deleted == {10, 11, 12, 13, 110, 111, 112, 113, 120, 121, 122, 123, 901}
+
+
+def test_the_latest_of_each_major_is_kept_after_a_new_major_is_released():
+    versions = (
+        VERSIONS
+        + _image(30, "one-zero-zero", ["1.0.0"], 11)
+        + _image(40, "one-zero-one", ["1.0.1", "1.0", "1", "latest"], 12)
+    )
+
+    assert _names(_kept(keep=0, versions=versions)) == {
+        "cache",
+        "release",  # 0.13.1, the last 0.x
+        "one-zero-one",
+    }
+
+
+def test_the_previous_release_stays_while_the_latest_is_younger_than_a_day():
+    """A release built today has not been deployed yet: production still
+    pulls the one before it."""
+    versions = (
+        _image(10, "older", ["0.12.1"], 1)
+        + _image(20, "previous", ["0.13.1"], 2)
+        + _image(30, "today", ["0.14.0", "0.14", "0", "latest"], 11)
+    )
+
+    young = _kept(keep=0, versions=versions, cutoff="2026-12-10T12:00:00Z")
+    assert _names(young) == {"previous", "today"}
+
+    a_day_later = _kept(keep=0, versions=versions, cutoff="2026-12-11T12:00:00Z")
+    assert _names(a_day_later) == {"today"}
+
+
+def test_versions_without_tags_or_metadata_are_not_releases():
+    versions = [
+        {"id": 1, "name": "sha256:a", "created_at": "2026-12-01T00:00:00Z"},
+        {
+            "id": 2,
+            "name": "sha256:b",
+            "created_at": "2026-12-01T00:00:00Z",
+            "metadata": {},
+        },
+        {
+            "id": 3,
+            "name": "sha256:c",
+            "created_at": "2026-12-01T00:00:00Z",
+            "metadata": {"container": {"tags": None}},
+        },
+    ]
+
+    assert _kept(versions=versions) == []
+    assert _kept(versions=[]) == []
+
+
+def test_latest_is_by_version_number_not_by_date():
+    """0.9.0 built after 0.13.1, and 0.13.10 against 0.13.9."""
+    versions = (
+        _image(10, "rebuilt-old", ["0.9.0"], 9)
+        + _image(20, "nine", ["0.13.9"], 2)
+        + _image(30, "ten", ["0.13.10"], 1)
+    )
+
+    assert _names(_kept(keep=0, versions=versions)) == {"ten"}
 
 
 def test_without_the_registry_answer_the_parts_would_be_deleted():
     """Why the workflow stops when a kept manifest cannot be read."""
     deleted = _deleted(_kept(), [])
 
-    assert {11, 12, 13, 21, 22, 23} <= deleted
+    assert {21, 22, 23} <= deleted
 
 
 def test_a_version_younger_than_the_cutoff_is_left_alone():
     kept = _kept()
     deleted = _deleted(kept, _referenced(kept), cutoff="2026-12-04T00:00:00Z")
 
-    # Only the first development image (day 3) and the leftover are older.
-    assert deleted == {110, 111, 112, 113, 901}
+    # Older than the cutoff: 0.13.0 (day 1), the first development image
+    # (day 3) and the leftover.
+    assert deleted == {10, 11, 12, 13, 110, 111, 112, 113, 901}
 
 
-def test_keeping_none_still_keeps_releases_and_the_cache():
-    kept = _kept(keep=0)
-
-    assert {root["name"] for root in kept} == {
-        "sha256:cache",
-        "sha256:release-old",
-        "sha256:release",
-    }
+def test_keeping_none_still_keeps_the_latest_release_and_the_cache():
+    assert _names(_kept(keep=0)) == {"cache", "release"}
