@@ -138,6 +138,28 @@ def store_to_couchdb(db_name, doc):
         return abort(500, description="Database error")
 
 
+def create_couchdb_doc(db_name, doc) -> bool:
+    """Create a document under its own ``_id`` in one request.
+
+    True when it was created, False when a document with that id is already
+    there (CouchDB's 409): there is no read before the write, so two equal
+    requests at once cannot both find the id free. Any other failure is a 500.
+    """
+    if db_name not in ALLOWED_DBS:
+        abort(400, description=ERROR_INVALID_DB_NAME)
+
+    safe_db_name = urllib.parse.quote(db_name, safe="")
+    try:
+        response = _request("POST", f"{get_couchdb_uri()}{safe_db_name}", json=doc)
+        if response.status_code == 409:
+            return False
+        response.raise_for_status()
+        return True
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Error storing to CouchDB: {e}")
+        return abort(500, description="Database error")
+
+
 def delete_from_couchdb(db_name, doc_id, rev):
     """Delete a document from CouchDB."""
     if db_name not in ALLOWED_DBS:

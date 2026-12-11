@@ -221,7 +221,7 @@ def test_mcp_routes_require_auth(method, path):
     with (
         patch("api.mcp_routes.verify_request_auth", return_value=(False, "nope")),
         patch("api.mcp_routes.query_couchdb") as query,
-        patch("api.mcp_routes.store_to_couchdb") as store,
+        patch("api.mcp_routes.create_couchdb_doc") as store,
     ):
         res = getattr(app.test_client(), method)(path, json={})
 
@@ -328,20 +328,43 @@ def test_span_exporter_follows_otel_traces_exporter(monkeypatch, value, expected
 @pytest.mark.parametrize(
     "path, key", [("/mcp/events", "event_id"), ("/mcp/trends", "trend_id")]
 )
-@pytest.mark.parametrize("stored_before, status", [(False, 201), (True, 200)])
-def test_mcp_create_twice_answers_the_same_id(path, key, stored_before, status):
-    """The id is a hash of the content: a repeat was CouchDB's 409, sent as 500."""
-    body = dict(title="A title", description="A description")
-    existing = dict(_id="x") if stored_before else None
+def test_mcp_create_twice_answers_the_same_id(path, key):
+    """The id is a hash of the content: a repeat was CouchDB's 409, sent as 500.
+
+    The second POST gets the 409 from CouchDB itself, as when two equal
+    requests run at once and both would have found the id free: there is no
+    read before the write that could let both through to a create.
+    """
+    created = _response(201, {"ok": True, "id": "x", "rev": "1-a"})
+    conflict = _response(409, {"error": "conflict"})
     with (
         patch(
             "api.mcp_routes.verify_request_auth", side_effect=_authenticated_as("admin")
         ),
-        patch("api.mcp_routes.fetch_from_couchdb", return_value=existing) as fetch,
-        patch("api.mcp_routes.store_to_couchdb", return_value=dict()) as store,
+        patch("api.db.get_couchdb_uri", return_value="http://couch/"),
+        patch("api.db._request", side_effect=[created, conflict]) as req,
     ):
-        res = app.test_client().post(path, json=body)
+        body = dict(title="A title", description="A description")
+        first = app.test_client().post(path, json=body)
+        second = app.test_client().post(path, json=body)
 
-    assert res.status_code == status
-    assert res.get_json()[key] == fetch.call_args.args[1]
-    assert store.called is not stored_before
+    assert (first.status_code, second.status_code) == (201, 200)
+    assert first.get_json()[key] == second.get_json()[key]
+    assert [c.args[:2] for c in req.call_args_list] == [
+        ("POST", "http://couch/issues")
+    ] * 2
+    assert req.call_args_list[0].kwargs["json"]["_id"] == first.get_json()[key]
+
+
+def test_mcp_create_answers_500_for_another_failure():
+    with (
+        patch(
+            "api.mcp_routes.verify_request_auth", side_effect=_authenticated_as("admin")
+        ),
+        patch("api.db._request", return_value=_response(503, {"error": "down"})),
+    ):
+        res = app.test_client().post(
+            "/mcp/events", json=dict(title="A title", description="A description")
+        )
+
+    assert res.status_code == 500
