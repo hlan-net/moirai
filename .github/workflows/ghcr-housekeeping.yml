@@ -22,6 +22,15 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Log in to GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
       - name: Delete old non-release GHCR versions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,6 +42,10 @@ jobs:
 
           KEEP_COUNT="${KEEP_COUNT_INPUT:-5}"
           DRY_RUN="${DRY_RUN_INPUT:-false}"
+          SCRIPTS=.github/scripts
+          # Nothing younger than a day is deleted: an image being pushed has
+          # its parts in the registry before the tag that refers to them.
+          CUTOFF="$(date -u -d '1 day ago' +%Y-%m-%dT%H:%M:%SZ)"
 
           if ! [[ "$KEEP_COUNT" =~ ^[0-9]+$ ]]; then
             echo "Invalid keep_count '$KEEP_COUNT' (must be integer)"
@@ -41,6 +54,11 @@ jobs:
 
           # Container package names in GHCR for this repository.
           PACKAGES=("moirai" "moirai-ui" "moirai-api")
+
+          package_exists() {
+            gh api --silent "/orgs/$OWNER/packages/container/$1" >/dev/null 2>&1 ||
+              gh api --silent "/users/$OWNER/packages/container/$1" >/dev/null 2>&1
+          }
 
           get_versions() {
             local package_name="$1"
@@ -64,34 +82,49 @@ jobs:
             gh api -X DELETE "/users/$OWNER/packages/container/$package_name/versions/$version_id" >/dev/null
           }
 
+          # The digests a kept version refers to. A multi-platform image is an
+          # index; its platform images and attestations are versions of their
+          # own, without a tag, and deleting them leaves a tag that cannot be
+          # pulled. A manifest that cannot be read stops the run before
+          # anything is deleted.
+          referenced_digests() {
+            local package_name="$1"
+            local digest="$2"
+
+            docker buildx imagetools inspect --raw \
+              "ghcr.io/${OWNER,,}/$package_name@$digest" | jq -r '.manifests[]?.digest'
+          }
+
           for package_name in "${PACKAGES[@]}"; do
             echo "=== Processing package: $package_name ==="
+
+            if ! package_exists "$package_name"; then
+              echo "No such package, skipped"
+              continue
+            fi
 
             versions_json="$(get_versions "$package_name")"
             total_count="$(jq 'length' <<< "$versions_json")"
             echo "Total versions found: $total_count"
 
-            # Keep release versions forever:
-            # - any tag like x.y.z (stable release)
-            # Keep build cache tags too.
-            # Everything else is treated as CI/non-release and eligible for trimming.
+            # Kept for their own sake: release tags (x.y.z), the build cache
+            # and the newest KEEP_COUNT other tagged versions.
+            kept_json="$(jq --argjson keep "$KEEP_COUNT" -f "$SCRIPTS/ghcr-kept-roots.jq" <<< "$versions_json")"
+            echo "Versions kept by tag: $(jq 'length' <<< "$kept_json")"
+
+            # Kept because a kept version refers to them.
+            referenced=""
+            while read -r digest; do
+              [[ -z "$digest" ]] && continue
+              referenced+="$(referenced_digests "$package_name" "$digest")"$'\n'
+            done < <(jq -r '.[] | select(.resolve) | .name' <<< "$kept_json")
+            referenced_json="$(jq -R -s 'split("\n") | map(select(length > 0)) | unique' <<< "$referenced")"
+            echo "Versions kept because a kept version refers to them: $(jq 'length' <<< "$referenced_json")"
+
             deletable_ids="$(
-              jq -r --argjson keep "$KEEP_COUNT" '
-                [ .[]
-                  | . as $v
-                  | ($v.metadata.container.tags // []) as $tags
-                  | {
-                      id: $v.id,
-                      created_at: $v.created_at,
-                      tags: $tags,
-                      is_release: ([$tags[]? | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")] | any),
-                      is_buildcache: ([$tags[]? | test("^buildcache$")] | any)
-                    }
-                  | select((.is_release | not) and (.is_buildcache | not))
-                ]
-                | sort_by(.created_at) | reverse
-                | .[$keep:][]?.id
-              ' <<< "$versions_json"
+              jq -r --argjson kept "$kept_json" --argjson referenced "$referenced_json" \
+                --arg cutoff "$CUTOFF" \
+                -f "$SCRIPTS/ghcr-deletable.jq" <<< "$versions_json"
             )"
 
             if [[ -z "$deletable_ids" ]]; then

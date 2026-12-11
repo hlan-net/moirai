@@ -103,6 +103,7 @@ helm upgrade moirai-release helm/ \
 
 - **Tag Alignment:** The tag must point exactly to the version-bump commit. Check with `git show vX.Y.Z`.
 - **Order of Operations:** Never create a GitHub Release before the git tag is pushed and its image build has succeeded.
+- **Images of a release are kept:** the nightly `ghcr-housekeeping.yml` deletes old development images. It keeps every version with an `X.Y.Z` tag and what that version refers to (the platform images and attestations of a multi-platform image are versions without a tag). It stops without deleting anything if it cannot read a kept manifest. Before a deploy, `docker buildx imagetools inspect ghcr.io/hlan-net/moirai:X.Y.Z` shows whether the platforms are there.
 - **Every version gets a tag.** A release commit without a tag has no images (this happened to v0.10.1; its changes shipped in v0.10.2).
 
 ### Correcting Mistakes
