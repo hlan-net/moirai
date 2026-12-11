@@ -255,6 +255,55 @@ def test_a_model_failure_is_not_retried_by_the_agent_runtime(world):
     world["tool_post"].assert_not_called()
 
 
+# --- the route's answers after the model wrote the post -------------------
+
+
+def test_the_route_says_a_failed_post_may_have_been_published(world):
+    """Bluesky may have accepted a post whose answer was lost (a timeout), so
+    this 502 must not read like the model's 502, where nothing was posted."""
+    world["route_post"].side_effect = TimeoutError("no answer")
+
+    res = _share()
+
+    assert res.status_code == 502
+    message = res.get_json()["error"]
+    assert "may still have been published" in message
+    assert "check the account before trying again" in message
+    assert "nothing was posted" not in message
+    world["route_update"].assert_not_called()
+
+
+def test_the_route_warns_when_the_post_could_not_be_recorded(world, caplog):
+    """The post is public but ``social_posts.bluesky`` was not written: the
+    answer carries the post and says not to post it again (as the tool's
+    ``partial_success`` does)."""
+    world["route_update"].return_value = False
+
+    with caplog.at_level("ERROR", logger="api.routes"):
+        res = _share()
+
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["uri"] == URI
+    assert body["url"] == "https://bsky.app/profile/moirai.bsky.social/post/3knew"
+    assert "could not be updated to record it" in body["warning"]
+    assert "Do not post it again" in body["warning"]
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert any("i1" in r.getMessage() and URI in r.getMessage() for r in errors)
+
+
+def test_the_route_gives_no_warning_when_the_post_is_recorded(world):
+    world["route_update"].return_value = True
+
+    body = _share().get_json()
+
+    assert body == {
+        "status": "shared",
+        "uri": URI,
+        "url": "https://bsky.app/profile/moirai.bsky.social/post/3knew",
+    }
+
+
 def test_a_long_answer_of_the_model_is_cut_at_300_characters(world):
     world["provider"].create_chat_completion.return_value = _answer("x" * 400)
 

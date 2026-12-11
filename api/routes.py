@@ -1042,7 +1042,9 @@ def share_issue(issue_id: str):
 
     An Issue already shared is refused with 409 and the URL of its post
     (#494). When the model cannot write the post, nothing is posted (502,
-    #495).
+    #495). When Bluesky fails the answer is 502 too, but the post may have
+    gone out. A post that could not be recorded on the Issue is still 200,
+    with a ``warning`` not to post it again.
     """
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
@@ -1076,15 +1078,38 @@ def share_issue(issue_id: str):
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
     except Exception:
+        # The post may be public already (a timeout after Bluesky accepted
+        # it), so the answer does not say that nothing was posted.
         logger.error("Bluesky post failed", exc_info=True)
-        return jsonify({"error": "Bluesky post failed"}), 502
+        return (
+            jsonify(
+                {
+                    "error": "Bluesky post failed. It may still have been "
+                    "published; check the account before trying again."
+                }
+            ),
+            502,
+        )
 
     social_posts = issue.get("social_posts") or {}
     social_posts["bluesky"] = post_uri
-    update_couchdb_doc_safe("issues", issue_id, {"social_posts": social_posts})
+    recorded = update_couchdb_doc_safe(
+        "issues", issue_id, {"social_posts": social_posts}
+    )
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
-    return jsonify({"status": "shared", "uri": post_uri, "url": post_url})
+    body = {"status": "shared", "uri": post_uri, "url": post_url}
+    if not recorded:
+        # The post is public; only the record is missing, so the next share
+        # would not be refused (#494). Said, so that nobody posts it again.
+        logger.error(
+            "Issue %s was posted to Bluesky (%s) but not marked", issue_id, post_uri
+        )
+        body["warning"] = (
+            "Shared, but the Issue could not be updated to record it. "
+            "Do not post it again."
+        )
+    return jsonify(body)
 
 
 def fetch_url(url):
