@@ -153,6 +153,43 @@ def test_fetch_from_couchdb_still_reads_single_articles():
     assert req.call_args.args[1] == "http://couch/articles/a1"
 
 
+def test_fetch_from_couchdb_list_leaves_design_documents_out():
+    rows = {
+        "rows": [
+            {"id": "_design/validation", "doc": {"_id": "_design/validation"}},
+            {"id": "f1", "doc": {"_id": "f1", "url": "https://example.com/rss"}},
+        ]
+    }
+    with (
+        patch("api.db.get_couchdb_uri", return_value="http://couch/"),
+        patch("api.db._request", return_value=_response(200, rows)),
+    ):
+        assert db.fetch_from_couchdb("feeds") == [
+            {"_id": "f1", "url": "https://example.com/rss"}
+        ]
+
+
+def test_feed_list_answers_503_when_couchdb_is_down():
+    with (
+        patch("api.routes.check_public_read_access", return_value=True),
+        patch("api.routes.fetch_from_couchdb", return_value=None),
+    ):
+        response = app.test_client().get("/api/feeds")
+    assert response.status_code == 503
+
+
+def test_feed_mappings_are_empty_and_uncached_when_couchdb_is_down():
+    from api import enrichment
+
+    with (
+        patch("api.enrichment._get_cached_feed_mappings", return_value=(None, None)),
+        patch("api.enrichment.fetch_from_couchdb", return_value=None),
+        patch("api.enrichment._cache_feed_mappings") as cache,
+    ):
+        assert enrichment._feed_mappings() == ({}, {})
+    cache.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # /mcp routes
 # ---------------------------------------------------------------------------

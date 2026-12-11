@@ -69,7 +69,11 @@ ERROR_INVALID_DB_NAME = "Invalid database name."
 
 
 def fetch_from_couchdb(db_name, doc_id=None):
-    """Fetches data from CouchDB. If doc_id is None, lists all documents in the database."""
+    """Fetches data from CouchDB. If doc_id is None, lists all documents in the database.
+
+    The list leaves design documents out. None means the request failed (or,
+    with a doc_id, that the document does not exist).
+    """
     if db_name not in ALLOWED_DBS:
         abort(400, description=ERROR_INVALID_DB_NAME)
 
@@ -105,8 +109,13 @@ def fetch_from_couchdb(db_name, doc_id=None):
         if doc_id:
             return response.json()
         else:
-            docs = [row["doc"] for row in response.json().get("rows", [])]
-            return docs
+            # Design documents (validation, views) are not data: a list of
+            # feeds must not carry them to its readers.
+            return [
+                row["doc"]
+                for row in response.json().get("rows", [])
+                if row.get("doc") and not str(row.get("id", "")).startswith("_design/")
+            ]
     except requests.exceptions.RequestException as e:
         logger.error(f"Error fetching from CouchDB: {e}")
         return None

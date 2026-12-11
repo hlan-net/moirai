@@ -174,6 +174,10 @@ def _feed_mappings():
     if feed_title_map is None or feed_favicon_map is None:
         # Cache miss - fetch from database
         feeds = fetch_from_couchdb("feeds")
+        if feeds is None:
+            # CouchDB did not answer: articles go out without feed titles
+            # this once, and the empty answer is not cached.
+            return {}, {}
         feed_title_map = {
             feed.get("url"): feed.get("title") for feed in feeds if feed.get("url")
         }

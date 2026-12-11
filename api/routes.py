@@ -331,6 +331,8 @@ def list_feeds():
         response.status_code = 401
         return response
     feeds = fetch_from_couchdb("feeds")
+    if feeds is None:
+        abort(503, description="Could not read the feeds.")
     return jsonify(feeds)
 
 
@@ -607,7 +609,7 @@ def _feed_title_map() -> dict:
     """Feed URL -> feed title, for the <source> of an RSS item."""
     return {
         feed.get("url"): feed.get("title")
-        for feed in fetch_from_couchdb("feeds")
+        for feed in fetch_from_couchdb("feeds") or []
         if feed.get("url")
     }
 
