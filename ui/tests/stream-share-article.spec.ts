@@ -1,0 +1,204 @@
+import { test, expect, type Page } from '@playwright/test'
+
+// Share an article to Bluesky from the side column (#379): the text is
+// proposed, reviewed and edited, and only then posted. Admins only, and only
+// when the deployment has a Bluesky account (`bluesky_enabled`).
+
+const LINK = 'https://example.com/derby'
+
+const STREAM = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Moirai Aggregated Stream</title>
+    <link>http://localhost</link>
+    <description>Aggregated stream</description>
+    <item>
+      <title>Derby Result</title>
+      <link>${LINK}</link>
+      <description>Derby Result summary</description>
+      <pubDate>Mon, 01 Jan 2024 10:00:00 +0000</pubDate>
+      <guid isPermaLink="true">${LINK}</guid>
+      <category domain="section">main</category>
+      <source><title>Example Feed</title></source>
+    </item>
+  </channel>
+</rss>`
+
+const PROPOSED = `Derby ends two-one\n${LINK}`
+
+interface Options {
+  role?: 'admin' | 'user' | null
+  blueskyEnabled?: boolean
+  // What the share route answers; a refusal keeps the text.
+  shareStatus?: number
+  // How many times the auth config answers 500 before it works.
+  configFailures?: number
+}
+
+interface Calls {
+  config: number
+  preview: Record<string, unknown>[]
+  share: Record<string, unknown>[]
+}
+
+const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
+  const { role = 'admin', blueskyEnabled = true, shareStatus = 200, configFailures = 0 } = options
+  const calls: Calls = { config: 0, preview: [], share: [] }
+  if (role) {
+    await page.addInitScript(() => window.localStorage.setItem('token', 'test-token'))
+  }
+  await page.route('**/api/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/stream.rss') {
+      return route.fulfill({ contentType: 'application/rss+xml', body: STREAM })
+    }
+    if (path === '/api/auth/config') {
+      calls.config += 1
+      if (calls.config <= configFailures) {
+        return route.fulfill({ status: 500, json: { message: 'Internal Server Error' } })
+      }
+      return route.fulfill({ json: { bluesky_enabled: blueskyEnabled } })
+    }
+    if (path === '/api/auth/me') {
+      return role
+        ? route.fulfill({ json: { id: 'u1', email: 'a@localhost.local', role } })
+        : route.fulfill({ status: 401, json: { message: 'Unauthorized' } })
+    }
+    if (path === '/api/articles/share/preview') {
+      calls.preview.push(request.postDataJSON())
+      return route.fulfill({ json: { text: PROPOSED, link: LINK, max_chars: 300 } })
+    }
+    if (path === '/api/articles/share') {
+      calls.share.push(request.postDataJSON())
+      return shareStatus === 200
+        ? route.fulfill({
+            json: { status: 'shared', uri: 'at://x', url: 'https://bsky.app/profile/me/post/1' },
+          })
+        : route.fulfill({ status: shareStatus, json: { error: 'Bluesky post failed' } })
+    }
+    if (path === '/api/chat/history' && request.method() === 'POST') {
+      return route.fulfill({ json: { _id: 'session-1', messages: [] } })
+    }
+    return route.fulfill({ json: [] })
+  })
+  return calls
+}
+
+const panel = (page: Page) => page.getByRole('complementary')
+const shareButton = (page: Page) => panel(page).getByRole('button', { name: 'Share to Bluesky' })
+const textbox = (page: Page) => panel(page).getByRole('textbox', { name: 'Post to Bluesky' })
+
+const open = async (page: Page) => {
+  await page.goto('/#/stream')
+  await page.getByRole('button', { name: 'Discuss Derby Result', exact: true }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Derby Result' })).toBeVisible()
+}
+
+test('an admin is offered the action, and the proposed text is shown and editable', async ({
+  page,
+}) => {
+  const calls = await mockApi(page)
+  await open(page)
+
+  await shareButton(page).click()
+
+  await expect(textbox(page)).toHaveValue(PROPOSED)
+  expect(calls.preview).toEqual([{ platform: 'bluesky', link: LINK }])
+  expect(calls.share).toHaveLength(0)
+  await expect(panel(page).getByText(String(300 - PROPOSED.length), { exact: true })).toBeVisible()
+
+  await textbox(page).fill('My own words')
+  await expect(textbox(page)).toHaveValue('My own words')
+})
+
+test('Cancel discards the text and sends no share request', async ({ page }) => {
+  const calls = await mockApi(page)
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill('Never to be posted')
+
+  await panel(page).getByRole('button', { name: 'Cancel' }).click()
+
+  await expect(textbox(page)).toHaveCount(0)
+  await expect(shareButton(page)).toBeVisible()
+  expect(calls.share).toHaveLength(0)
+})
+
+test('Post sends the edited text and shows the link to the post', async ({ page }) => {
+  const calls = await mockApi(page)
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill(`Edited by the reader ${LINK}`)
+
+  await panel(page).getByRole('button', { name: 'Post', exact: true }).click()
+
+  await expect(panel(page).getByText('Shared')).toBeVisible()
+  await expect(panel(page).getByRole('link', { name: 'Open the post' })).toHaveAttribute(
+    'href',
+    'https://bsky.app/profile/me/post/1'
+  )
+  expect(calls.share).toEqual([
+    { platform: 'bluesky', link: LINK, text: `Edited by the reader ${LINK}` },
+  ])
+})
+
+test('Post is disabled over the limit', async ({ page }) => {
+  await mockApi(page)
+  await open(page)
+  await shareButton(page).click()
+
+  await textbox(page).fill('x'.repeat(301))
+
+  await expect(panel(page).getByRole('button', { name: 'Post', exact: true })).toBeDisabled()
+  await expect(panel(page).getByText('-1', { exact: true })).toBeVisible()
+})
+
+test('an error keeps the text for another try', async ({ page }) => {
+  const calls = await mockApi(page, { shareStatus: 502 })
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill('Try again')
+
+  await panel(page).getByRole('button', { name: 'Post', exact: true }).click()
+
+  await expect(panel(page).getByRole('alert')).toHaveText('Bluesky post failed')
+  await expect(textbox(page)).toHaveValue('Try again')
+  await expect(panel(page).getByRole('button', { name: 'Post', exact: true })).toBeEnabled()
+  expect(calls.share).toHaveLength(1)
+})
+
+const noAction = [
+  ['a user who is not an admin', { role: 'user' }],
+  ['a signed-out reader', { role: null }],
+  ['a deployment without a Bluesky account', { blueskyEnabled: false }],
+] as const
+
+for (const [who, options] of noAction) {
+  test(`no action for ${who}`, async ({ page }) => {
+    const calls = await mockApi(page, options)
+    await page.goto('/#/stream?open=article:' + LINK)
+    // A signed-out reader gets no column: the stream is what shows.
+    await expect(page.getByRole('link', { name: 'Derby Result' })).toBeVisible()
+    if (options.role !== null) {
+      await expect(panel(page).getByRole('heading', { name: 'Derby Result' })).toBeVisible()
+      // Once the config has been read and rendered, the action is still absent.
+      await expect.poll(() => calls.config).toBeGreaterThan(0)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done(null))))
+    }
+    await expect(page.getByRole('button', { name: 'Share to Bluesky' })).toHaveCount(0)
+  })
+}
+
+test('an auth config that failed is asked again when the column opens next', async ({ page }) => {
+  const calls = await mockApi(page, { configFailures: 1 })
+  await open(page)
+  await expect.poll(() => calls.config).toBe(1)
+  await expect(shareButton(page)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Close the side column' }).click()
+  await page.getByRole('button', { name: 'Discuss Derby Result', exact: true }).click()
+
+  await expect(shareButton(page)).toBeVisible()
+  expect(calls.config).toBe(2)
+})
