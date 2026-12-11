@@ -15,8 +15,7 @@ Decisions that are not yet taken, in one place. A question is here when work is 
 
 | | Question | Comes from | Waits for it | Suggestion |
 |---|---|---|---|---|
-| Q1 | **May the server still post a text for an Issue that nobody has reviewed?** `POST /api/issues/<id>/share` without `text` generates a post and sends it in one call. When the review step comes to Issues, such a request can keep working or be refused. | #474 | #474 | Refuse it from 1.0 on: the plan of #379 says the server never posts a text the reader has not seen, and the UI has no caller of the one-call form. |
-| Q2 | **Does the post of an Event or a Trend carry a link, and to what?** An article's post holds the article's link. An Issue has no address of its own outside the deployment. | #474 | #474 | Text only, until an Issue has a public page. |
+| Q9 | **By what address can a post link to an Issue?** The person sharing an Issue chooses whether the post carries a link (Q2), which needs an address a reader outside the deployment can open. A public Issue is served by `GET /api/mythology`, but it has had no page since #375. | #474 | The link option of #474; without an address there is no link and no option | Find out when #474 is built; a page for a public Issue would be work of its own. |
 | Q4 | **Do the articles of nested Issues count when an Issue is shared?** The post is written from the articles the Issue holds itself. A Trend that holds only Events gives the model no article titles. | #476 | The quality of a Trend's post; #474 | Include them, up to the same limit of ten, when #474 gives Trends a share action. |
 
 ### Storage
@@ -29,8 +28,6 @@ Decisions that are not yet taken, in one place. A question is here when work is 
 
 | | Question | Comes from | Waits for it | Suggestion |
 |---|---|---|---|---|
-| Q6 | **Is the fix of #473 part of 1.0?** #471 waits until 1.0.0 is released; #476 repairs the Issue share that is already on `main`. Both create the index `link-index`, so the second to merge has a small conflict in `tasks/init.py`. | #476, #471 | The merge of #476 | Merge #476 before 1.0: it is a fix of shipped behaviour, and #471 then rebases over it. |
-| Q7 | **What happens to the `cryptography` 51 update?** #459 cannot install: `atproto==0.0.75` requires `cryptography<51`. Dependabot will keep the pull request open and red. | #459 | #459 | Close it with an ignore rule for `cryptography` 51 until `atproto` allows it; Dependabot opens a new one after that. |
 | Q8 | **When is the branch `feat/share-article-bluesky-379` deleted?** Its pull request (#472) was closed in favour of #471; the branch is kept as reference for the Issue half of #474. | #472 | Nothing | Delete it when #474 is merged or decided against. |
 
 ## Answered
@@ -38,3 +35,7 @@ Decisions that are not yet taken, in one place. A question is here when work is 
 | | Question | Answer | Date | Recorded in |
 |---|---|---|---|---|
 | Q3 | **Is `publish_to_bluesky` removed or served?** | Served, as an experimental tool for admins; an agent inside the server may call it, and posts without review unless its config has `require_approval`. | 2026-12-11 | #475 |
+| Q1 | **May the server still post a text for an Issue that nobody has reviewed?** | Yes. A request without `text` keeps working; the review step is added beside it, not instead of it. | 2026-12-11 | #474 |
+| Q2 | **Does the post of an Event or a Trend carry a link, and to what?** | The person sharing chooses, if the Issue has an address a reader outside can open; otherwise no link and no option. The address is Q9. | 2026-12-11 | #474 |
+| Q6 | **Is the fix of #473 part of 1.0?** | Yes: #476 was merged before 1.0, and #471 rebases over it. | 2026-12-11 | #476 |
+| Q7 | **What happens to the `cryptography` 51 update?** | #459 was closed; Dependabot ignores `cryptography` 51 and later until `atproto` allows it. | 2026-12-11 | #484 |
