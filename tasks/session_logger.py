@@ -70,6 +70,7 @@ class SessionLogger:
         trigger: str | None = None,
         resolved_llm: dict | None = None,
         articles_count: int = 0,
+        owner_user_id: str | None = None,
     ) -> str:
         """Create a new session record and return its session_id."""
         session_id = str(uuid.uuid4())
@@ -79,6 +80,7 @@ class SessionLogger:
             "session_type": session_type,
             "agent_config_id": agent_config_id,
             "agent_name": agent_name,
+            "owner_user_id": owner_user_id,
             "trigger": trigger,
             "started_at": now,
             "finished_at": None,
@@ -208,6 +210,7 @@ class SessionLogger:
         trigger: str | None = None,
         resolved_llm: dict | None = None,
         articles_count: int = 0,
+        owner_user_id: str | None = None,
     ) -> Generator[dict, None, None]:
         """Context manager that starts a session and finishes it on exit.
 
@@ -225,6 +228,7 @@ class SessionLogger:
             trigger=trigger,
             resolved_llm=resolved_llm,
             articles_count=articles_count,
+            owner_user_id=owner_user_id,
         )
         counters = {
             "session_id": session_id,

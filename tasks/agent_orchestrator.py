@@ -482,6 +482,7 @@ class AgentOrchestrator(threading.Thread):
             trigger=trigger_type,
             resolved_llm=redact_llm_config(llm_config),
             articles_count=articles_count,
+            owner_user_id=agent_config.get("owner_user_id"),
         ) as counters:
             try:
                 module_name, func_name = logic_module_path.rsplit(".", 1)
@@ -498,6 +499,7 @@ class AgentOrchestrator(threading.Thread):
                     require_approval=agent_config.get("require_approval", False),
                     approval_timeout=agent_config.get("approval_timeout_seconds", 300),
                     agent_name=agent_config.get("name") or logic_module_path,
+                    owner_user_id=agent_config.get("owner_user_id"),
                 )
 
                 # Pass agent config and other relevant data

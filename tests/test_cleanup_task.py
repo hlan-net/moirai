@@ -338,6 +338,20 @@ def test_an_automatic_event_that_could_not_be_deleted_keeps_its_articles(
     assert links == {"http://news/e-1", "http://news/e-2"}
 
 
+@patch("tasks.cleanup_task.delete_doc", return_value=False)
+def test_an_old_event_made_by_a_person_that_could_not_be_deleted_keeps_its_articles(
+    mock_delete,
+) -> None:
+    by_hand = _event_issue("e", 400, origin=None)
+    del by_hand["event"]
+
+    deleted, kept, links = cleanup_task._process_issues([by_hand], set(), NOW, 30)
+
+    mock_delete.assert_called_once()
+    assert (deleted, kept) == (0, 1)
+    assert links == {"http://news/e-1", "http://news/e-2"}
+
+
 @patch("tasks.cleanup_task.iter_doc_pages")
 @patch("tasks.cleanup_task.get_all_docs")
 def test_the_articles_of_an_event_that_could_not_be_deleted_are_not_deleted(

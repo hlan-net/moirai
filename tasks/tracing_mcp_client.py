@@ -73,6 +73,9 @@ class TracingMCPClient:
         Seconds to wait for an approval decision before timing out.
     agent_name
         Human-readable agent name for approval request context.
+    owner_user_id
+        The user the agent belongs to; written on an approval request so
+        that only they (or an admin) may decide it.
     """
 
     def __init__(
@@ -86,6 +89,7 @@ class TracingMCPClient:
         require_approval: bool = False,
         approval_timeout: int = 300,
         agent_name: str = "",
+        owner_user_id: str | None = None,
     ) -> None:
         self._inner = mcp_client
         self._session_logger = session_logger
@@ -95,6 +99,7 @@ class TracingMCPClient:
         self._require_approval = require_approval
         self._approval_timeout = approval_timeout
         self._agent_name = agent_name
+        self._owner_user_id = owner_user_id or ""
 
     # Expose logger/session_id so agent_logic can opt-in to LLM tracing
     @property
@@ -147,6 +152,7 @@ class TracingMCPClient:
                 "risk_level": "destructive",
                 "requested_at": now,
                 "agent_name": self._agent_name,
+                "owner_user_id": self._owner_user_id,
             },
         )
         self._redis.expire(pending_key, _APPROVAL_TTL)

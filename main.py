@@ -16,7 +16,7 @@ from tasks.scheduler import scheduler
 from tasks import init
 from tasks.enrichment_worker import worker  # Moved to top
 from api.llm.aisa import log_llm_startup_config
-from version import get_version_string
+from version import VERSION, get_version_string
 
 app = Flask(__name__, static_folder="ui/dist")
 # Configure app using update mapping to decouple from literal key assignments where possible
@@ -66,7 +66,7 @@ limiter.init_app(app)
 
 # Configure metrics
 metrics.init_app(app)
-metrics.info("app_info", "Application info", version="1.0.0")
+metrics.info("app_info", "Application info", version=VERSION)
 
 app.register_blueprint(api_blueprint, url_prefix="/api")
 app.register_blueprint(mcp_blueprint, url_prefix="/mcp")

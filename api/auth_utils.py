@@ -27,7 +27,14 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
 
 def verify_basic_auth(username: str, password: str) -> Optional[Dict[str, str]]:
     if ADMIN_USERNAME and ADMIN_PASSWORD:
-        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        # Both compared in constant time, and both always compared.
+        username_ok = secrets.compare_digest(
+            username.encode("utf-8"), ADMIN_USERNAME.encode("utf-8")
+        )
+        password_ok = secrets.compare_digest(
+            password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8")
+        )
+        if username_ok and password_ok:
             return {
                 "sub": "system",
                 "email": f"{ADMIN_USERNAME}@localhost.local",

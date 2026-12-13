@@ -55,13 +55,16 @@ class ArticleProcessor:
         published_date = None
         if hasattr(entry, "published_parsed") and entry.published_parsed:
             try:
-                published_date = datetime(*entry.published_parsed[:6])
+                # feedparser gives the date as a UTC struct_time.
+                published_date = datetime(
+                    *entry.published_parsed[:6], tzinfo=timezone.utc
+                )
             except (ValueError, TypeError) as err:
                 logger.warning(
                     f"Could not parse date for article '{entry.get('title', 'No Title')}': {err}"
                 )
 
-        if published_date and (datetime.now() - published_date) > timedelta(
+        if published_date and (datetime.now(timezone.utc) - published_date) > timedelta(
             days=self.expiration_days
         ):
             return None
@@ -72,9 +75,6 @@ class ArticleProcessor:
         text_to_detect = entry.get("title", "") + " " + entry.get("summary", "")
         detected_lang = self.detect_language(text_to_detect)
         article_lang = detected_lang or feed_lang or "xx"
-
-        if published_date and published_date.tzinfo is None:
-            published_date = published_date.replace(tzinfo=timezone.utc)
 
         link = entry.get("link", "")
         section, section_source = resolve_section(feed_category, link)

@@ -69,12 +69,18 @@ ERROR_INVALID_DB_NAME = "Invalid database name."
 
 
 def fetch_from_couchdb(db_name, doc_id=None):
-    """Fetches data from CouchDB. If doc_id is None, lists all documents in the database."""
+    """Fetches data from CouchDB. If doc_id is None, lists all documents in the database.
+
+    The list leaves design documents out. None means the request failed (or,
+    with a doc_id, that the document does not exist).
+    """
     if db_name not in ALLOWED_DBS:
         abort(400, description=ERROR_INVALID_DB_NAME)
 
-    # Validate doc_id format if provided
-    if doc_id and not re.match(r"^[A-Za-z0-9\-_]+$", doc_id):
+    # Validate doc_id format if provided. A leading underscore is CouchDB's
+    # own: `_all_docs`, `_security` and `_changes` are endpoints of the
+    # database, not documents, and must not be read as one.
+    if doc_id and not re.match(r"^[A-Za-z0-9\-][A-Za-z0-9\-_]*$", doc_id):
         abort(400, description="Invalid document id.")
 
     if not doc_id and db_name in NO_FULL_READ_DBS:
@@ -105,8 +111,13 @@ def fetch_from_couchdb(db_name, doc_id=None):
         if doc_id:
             return response.json()
         else:
-            docs = [row["doc"] for row in response.json().get("rows", [])]
-            return docs
+            # Design documents (validation, views) are not data: a list of
+            # feeds must not carry them to its readers.
+            return [
+                row["doc"]
+                for row in response.json().get("rows", [])
+                if row.get("doc") and not str(row.get("id", "")).startswith("_design/")
+            ]
     except requests.exceptions.RequestException as e:
         logger.error(f"Error fetching from CouchDB: {e}")
         return None
@@ -122,6 +133,28 @@ def store_to_couchdb(db_name, doc):
         response = _request("POST", f"{get_couchdb_uri()}{safe_db_name}", json=doc)
         response.raise_for_status()
         return response.json()
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Error storing to CouchDB: {e}")
+        return abort(500, description="Database error")
+
+
+def create_couchdb_doc(db_name, doc) -> bool:
+    """Create a document under its own ``_id`` in one request.
+
+    True when it was created, False when a document with that id is already
+    there (CouchDB's 409): there is no read before the write, so two equal
+    requests at once cannot both find the id free. Any other failure is a 500.
+    """
+    if db_name not in ALLOWED_DBS:
+        abort(400, description=ERROR_INVALID_DB_NAME)
+
+    safe_db_name = urllib.parse.quote(db_name, safe="")
+    try:
+        response = _request("POST", f"{get_couchdb_uri()}{safe_db_name}", json=doc)
+        if response.status_code == 409:
+            return False
+        response.raise_for_status()
+        return True
     except requests.exceptions.RequestException as e:
         logger.error(f"Error storing to CouchDB: {e}")
         return abort(500, description="Database error")
@@ -375,16 +408,6 @@ def create_user(user_doc):
     if response and "id" in response:
         return True, response["id"]
     return False, "Database error"
-
-
-def update_user(user_id, updates):
-    """Update user document."""
-    user = fetch_from_couchdb("users", user_id)
-    if not user:
-        return False, "User not found"
-
-    user.update(updates)
-    return update_couchdb_doc("users", user_id, user)
 
 
 def query_view_keys(

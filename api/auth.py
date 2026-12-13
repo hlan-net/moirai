@@ -102,6 +102,27 @@ def auth_config():
     return jsonify({**get_public_auth_config(), **bluesky_handle_for_caller()})
 
 
+def _json_object() -> dict:
+    """The request body when it is a JSON object, else an empty dict."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else {}
+
+
+def _credentials() -> tuple[str | None, str | None]:
+    """Email and password of the request body, each only when a string.
+
+    The email goes into a Mango selector: an object in its place
+    (``{"$gt": null}``) would be read as an operator and match any user.
+    """
+    data = _json_object()
+    email = data.get("email")
+    password = data.get("password")
+    return (
+        email if isinstance(email, str) else None,
+        password if isinstance(password, str) else None,
+    )
+
+
 def _github_exchange_code_for_token(code, client_id, client_secret):
     token_url = "https://github.com/login/oauth/access_token"
     headers = {"Accept": JSON_CONTENT_TYPE}
@@ -166,8 +187,8 @@ def _get_or_create_github_user(email, github_id):
 @auth_blueprint.route("/login/github", methods=["POST"])
 @limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def github_login():
-    code = request.json.get("code")
-    if not code:
+    code = _json_object().get("code")
+    if not code or not isinstance(code, str):
         return jsonify({"message": "Code required"}), 400
 
     config = get_auth_config()
@@ -298,9 +319,7 @@ def register():
     if not registration_allowed():
         return jsonify({"message": ERROR_REGISTRATION_CLOSED}), 403
 
-    data = request.json
-    email = data.get("email")
-    password = data.get("password")
+    email, password = _credentials()
 
     if not email or not password:
         return jsonify({"message": "Email and password required"}), 400
@@ -327,12 +346,12 @@ def register():
 @auth_blueprint.route("/login", methods=["POST"])
 @limiter.limit(AUTH_RATE_LIMIT, key_func=AUTH_RATE_LIMIT_KEY)
 def login():
-    data = request.json
-    email = data.get("email")
-    password = data.get("password")
+    email, password = _credentials()
+    if not email or not password:
+        return jsonify({"message": "Invalid credentials"}), 401
 
     user = get_user_by_email(email)
-    if not user or not verify_password(password, user["password_hash"]):
+    if not user or not verify_password(password, user.get("password_hash", "")):
         return jsonify({"message": "Invalid credentials"}), 401
 
     token = create_access_token(
@@ -375,7 +394,9 @@ def get_me():
 @auth_blueprint.route("/me/settings", methods=["PUT"])
 @jwt_required
 def update_my_settings():
-    data = request.json
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"message": "Settings must be a JSON object"}), 400
     user = fetch_from_couchdb("users", g.user_id)
     if not user:
         return jsonify({"message": "User not found"}), 404

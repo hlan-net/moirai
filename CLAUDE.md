@@ -75,7 +75,7 @@ pytest tests/test_mcp_crud.py                   # Specific file
 pytest tests/test_mcp_crud.py::test_add_feed    # Specific test
 pytest -m integration                           # Integration tests only
 ```
-`pytest.ini` sets `pythonpath = .` and `addopts = -v -m "not integration"`.
+`pytest.ini` sets `pythonpath = .` and `addopts = -v -m "not integration and not security"`; the `security` tests need a running stack.
 
 **Frontend (Playwright):**
 ```bash

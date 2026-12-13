@@ -4,20 +4,30 @@ from api.db import fetch_from_couchdb, query_couchdb
 from api.issue_fields import ARTICLE, ISSUE, MEMBERS
 
 
-def _get_article_ids_from_issue(issue_id):
+def _get_article_ids_from_issue(issue_id, _seen=None):
     """
     Recursively extract article IDs (article links) from an issue and its nested issues.
+
+    None when the issue does not exist. An issue is read once: one that
+    holds itself, directly or through another, does not recurse for ever.
     """
+    seen = set() if _seen is None else _seen
+    if not isinstance(issue_id, str) or not issue_id or issue_id in seen:
+        return None
+    seen.add(issue_id)
+
     issue = fetch_from_couchdb("issues", issue_id)
-    if not issue:
+    if not isinstance(issue, dict):
         return None
 
     article_links = []
-    for member in issue.get(MEMBERS, []):
+    for member in issue.get(MEMBERS) or []:
+        if not isinstance(member, dict):
+            continue
         if member.get("type") == ARTICLE:
             article_links.append(member.get("id"))
         elif member.get("type") == ISSUE:
-            nested_links = _get_article_ids_from_issue(member.get("id"))
+            nested_links = _get_article_ids_from_issue(member.get("id"), seen)
             if nested_links:
                 article_links.extend(nested_links)
 

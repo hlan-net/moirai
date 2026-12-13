@@ -1,5 +1,4 @@
 import json
-import os
 import time
 import requests
 import datetime
@@ -7,9 +6,7 @@ import threading
 import logging
 from collections.abc import Iterator
 from urllib.parse import quote
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from api.db_config import get_article_expiration_days, get_couchdb_uri
 from api.issue_fields import (
     ARTICLE,
@@ -218,9 +215,11 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
             )
             if delete_doc("issues", issue_id, issue.get("_rev")):
                 issues_deleted += 1
-        else:
-            issues_kept += 1
-            active_article_links.update(_collect_article_links(issue))
+                continue
+            # Still there: it keeps its articles until the next run.
+
+        issues_kept += 1
+        active_article_links.update(_collect_article_links(issue))
 
     return issues_deleted, issues_kept, active_article_links
 

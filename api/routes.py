@@ -44,6 +44,7 @@ from .validation import (
     FeedUpdateRequest,
     ConfigUpdateRequest,
     IssueCreateRequest,
+    request_json_object,
     ShareIssueRequest,
 )
 from .validation import LlmCatalogUpdateRequest
@@ -333,6 +334,8 @@ def list_feeds():
         response.status_code = 401
         return response
     feeds = fetch_from_couchdb("feeds")
+    if feeds is None:
+        abort(503, description="Could not read the feeds.")
     return jsonify(feeds)
 
 
@@ -359,7 +362,7 @@ def update_feed(feed_id):
 
     # Validate input
     try:
-        validated = FeedUpdateRequest(**request.json)
+        validated = FeedUpdateRequest(**request_json_object())
     except ValidationError as e:
         abort(400, description=str(e))
 
@@ -609,7 +612,7 @@ def _feed_title_map() -> dict:
     """Feed URL -> feed title, for the <source> of an RSS item."""
     return {
         feed.get("url"): feed.get("title")
-        for feed in fetch_from_couchdb("feeds")
+        for feed in fetch_from_couchdb("feeds") or []
         if feed.get("url")
     }
 
@@ -854,7 +857,7 @@ def list_issues():
 @limiter.limit("30 per minute")
 def create_issue():
     try:
-        validated = IssueCreateRequest(**request.json)
+        validated = IssueCreateRequest(**request_json_object())
     except ValidationError as e:
         abort(400, description=str(e))
 
@@ -864,11 +867,12 @@ def create_issue():
     )
     issue_doc["public"] = validated.public
 
-    doc_id = store_to_couchdb("issues", issue_doc)
-    if not doc_id:
+    # CouchDB's answer to the POST: {"ok": true, "id": ..., "rev": ...}.
+    stored = store_to_couchdb("issues", issue_doc)
+    if not stored or not stored.get("id"):
         abort(500, description="Failed to create issue")
 
-    return jsonify({"issue_id": doc_id, "title": validated.title}), 201
+    return jsonify({"issue_id": stored["id"], "title": validated.title}), 201
 
 
 @api_blueprint.route("/issues/<issue_id>", methods=["GET"])
@@ -1115,17 +1119,6 @@ def share_issue(issue_id: str):
     return jsonify(body)
 
 
-def fetch_url(url):
-    try:
-        response = requests.get(url, timeout=10)
-        if response.status_code == 200:
-            return {"url": url, "status": "success"}
-        else:
-            return {"url": url, "status": "failed", "code": response.status_code}
-    except requests.exceptions.RequestException as e:
-        return {"url": url, "status": "error", "message": str(e)}
-
-
 # --- Config ---
 # Settings of the Google and Microsoft Entra sign-in, removed in #453.
 REMOVED_CONFIG_KEYS = ("google_client_id", "entra_client_id", "entra_tenant_id")
@@ -1156,8 +1149,9 @@ def get_config():
 @admin_required
 def update_config():
     # Validate input
+    body = request_json_object()
     try:
-        validated = ConfigUpdateRequest(**request.json)
+        validated = ConfigUpdateRequest(**body)
     except ValidationError as e:
         abort(400, description=str(e))
 
@@ -1187,11 +1181,11 @@ def update_config():
     # We can allow dynamic fields for now or update the model.
     # Let's assume request.json has them if passed.
 
-    if "github_client_id" in request.json:
-        new_doc["github_client_id"] = request.json["github_client_id"]
+    if "github_client_id" in body:
+        new_doc["github_client_id"] = body["github_client_id"]
 
-    if "github_client_secret" in request.json:
-        new_doc["github_client_secret"] = request.json["github_client_secret"]
+    if "github_client_secret" in body:
+        new_doc["github_client_secret"] = body["github_client_secret"]
 
     if update_couchdb_doc("config", "main", new_doc):
         return jsonify({"status": "updated", "config": new_doc})
