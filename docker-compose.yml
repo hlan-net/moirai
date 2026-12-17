@@ -58,7 +58,7 @@ services:
       context: ./ui
 
   nginx:
-    image: nginx:1.30.8-alpine
+    image: nginx:1.30.9-alpine
     ports:
       - "8088:80"
     volumes:
