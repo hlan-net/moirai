@@ -52,6 +52,8 @@ interface Options {
   preview?: 'written' | 'fallback' | 'shared'
   // What the share route answers; a refusal keeps the text.
   shareStatus?: number
+  // Said by a share that went out but could not be recorded on the Issue.
+  shareWarning?: string
 }
 
 interface Calls {
@@ -108,7 +110,14 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
     if (/^\/api\/issues\/[^/]+\/share$/.test(path)) {
       calls.share.push({ path, body: request.postDataJSON() })
       return shareStatus === 200
-        ? route.fulfill({ json: { status: 'shared', uri: 'at://x', url: POST_URL } })
+        ? route.fulfill({
+            json: {
+              status: 'shared',
+              uri: 'at://x',
+              url: POST_URL,
+              ...(options.shareWarning ? { warning: options.shareWarning } : {}),
+            },
+          })
         : route.fulfill({ status: shareStatus, json: { error: 'Bluesky post failed' } })
     }
     if (path.startsWith('/api/issues/')) {
@@ -215,6 +224,30 @@ test('an Issue shared before shows the earlier post and offers no text', async (
   )
   await expect(textbox(page)).toHaveCount(0)
   expect(calls.share).toHaveLength(0)
+})
+
+test('a post that went out but was not recorded is shown as shared, with the warning', async ({
+  page,
+}) => {
+  const shareWarning =
+    'Shared, but the Issue could not be updated to record it. Do not post it again.'
+  const calls = await mockApi(page, { shareWarning })
+  await open(page)
+  await shareButton(page).click()
+  await expect(textbox(page)).toHaveValue(PROPOSED)
+
+  await panel(page).getByRole('button', { name: 'Post', exact: true }).click()
+
+  await expect(panel(page).getByText('Shared', { exact: false }).first()).toBeVisible()
+  await expect(panel(page).getByRole('link', { name: 'Open the post' })).toHaveAttribute(
+    'href',
+    POST_URL
+  )
+  await expect(panel(page).getByRole('alert')).toHaveText(shareWarning)
+  // Nothing is left to post again.
+  await expect(textbox(page)).toHaveCount(0)
+  await expect(shareButton(page)).toHaveCount(0)
+  expect(calls.share).toHaveLength(1)
 })
 
 test('an error keeps the text for another try', async ({ page }) => {
