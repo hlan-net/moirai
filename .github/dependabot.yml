@@ -16,7 +16,7 @@ updates:
       - python
     open-pull-requests-limit: 10
     ignore:
-      # google-genai requires tenacity<9.2 (as of google-genai 3.6.1); a bump
+      # google-genai requires tenacity<9.2 (as of google-genai 3.12.0); a bump
       # past it makes the requirements unresolvable (#363). Drop this when
       # google-genai lifts the cap.
       - dependency-name: tenacity
