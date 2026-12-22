@@ -7,18 +7,18 @@ feedparser==6.0.14
 requests==2.34.2
 flask-wtf==1.3.0
 beautifulsoup4==4.15.0
-mcp[cli]==2.3.0
+mcp[cli]==2.4.0
 httpx[http2]==0.28.1
 httpx2==2.18.1
-openai==3.66.0
-uvicorn==0.56.0
+openai==3.74.1
+uvicorn==0.58.0
 flask-limiter==4.1.1
 prometheus-flask-exporter==0.23.2
 pydantic==2.14.4
 validators==0.36.0
 bleach==6.4.0
-starlette==1.10.0
-prometheus_client==0.26.0
+starlette==1.11.1
+prometheus_client==0.27.0
 google-genai==3.11.1
 # Not imported here: websockets is needed by google-genai and atproto, google-auth
 # by google-genai; pinned for reproducible builds.
@@ -37,9 +37,9 @@ bcrypt==5.1.0
 # Not imported here: PyJWT needs it for RS256, google-auth for its tokens.
 cryptography==50.0.2
 langdetect==1.0.9
-redis==8.2.0
+redis==8.2.1
 gunicorn==27.0.1
 atproto==0.0.75
 # Embeddings for event groups (#378): ONNX, no GPU. The model is downloaded
 # at run time (EMBEDDING_MODEL_DIR), never built into the image.
-fastembed==0.9.1
+fastembed==0.10.0
