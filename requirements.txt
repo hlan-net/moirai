@@ -19,11 +19,11 @@ validators==0.36.0
 bleach==6.4.0
 starlette==1.10.0
 prometheus_client==0.26.0
-google-genai==3.9.0
+google-genai==3.11.1
 # Not imported here: websockets is needed by google-genai and atproto, google-auth
 # by google-genai; pinned for reproducible builds.
 websockets==17.4
-google-auth==2.63.5
+google-auth==2.63.7
 opentelemetry-api==1.46.1
 opentelemetry-sdk==1.46.1
 opentelemetry-exporter-otlp==1.46.1
