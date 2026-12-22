@@ -17,7 +17,7 @@ prometheus-flask-exporter==0.23.2
 pydantic==2.14.4
 validators==0.36.0
 bleach==6.4.0
-starlette==1.11.1
+starlette==1.11.2
 prometheus_client==0.27.0
 google-genai==3.11.1
 # Not imported here: websockets is needed by google-genai and atproto, google-auth
