@@ -2,7 +2,8 @@ import { test, expect, type Page } from '@playwright/test'
 
 // Share an article to Bluesky from the side column (#379): the text is
 // proposed, reviewed and edited, and only then posted. Admins only, and only
-// when the deployment has a Bluesky account (`bluesky_enabled`).
+// when the deployment has a Bluesky account, whose handle the auth config
+// names to a signed-in caller (`bluesky_handle`, #483).
 
 const LINK = 'https://example.com/derby'
 
@@ -21,6 +22,15 @@ const STREAM = `<?xml version="1.0" encoding="UTF-8"?>
       <category domain="section">main</category>
       <source><title>Example Feed</title></source>
     </item>
+    <item>
+      <title>Budget Vote</title>
+      <link>https://example.com/budget</link>
+      <description>Budget Vote summary</description>
+      <pubDate>Mon, 01 Jan 2024 09:00:00 +0000</pubDate>
+      <guid isPermaLink="true">https://example.com/budget</guid>
+      <category domain="section">main</category>
+      <source><title>Example Feed</title></source>
+    </item>
   </channel>
 </rss>`
 
@@ -29,6 +39,10 @@ const PROPOSED = `Derby ends two-one\n${LINK}`
 interface Options {
   role?: 'admin' | 'user' | null
   blueskyEnabled?: boolean
+  // What the preview route answers beside the text.
+  preview?: Record<string, unknown>
+  // Holds each preview answer until it is called.
+  holdPreview?: Promise<void>
   // What the share route answers; a refusal keeps the text.
   shareStatus?: number
   // How many times the auth config answers 500 before it works.
@@ -43,6 +57,7 @@ interface Calls {
 
 const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
   const { role = 'admin', blueskyEnabled = true, shareStatus = 200, configFailures = 0 } = options
+  const handle = blueskyEnabled ? 'moirai.bsky.social' : ''
   const calls: Calls = { config: 0, preview: [], share: [] }
   if (role) {
     await page.addInitScript(() => window.localStorage.setItem('token', 'test-token'))
@@ -58,7 +73,9 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
       if (calls.config <= configFailures) {
         return route.fulfill({ status: 500, json: { message: 'Internal Server Error' } })
       }
-      return route.fulfill({ json: { bluesky_enabled: blueskyEnabled } })
+      // As the server: the handle is for a signed-in caller only.
+      const signedIn = Boolean(request.headers()['authorization'])
+      return route.fulfill({ json: signedIn ? { bluesky_handle: handle } : {} })
     }
     if (path === '/api/auth/me') {
       return role
@@ -67,7 +84,10 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
     }
     if (path === '/api/articles/share/preview') {
       calls.preview.push(request.postDataJSON())
-      return route.fulfill({ json: { text: PROPOSED, link: LINK, max_chars: 300 } })
+      if (options.holdPreview) await options.holdPreview
+      return route.fulfill({
+        json: { text: PROPOSED, link: LINK, max_chars: 300, generated: true, ...options.preview },
+      })
     }
     if (path === '/api/articles/share') {
       calls.share.push(request.postDataJSON())
@@ -108,8 +128,61 @@ test('an admin is offered the action, and the proposed text is shown and editabl
   expect(calls.share).toHaveLength(0)
   await expect(panel(page).getByText(String(300 - PROPOSED.length), { exact: true })).toBeVisible()
 
+  await expect(panel(page).getByText('Posting as @moirai.bsky.social')).toBeVisible()
+  await expect(panel(page).getByRole('status')).toHaveCount(0)
+
   await textbox(page).fill('My own words')
   await expect(textbox(page)).toHaveValue('My own words')
+})
+
+test('the reader is told when the model did not write the proposed text', async ({ page }) => {
+  const warning = "The model could not write the post: this is the article's title."
+  await mockApi(page, { preview: { generated: false, warning } })
+  await open(page)
+
+  await shareButton(page).click()
+
+  await expect(textbox(page)).toHaveValue(PROPOSED)
+  await expect(panel(page).getByRole('status')).toHaveText(warning)
+})
+
+test('a text without the link is counted with the link the server adds', async ({ page }) => {
+  await mockApi(page)
+  await open(page)
+  await shareButton(page).click()
+  const post = panel(page).getByRole('button', { name: 'Post', exact: true })
+  // The link and the line break before it take their share of the 300.
+  const room = 300 - LINK.length - 1
+
+  await textbox(page).fill('x'.repeat(room))
+  await expect(panel(page).getByText('0', { exact: true })).toBeVisible()
+  await expect(post).toBeEnabled()
+
+  await textbox(page).fill('x'.repeat(room + 1))
+  await expect(panel(page).getByText('-1', { exact: true })).toBeVisible()
+  await expect(post).toBeDisabled()
+})
+
+test('an answer to an article that was left and opened again is not used', async ({ page }) => {
+  let release = () => {}
+  const holdPreview = new Promise<void>((done) => (release = done))
+  const calls = await mockApi(page, { holdPreview })
+  await open(page)
+  await shareButton(page).click()
+  await expect.poll(() => calls.preview.length).toBe(1)
+
+  // The column stays open while another article and then the first again
+  // are shown in it: the link is the same as when the request left, and its
+  // answer must still not fill in the fresh form.
+  await page.getByRole('button', { name: 'Discuss Budget Vote', exact: true }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Budget Vote' })).toBeVisible()
+  await page.getByRole('button', { name: 'Discuss Derby Result', exact: true }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Derby Result' })).toBeVisible()
+  release()
+  await page.waitForTimeout(300)
+
+  await expect(textbox(page)).toHaveCount(0)
+  await expect(shareButton(page)).toBeEnabled()
 })
 
 test('Cancel discards the text and sends no share request', async ({ page }) => {
@@ -148,7 +221,7 @@ test('Post is disabled over the limit', async ({ page }) => {
   await open(page)
   await shareButton(page).click()
 
-  await textbox(page).fill('x'.repeat(301))
+  await textbox(page).fill(`${'x'.repeat(301 - LINK.length)}${LINK}`)
 
   await expect(panel(page).getByRole('button', { name: 'Post', exact: true })).toBeDisabled()
   await expect(panel(page).getByText('-1', { exact: true })).toBeVisible()

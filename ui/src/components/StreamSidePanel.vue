@@ -41,9 +41,10 @@ const emit = defineEmits<{
 
 const authStore = useAuthStore()
 // Sharing posts from the deployment's one account: an admin's action, and
-// only when the deployment has an account (#379).
-const blueskyEnabled = ref(false)
-const canShare = computed(() => blueskyEnabled.value && authStore.user?.role === 'admin')
+// only when the deployment has an account (#379). Its handle is told to a
+// signed-in caller only (#483), and the dialog names it.
+const blueskyHandle = ref('')
+const canShare = computed(() => blueskyHandle.value !== '' && authStore.user?.role === 'admin')
 
 const closeButton = ref<HTMLButtonElement | null>(null)
 const issue = ref<Issue | null>(null)
@@ -168,7 +169,7 @@ const formatTime = (value: string) => {
 onMounted(() => {
   closeButton.value?.focus()
   void loadAuthConfig().then((config) => {
-    blueskyEnabled.value = config.bluesky_enabled === true
+    blueskyHandle.value = typeof config.bluesky_handle === 'string' ? config.bluesky_handle : ''
   })
 })
 </script>
@@ -206,7 +207,7 @@ onMounted(() => {
             <a :href="article.link" target="_blank" rel="noopener">Open the article</a>
           </p>
           <p v-if="plainSummary" class="side-text">{{ plainSummary }}</p>
-          <ArticleShare v-if="canShare" :link="article.link" />
+          <ArticleShare v-if="canShare" :link="article.link" :account="blueskyHandle" />
           <div v-if="articleIssues.length" class="side-refs">
             <span class="side-label">In</span>
             <template v-for="ref in articleIssues" :key="`${ref.kind}:${ref.id || ref.name}`">

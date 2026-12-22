@@ -30,8 +30,8 @@ from .bluesky_ops import (
     bluesky_uri_to_url,
     existing_bluesky_post,
     fit_post_text,
-    generate_article_post_text,
     post_to_bluesky,
+    propose_article_post_text,
     propose_issue_post_text,
     BLUESKY_MAX_CHARS,
 )
@@ -1042,6 +1042,14 @@ def get_mythology():
     )
 
 
+# A failed call does not say the post is not out: the answer may have been
+# lost after Bluesky published it (#494).
+BLUESKY_POST_FAILED = (
+    "Bluesky post failed. It may still have been published; "
+    "check the account before trying again."
+)
+
+
 @api_blueprint.route("/issues/<issue_id>/share", methods=["POST"])
 @jwt_required
 @limiter.limit("10/minute")
@@ -1089,15 +1097,7 @@ def share_issue(issue_id: str):
         # The post may be public already (a timeout after Bluesky accepted
         # it), so the answer does not say that nothing was posted.
         logger.error("Bluesky post failed", exc_info=True)
-        return (
-            jsonify(
-                {
-                    "error": "Bluesky post failed. It may still have been "
-                    "published; check the account before trying again."
-                }
-            ),
-            502,
-        )
+        return jsonify({"error": BLUESKY_POST_FAILED}), 502
 
     social_posts = issue.get("social_posts") or {}
     social_posts["bluesky"] = post_uri
@@ -1133,8 +1133,8 @@ def _article_to_share(model):
     feed carries; so the article is named in the body, not in the path.
     """
     try:
-        validated = model(**(request.get_json(silent=True) or {}))
-    except (ValidationError, TypeError) as exc:
+        validated = model(**request_json_object())
+    except ValidationError as exc:
         return None, None, None, (jsonify({"error": str(exc)}), 400)
 
     handle, app_password = bluesky_credentials()
@@ -1159,13 +1159,27 @@ def share_article_preview():
 
     link = article.get("link", validated.link)
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-    text = generate_article_post_text(article, llm_config)
+    proposal = propose_article_post_text(article, llm_config)
     try:
-        text = fit_post_text(text, link)
+        text = fit_post_text(proposal.text, link) if proposal.text else ""
     except ValueError:
-        # A link too long to leave room for any text: the reader writes it.
         text = ""
-    return jsonify({"text": text, "link": link, "max_chars": BLUESKY_MAX_CHARS})
+    body = {
+        "text": text,
+        "link": link,
+        "max_chars": BLUESKY_MAX_CHARS,
+        "generated": proposal.generated,
+    }
+    if not text:
+        # A link too long to leave room for any text: the reader writes it.
+        body["warning"] = (
+            "The article's link leaves no room for a text: write the post yourself."
+        )
+    elif not proposal.generated:
+        body["warning"] = (
+            "The model could not write the post: this is the article's title."
+        )
+    return jsonify(body)
 
 
 @api_blueprint.route("/articles/share", methods=["POST"])
@@ -1188,7 +1202,7 @@ def share_article():
         post_uri = post_to_bluesky(*credentials, text, link=link)
     except Exception:
         logger.error("Bluesky post failed", exc_info=True)
-        return jsonify({"error": "Bluesky post failed"}), 502
+        return jsonify({"error": BLUESKY_POST_FAILED}), 502
 
     post_url = bluesky_uri_to_url(post_uri, credentials[0]) or post_uri
     return jsonify({"status": "shared", "uri": post_uri, "url": post_url})

@@ -8,26 +8,45 @@ import { authFetch } from '../utils/authFetch'
 const props = defineProps<{
   // The article's link: what the stream knows an article by.
   link: string
+  // The handle of the account the post goes out under.
+  account: string
 }>()
 
 const state = ref<'idle' | 'loading' | 'editing' | 'sending' | 'shared'>('idle')
 const text = ref('')
 const maxChars = ref(300)
 const error = ref('')
+// Said with the proposed text when the model did not write it.
+const notice = ref('')
 const postUrl = ref('')
 
-const remaining = computed(() => maxChars.value - text.value.length)
+// Counted as the server counts: in characters, not UTF-16 units, of the text
+// without the blanks around it, and with the link the server appends when
+// the text does not hold it.
+const chars = (value: string) => Array.from(value).length
+const remaining = computed(() => {
+  const body = text.value.trim()
+  const appended = body.includes(props.link) ? 0 : chars(props.link) + 1
+  return maxChars.value - chars(body) - appended
+})
 const canPost = computed(
   () => state.value === 'editing' && text.value.trim().length > 0 && remaining.value >= 0
 )
+
+// Each request has a number, and an answer is used only while its number is
+// the newest: the link alone would let the answer for an article that was
+// left and opened again land on its fresh form.
+let latest = 0
 
 // Another article starts over.
 watch(
   () => props.link,
   () => {
+    latest += 1
     state.value = 'idle'
     text.value = ''
     error.value = ''
+    notice.value = ''
     postUrl.value = ''
   }
 )
@@ -49,24 +68,30 @@ const post = async (path: string, extra: Record<string, string> = {}) =>
   })
 
 const propose = async () => {
-  const link = props.link
+  const mine = ++latest
   state.value = 'loading'
   error.value = ''
+  notice.value = ''
   try {
     const response = await post('/preview')
-    if (link !== props.link) return
+    if (mine !== latest) return
     if (!response.ok) {
-      error.value = await errorOf(response, 'The post could not be proposed.')
+      const message = await errorOf(response, 'The post could not be proposed.')
+      if (mine !== latest) return
+      error.value = message
       state.value = 'idle'
       return
     }
     const body = await response.json()
+    if (mine !== latest) return
     text.value = body.text || ''
     maxChars.value = body.max_chars || 300
+    notice.value =
+      body.generated === false ? body.warning || 'The model did not write this text.' : ''
     state.value = 'editing'
   } catch (failure) {
     console.error('Failed to propose a post:', failure)
-    if (link !== props.link) return
+    if (mine !== latest) return
     error.value = 'The post could not be proposed.'
     state.value = 'idle'
   }
@@ -74,33 +99,39 @@ const propose = async () => {
 
 const send = async () => {
   if (!canPost.value) return
-  const link = props.link
+  const mine = ++latest
   state.value = 'sending'
   error.value = ''
   try {
     const response = await post('', { text: text.value })
-    if (link !== props.link) return
+    if (mine !== latest) return
     if (!response.ok) {
       // The text stays for another try.
-      error.value = await errorOf(response, 'The post failed.')
+      const message = await errorOf(response, 'The post failed.')
+      if (mine !== latest) return
+      error.value = message
       state.value = 'editing'
       return
     }
     const body = await response.json()
+    if (mine !== latest) return
     postUrl.value = body.url || ''
+    notice.value = ''
     state.value = 'shared'
   } catch (failure) {
     console.error('Failed to share the article:', failure)
-    if (link !== props.link) return
+    if (mine !== latest) return
     error.value = 'The post failed.'
     state.value = 'editing'
   }
 }
 
 const cancel = () => {
+  latest += 1
   state.value = 'idle'
   text.value = ''
   error.value = ''
+  notice.value = ''
 }
 </script>
 
@@ -118,6 +149,8 @@ const cancel = () => {
 
     <template v-else-if="state === 'editing' || state === 'sending'">
       <label class="share-label" for="share-text">Post to Bluesky</label>
+      <p class="share-account">Posting as @{{ account }}</p>
+      <p v-if="notice" class="share-notice" role="status">{{ notice }}</p>
       <textarea
         id="share-text"
         v-model="text"
@@ -182,6 +215,20 @@ textarea {
   font: inherit;
   font-size: 0.9rem;
   resize: vertical;
+}
+
+.share-account,
+.share-notice {
+  margin: 0 0 4px;
+  font-size: 0.8rem;
+}
+
+.share-account {
+  opacity: 0.8;
+}
+
+.share-notice {
+  font-weight: 700;
 }
 
 .share-row {

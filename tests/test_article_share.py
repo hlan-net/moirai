@@ -19,8 +19,9 @@ from flask import g  # noqa: E402
 
 from api.bluesky_ops import (  # noqa: E402
     BLUESKY_MAX_CHARS,
+    ArticlePostProposal,
     fit_post_text,
-    generate_article_post_text,
+    propose_article_post_text,
     post_to_bluesky,
 )
 
@@ -44,8 +45,11 @@ def _as(user_id: str | None, role: str = "admin"):
 
 @pytest.fixture
 def app():
+    from api.extensions import limiter
     from main import app
 
+    # The routes allow ten calls a minute, and these tests make more.
+    limiter.reset()
     return app
 
 
@@ -55,14 +59,19 @@ def account(monkeypatch):
     monkeypatch.setenv("BLUESKY_APP_PASSWORD", "app-pass")
 
 
-def _call(app, path, body, who=None, found=(ARTICLE,)):
+def _call(
+    app,
+    path,
+    body,
+    who=None,
+    found=(ARTICLE,),
+    proposal=ArticlePostProposal("Storm hits", True),
+):
     with (
         patch("api.auth.verify_request_auth", side_effect=who or _as("admin-1")),
         patch("api.routes.query_couchdb", return_value=list(found)) as query,
         patch("api.routes.resolve_llm_config", return_value={}),
-        patch(
-            "api.routes.generate_article_post_text", return_value="Storm hits"
-        ) as gen,
+        patch("api.routes.propose_article_post_text", return_value=proposal) as gen,
         patch("api.routes.post_to_bluesky", return_value=URI) as post,
     ):
         res = app.test_client().post(path, json=body)
@@ -126,7 +135,61 @@ def test_the_preview_posts_nothing_and_holds_the_link(app, account) -> None:
         "text": f"Storm hits\n{LINK}",
         "link": LINK,
         "max_chars": 300,
+        "generated": True,
     }
+
+
+def test_the_preview_says_when_the_model_did_not_write_the_text(app, account) -> None:
+    res, post, _, _ = _call(
+        app,
+        PREVIEW,
+        {"platform": "bluesky", "link": LINK},
+        proposal=ArticlePostProposal("Storm hits", False),
+    )
+
+    body = res.get_json()
+    assert res.status_code == 200
+    assert body["generated"] is False
+    assert body["text"] == f"Storm hits\n{LINK}"
+    assert "title" in body["warning"]
+    post.assert_not_called()
+
+
+def test_the_preview_of_a_link_with_no_room_is_empty_and_says_so(app, account) -> None:
+    res, _, _, _ = _call(
+        app,
+        PREVIEW,
+        {"platform": "bluesky", "link": LINK},
+        proposal=ArticlePostProposal("", False),
+    )
+
+    body = res.get_json()
+    assert res.status_code == 200
+    assert body["text"] == ""
+    assert body["generated"] is False
+    assert "no room" in body["warning"]
+
+
+@pytest.mark.parametrize("path", [PREVIEW, SHARE])
+@pytest.mark.parametrize("link", ["   ", "<b></b>"])
+def test_a_link_that_is_empty_once_cleaned_is_400(app, account, path, link) -> None:
+    body = {"platform": "bluesky", "link": link, "text": "x"}
+    res, post, gen, query = _call(app, path, body)
+
+    assert res.status_code == 400
+    query.assert_not_called()
+    gen.assert_not_called()
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize("path", [PREVIEW, SHARE])
+@pytest.mark.parametrize("payload", [[], "text", None])
+def test_a_body_that_is_not_an_object_is_400(app, account, path, payload) -> None:
+    res, post, _, query = _call(app, path, payload)
+
+    assert res.status_code == 400
+    query.assert_not_called()
+    post.assert_not_called()
 
 
 def test_the_share_posts_exactly_the_text_sent(app, account) -> None:
@@ -194,14 +257,58 @@ def test_a_refusal_by_bluesky_is_502(app, account) -> None:
         res = app.test_client().post(SHARE, json=body)
 
     assert res.status_code == 502
-    assert res.get_json() == {"error": "Bluesky post failed"}
+    # As for an Issue: a failed call does not say the post is not out.
+    error = res.get_json()["error"]
+    assert "may still have been published" in error
 
 
 def test_the_generated_text_falls_back_to_the_title_when_the_llm_fails() -> None:
     with patch("api.llm.factory.LLMProviderFactory.get_provider", side_effect=OSError):
-        text = generate_article_post_text(ARTICLE, {"provider": "ollama"})
+        proposal = propose_article_post_text(ARTICLE, {"provider": "ollama"})
 
-    assert text == "Storm hits"
+    assert proposal == ArticlePostProposal("Storm hits", False)
+
+
+def _provider_answering(content: str) -> MagicMock:
+    provider = MagicMock()
+    provider.create_chat_completion.return_value.choices = [
+        MagicMock(message=MagicMock(content=content))
+    ]
+    return provider
+
+
+@pytest.mark.parametrize("answer", ["", "   \n"])
+def test_an_empty_answer_of_the_llm_falls_back_to_the_title(answer) -> None:
+    with patch(
+        "api.llm.factory.LLMProviderFactory.get_provider",
+        return_value=_provider_answering(answer),
+    ):
+        proposal = propose_article_post_text(ARTICLE, {"provider": "ollama"})
+
+    assert proposal == ArticlePostProposal("Storm hits", False)
+
+
+def test_a_link_that_leaves_no_room_does_not_ask_the_llm() -> None:
+    article = {**ARTICLE, "link": "https://news.example/" + "a" * 290}
+    with patch("api.llm.factory.LLMProviderFactory.get_provider") as get_provider:
+        proposal = propose_article_post_text(article, {"provider": "ollama"})
+
+    assert proposal == ArticlePostProposal("", False)
+    get_provider.assert_not_called()
+
+
+def test_a_long_answer_is_cut_between_words() -> None:
+    room = BLUESKY_MAX_CHARS - len(LINK) - 1
+    answer = "word " * 100
+    with patch(
+        "api.llm.factory.LLMProviderFactory.get_provider",
+        return_value=_provider_answering(answer),
+    ):
+        proposal = propose_article_post_text(ARTICLE, {"provider": "ollama"})
+
+    assert proposal.generated is True
+    assert len(proposal.text) <= room
+    assert set(proposal.text.split(" ")) == {"word"}
 
 
 def test_the_generated_text_leaves_room_for_the_link() -> None:
@@ -212,7 +319,7 @@ def test_the_generated_text_leaves_room_for_the_link() -> None:
     with patch(
         "api.llm.factory.LLMProviderFactory.get_provider", return_value=provider
     ):
-        text = generate_article_post_text(ARTICLE, {"provider": "ollama"})
+        text = propose_article_post_text(ARTICLE, {"provider": "ollama"}).text
 
     assert len(fit_post_text(text, LINK)) <= BLUESKY_MAX_CHARS
     prompt = provider.create_chat_completion.call_args.kwargs["messages"][0]["content"]
@@ -254,7 +361,7 @@ def test_the_prompt_names_the_language_only_when_it_is_known(language, named) ->
     with patch(
         "api.llm.factory.LLMProviderFactory.get_provider", return_value=provider
     ):
-        generate_article_post_text(
+        propose_article_post_text(
             {**ARTICLE, "language": language}, {"provider": "ollama"}
         )
 

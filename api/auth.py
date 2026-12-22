@@ -79,9 +79,6 @@ def get_public_auth_config():
     return {
         "github_client_id": config["github_client_id"] if github_ready else "",
         "allow_registration": registration_allowed(),
-        # Whether an article can be shared to Bluesky (#379): both of the
-        # deployment's credentials are set. Never the credentials.
-        "bluesky_enabled": all(bluesky_credentials()),
     }
 
 

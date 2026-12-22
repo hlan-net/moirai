@@ -151,15 +151,42 @@ def existing_bluesky_post(issue: dict) -> Optional[str]:
     return None
 
 
-def generate_article_post_text(article: dict, llm_config: dict) -> str:
+class ArticlePostProposal(NamedTuple):
+    """The text proposed for the post about an article, without its link,
+    and whether the model wrote it. ``generated`` is False when the model
+    failed, answered with nothing or was not asked, and ``text`` is then
+    the article's title, cut to fit (empty when no text fits)."""
+
+    text: str
+    generated: bool
+
+
+def _cut_to_fit(text: str, room: int) -> str:
+    """The text in at most ``room`` characters, cut between words when
+    it has to be cut and a word boundary is there to cut at."""
+    text = text.strip()
+    if len(text) <= room:
+        return text
+    cut = text[:room]
+    if not text[room].isspace():
+        head, _, _ = cut.rpartition(" ")
+        cut = head or cut
+    return cut.rstrip()
+
+
+def propose_article_post_text(article: dict, llm_config: dict) -> ArticlePostProposal:
     """Propose the text of a post about one article, without its link.
 
     The text is in the article's own language and leaves room for the link
-    (``fit_post_text`` appends it). Falls back to the title, cut to fit,
-    when the LLM call fails.
+    (``fit_post_text`` appends it). When the model fails, or answers with
+    nothing, the title, cut to fit, is returned with ``generated=False``,
+    so that the reader can be told (as for an Issue, #495). A link that
+    leaves no room for a text gives an empty one, and the model is not asked.
     """
     link = article.get("link", "")
     room = max(BLUESKY_MAX_CHARS - len(link) - 1, 0)
+    if room == 0:
+        return ArticlePostProposal("", False)
     title = (article.get("title") or "").strip()
     # The article's language is a code ("fi"), or "xx" when ingestion could
     # not tell: the title shows the model the language either way.
@@ -177,10 +204,13 @@ def generate_article_post_text(article: dict, llm_config: dict) -> str:
     )
 
     try:
-        return _complete_post_text(prompt, llm_config)[:room].strip()
+        text = _cut_to_fit(_complete_post_text(prompt, llm_config), room)
+        if text:
+            return ArticlePostProposal(text, True)
+        logger.warning("LLM answered with an empty post, using fallback")
     except Exception as exc:
         logger.warning("LLM post generation failed, using fallback: %s", exc)
-        return title[:room].strip()
+    return ArticlePostProposal(_cut_to_fit(title, room), False)
 
 
 def fit_post_text(text: str, link: str) -> str:

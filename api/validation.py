@@ -438,7 +438,12 @@ class ShareArticlePreviewRequest(BaseModel):
     @field_validator("link")
     @classmethod
     def sanitize_link(cls, v: str) -> str:
-        return _plain_text(v)
+        # The validator runs after min_length: blanks or markup alone would
+        # pass as "" and be looked up, a 404 where the request is a 400.
+        link = _plain_text(v)
+        if not link:
+            raise ValueError("The link is empty")
+        return link
 
 
 class ShareArticleRequest(ShareArticlePreviewRequest):
