@@ -45,12 +45,20 @@ def _as(user_id: str | None, role: str = "admin"):
 
 @pytest.fixture
 def app():
-    from api.extensions import limiter
     from main import app
 
-    # The routes allow ten calls a minute, and these tests make more.
-    limiter.reset()
     return app
+
+
+@pytest.fixture(autouse=True)
+def no_rate_limit():
+    """The routes allow 10 requests a minute; this file makes more."""
+    from api.extensions import limiter
+
+    before = limiter.enabled
+    limiter.enabled = False
+    yield
+    limiter.enabled = before
 
 
 @pytest.fixture
