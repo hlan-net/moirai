@@ -147,7 +147,7 @@ services:
       - mcp-server
 
   couchdb:
-    image: couchdb:3.5.3
+    image: couchdb:3.5.4
     ports:
       - "5984:5984"
     environment:
