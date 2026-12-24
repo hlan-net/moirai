@@ -95,8 +95,7 @@ def build_article_selector(since=None, feed_id=None, issue_id=None):
         article_ids = found_ids
 
     if article_ids:
-        # Note: 'id' of a member is actually the article 'link' in our current article schema
-        # but articles are stored with URL-based IDs. Let's ensure consistency.
+        # An Issue names its articles by their links.
         selector["link"] = {MONGO_IN: list(set(article_ids))}
     elif issue_id:
         return {"_id": {"$eq": "no_match"}}
