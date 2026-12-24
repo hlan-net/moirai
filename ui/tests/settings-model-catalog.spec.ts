@@ -13,7 +13,7 @@ test.describe('Settings Model Catalog', () => {
     await page.waitForLoadState('networkidle')
     await page.goto('/#/settings')
 
-    await page.getByRole('button', { name: 'System Settings' }).click()
+    await page.getByRole('button', { name: 'System', exact: true }).click()
     const section = page.getByTestId('model-catalog')
     await expect(section.getByRole('heading', { name: 'Model Catalog' })).toBeVisible()
     await expect(section.locator('.badge')).toBeVisible()
