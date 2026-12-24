@@ -194,6 +194,60 @@ def _archive_event(issue, now):
     return False
 
 
+def _issue_outcome(issue, linked_issue_ids, now, expiration_days, archive_days):
+    """What the cleanup did with one Issue.
+
+    Three answers: was it deleted, does it keep its articles, and was it
+    marked as archived by this call.
+    """
+    if issue.get(KIND) != KIND_EVENT:
+        return False, True, False
+    if is_untouched(issue) and issue.get("_id") not in linked_issue_ids:
+        return _automatic_event_outcome(issue, now, expiration_days, archive_days)
+    return _made_event_outcome(issue, linked_issue_ids, now)
+
+
+def _automatic_event_outcome(issue, now, expiration_days, archive_days):
+    """An automatic Event that nobody touched and no Trend refers to."""
+    if not _event_has_expired(issue, now, expiration_days):
+        return False, False, False
+    if not _event_has_expired(issue, now, archive_days):
+        # Kept without its articles. A mark that could not be written is
+        # written by the next run.
+        archived = not issue["event"].get("archived_at") and _archive_event(issue, now)
+        return False, False, bool(archived)
+    issue_id = issue.get("_id")
+    logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
+    if delete_doc("issues", issue_id, issue.get("_rev")):
+        return True, False, False
+    # Still there (it may have been written to since it was read): its
+    # articles stay with it until the next run.
+    return False, True, False
+
+
+def _made_event_outcome(issue, linked_issue_ids, now):
+    """An Event that somebody made or took over: kept, with its articles."""
+    issue_id = issue.get("_id")
+    dt = parse_date(issue.get(CREATED_AT))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    age = now - dt
+
+    should_delete = (
+        issue_id not in linked_issue_ids
+        and age.days > TRANSIENT_ISSUE_MAX_AGE_DAYS
+        and issue.get("status") != STATUS_CLOSED
+    )
+    if should_delete:
+        logger.info(
+            "Cleanup: Deleting orphaned event %s (Age: %s days)", issue_id, age.days
+        )
+        if delete_doc("issues", issue_id, issue.get("_rev")):
+            return True, False, False
+        # Still there: it keeps its articles until the next run.
+    return False, True, False
+
+
 def _process_issues(issues, linked_issue_ids, now, expiration_days, archive_days=0):
     """Process issues for cleanup and return deletion count + active article links.
 
@@ -213,62 +267,16 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days, archive_days
     for issue in issues:
         if issue.get("type") != "issue":
             continue
-
-        issue_id = issue.get("_id")
-        kind = issue.get(KIND)
-        status = issue.get("status")
-
-        if kind != KIND_EVENT:
-            issues_kept += 1
-            active_article_links.update(_collect_article_links(issue))
-            continue
-
-        if is_untouched(issue) and issue_id not in linked_issue_ids:
-            if not _event_has_expired(issue, now, expiration_days):
-                issues_kept += 1
-                continue
-            if not _event_has_expired(issue, now, archive_days):
-                # Kept without its articles. A mark that could not be
-                # written is written by the next run.
-                if not issue["event"].get("archived_at"):
-                    events_archived += _archive_event(issue, now)
-                issues_kept += 1
-                continue
-            logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
-            if delete_doc("issues", issue_id, issue.get("_rev")):
-                issues_deleted += 1
-            else:
-                # Still there (it may have been written to since it was
-                # read): its articles stay with it until the next run.
-                issues_kept += 1
-                active_article_links.update(_collect_article_links(issue))
-            continue
-
-        created_at = issue.get(CREATED_AT)
-        dt = parse_date(created_at)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.timezone.utc)
-        age = now - dt
-
-        should_delete = (
-            issue_id not in linked_issue_ids
-            and age.days > TRANSIENT_ISSUE_MAX_AGE_DAYS
-            and status != STATUS_CLOSED
+        deleted, keeps_articles, archived = _issue_outcome(
+            issue, linked_issue_ids, now, expiration_days, archive_days
         )
-
-        if should_delete:
-            logger.info(
-                "Cleanup: Deleting orphaned event %s (Age: %s days)",
-                issue_id,
-                age.days,
-            )
-            if delete_doc("issues", issue_id, issue.get("_rev")):
-                issues_deleted += 1
-                continue
-            # Still there: it keeps its articles until the next run.
-
+        events_archived += archived
+        if deleted:
+            issues_deleted += 1
+            continue
         issues_kept += 1
-        active_article_links.update(_collect_article_links(issue))
+        if keeps_articles:
+            active_article_links.update(_collect_article_links(issue))
 
     if events_archived:
         logger.info(

@@ -461,19 +461,11 @@ def _store(
             event = _event(
                 members, links, latest["event"].get(TITLE, ""), before, titles
             )
-            change = {
+            return {
                 MEMBERS: _issue_members(latest.get(MEMBERS), event),
                 "event": event,
+                **_merges_recorded(latest, went, now),
             }
-            # The id of an Issue that goes is kept here, where it can still
-            # be found: an untouched one is deleted (#532).
-            merges = [
-                history_entry(HISTORY_MERGED, now, **{"from": gone})
-                for gone in _unrecorded(latest, went)
-            ]
-            if merges:
-                change[HISTORY] = with_history(latest, *merges)
-            return change
 
         if not db.update(stays["_id"], add_members):
             logger.warning("Could not update the event Issue %s", stays["_id"])
@@ -495,6 +487,19 @@ def _unrecorded(issue: Mapping, went: Iterable[str]) -> list[str]:
         if isinstance(entry, dict) and entry.get("what") == HISTORY_MERGED
     }
     return [gone for gone in went if gone not in named]
+
+
+def _merges_recorded(issue: Mapping, went: Iterable[str], now: datetime) -> dict:
+    """The history to write for the Issues that went into this one, if any.
+
+    The id of an Issue that goes is kept here, where it can still be found:
+    an untouched one is deleted (#532).
+    """
+    merges = [
+        history_entry(HISTORY_MERGED, now, **{"from": gone})
+        for gone in _unrecorded(issue, went)
+    ]
+    return {HISTORY: with_history(issue, *merges)} if merges else {}
 
 
 def _new_issue(event: dict, now: datetime) -> dict:

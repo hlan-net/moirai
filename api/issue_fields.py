@@ -113,6 +113,18 @@ def _issue_member_ids(issue: Mapping) -> list:
     ]
 
 
+def _history_of_members(
+    before: Mapping, updates: Mapping, at: Optional[datetime]
+) -> list:
+    """An entry for each Issue that joins the members, then each that leaves."""
+    held, now_held = _issue_member_ids(before), _issue_member_ids(updates)
+    added = [m for m in now_held if m not in held]
+    removed = [m for m in held if m not in now_held]
+    return [history_entry(HISTORY_ISSUE_ADDED, at, issue=m) for m in added] + [
+        history_entry(HISTORY_ISSUE_REMOVED, at, issue=m) for m in removed
+    ]
+
+
 def history_of_change(
     before: Mapping, updates: Mapping, at: Optional[datetime] = None
 ) -> list:
@@ -133,13 +145,7 @@ def history_of_change(
         if old != new:
             entries.append(history_entry(name, at, **{"from": old, "to": new}))
     if MEMBERS in updates:
-        held, now_held = _issue_member_ids(before), _issue_member_ids(updates)
-        for member in now_held:
-            if member not in held:
-                entries.append(history_entry(HISTORY_ISSUE_ADDED, at, issue=member))
-        for member in held:
-            if member not in now_held:
-                entries.append(history_entry(HISTORY_ISSUE_REMOVED, at, issue=member))
+        entries += _history_of_members(before, updates, at)
     return entries
 
 
