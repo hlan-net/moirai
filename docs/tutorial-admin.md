@@ -209,6 +209,8 @@ The MCP server serves Prometheus metrics at port 9000, `/metrics`: the Python pr
 
 Articles older than `ARTICLE_EXPIRATION_DAYS` (30 by default; Helm `api.articleExpirationDays`) are not ingested and are deleted at start-up and by the scheduler, unless an Issue that is kept refers to them.
 
+An Event that the event grouping made does not keep its articles, but it outlives them: it stays for `EVENT_ARCHIVE_DAYS` (365 by default; Helm `api.eventArchiveDays`) after its last article, marked with `event.archived_at`, and names each article by title and link under `event.articles`. That is what lets an event be traced after its articles are gone. A value no larger than `ARTICLE_EXPIRATION_DAYS` (0 included) deletes the Event with its articles, as before 1.0. An Event that a person changed, or that a Trend holds, is kept with its articles as any other Issue.
+
 ### Compaction
 
 CouchDB keeps old revisions until a database is compacted. With many updates (articles, feeds) compact now and then:

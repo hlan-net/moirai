@@ -143,6 +143,8 @@ spec:
             value: "http://{{ include "moirai.fullname" . }}-mcp-server:{{ .Values.mcpServer.service.port }}/sse"
           - name: ARTICLE_EXPIRATION_DAYS
             value: {{ .Values.api.articleExpirationDays | quote }}
+          - name: EVENT_ARCHIVE_DAYS
+            value: {{ dig "eventArchiveDays" 365 .Values.api | quote }}
           {{- include "moirai.llmEnv" . | nindent 10 }}
           {{- include "moirai.blueskyEnv" . | nindent 10 }}
           {{- include "moirai.redisEnv" . | nindent 10 }}

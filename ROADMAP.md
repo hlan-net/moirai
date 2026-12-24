@@ -74,6 +74,7 @@ The production instance is close to what its owner uses every day, so the next g
 
 | Issue | What |
 |---|---|
+| #532 | **Keep the trace**: an automatic Event is archived when its articles expire instead of deleted, and an Issue records its history (merges, changes, archiving). The ground for following Trends and Epics over months |
 | #393 | **Trends**: link event groups into long-term subjects |
 | #398 | **MCP tools for exploring event groups and trends** |
 | #379 | **Share an article to Bluesky**, with the post text reviewed before sending |

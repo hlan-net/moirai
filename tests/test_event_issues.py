@@ -120,6 +120,7 @@ def test_a_group_of_two_publishers_becomes_an_issue() -> None:
     assert issue["event"]["articles"][1] == {
         "id": "b",
         "link": "https://news.example/b",
+        "title": "Title of b",
         "published": (NOW - timedelta(hours=1)).isoformat(),
         "publisher": "bbc.co.uk",
     }
@@ -825,3 +826,101 @@ def test_an_issue_left_from_a_merge_gives_its_languages_before_it_goes() -> None
     (issue,) = db.issues()
     assert issue["_id"] == issue_id("a")
     assert issue["event"]["languages"] == ["fi", "sv"]
+
+
+# --- what outlives the articles (#532) -----------------------------------------
+
+
+def test_an_issue_names_its_articles_by_title() -> None:
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
+    _run(db, [a], [b])
+    # An article that an Issue holds keeps the title stored there: only the
+    # new article is looked up.
+    asked: list = []
+    _run(db, [a, b], [_article("c", "hs.fi", 1)], asked)
+
+    (issue,) = db.issues()
+    assert asked == [["c"]]
+    assert [m.get("title") for m in issue["event"]["articles"]] == [
+        "Title of a",
+        "Title of b",
+        "Title of c",
+    ]
+
+
+def test_an_article_without_a_title_is_stored_without_one() -> None:
+    db = FakeDb()
+    a, b = _article("a", "yle.fi", 3), _article("b", "bbc.co.uk", 2)
+    issues = db.issues()
+    groups = load_groups([a], issues, ())
+    groups.add([b])
+
+    def untitled(ids: list[str]) -> dict[str, Source]:
+        return {i: Source(f"https://news.example/{i}") for i in ids}
+
+    sync(groups, issues, untitled, db, now=NOW)
+
+    (issue,) = db.issues()
+    assert all("title" not in m for m in issue["event"]["articles"])
+
+
+def test_a_new_issue_records_when_it_was_made() -> None:
+    db = FakeDb()
+    _run(db, [_article("a", "yle.fi", 3)], [_article("b", "bbc.co.uk", 2)])
+
+    (issue,) = db.issues()
+    assert issue["history"] == [{"at": NOW.isoformat(), "what": "created"}]
+    assert is_untouched(issue)  # a history does not make it somebody's own
+
+
+def test_a_merge_is_recorded_on_the_issue_that_stays() -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+
+    _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
+
+    (issue,) = db.issues()
+    assert issue["history"][-1] == {
+        "at": NOW.isoformat(),
+        "what": "merged",
+        "from": issue_id("c"),
+    }
+    assert is_untouched(issue)
+
+
+def test_a_merge_is_recorded_once_when_the_other_issue_goes_a_run_later() -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    bridge = _article("e", "dr.dk", 1, BRIDGE)
+    db.fail.add("delete")
+    _merged(db, window, [bridge])
+    assert len(db.docs) == 2  # the other could not be removed
+
+    db.fail.clear()
+    _run(db, window + [bridge], [])
+
+    (issue,) = db.issues()
+    merges = [entry for entry in issue["history"] if entry["what"] == "merged"]
+    assert [entry["from"] for entry in merges] == [issue_id("c")]
+
+
+def test_an_issue_a_person_took_over_records_where_it_went() -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    db.docs[issue_id("a")]["description"] = "Mine"
+    db.docs[issue_id("c")]["description"] = "Mine too"
+
+    _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
+
+    gone = db.docs[issue_id("c")]
+    assert gone["event"]["merged_into"] == issue_id("a")
+    assert gone["history"][-1] == {
+        "at": NOW.isoformat(),
+        "what": "merged_into",
+        "into": issue_id("a"),
+    }
+    assert db.docs[issue_id("a")]["history"][-1]["from"] == issue_id("c")

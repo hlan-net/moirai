@@ -10,7 +10,9 @@ short-lived store of ``tasks.event_store``.
 Such an Issue is marked ``origin: "event_group"`` and carries, under
 ``event``, what the grouping needs of it:
 
-    articles         the members: id, link, published, publisher
+    articles         the members: id, link, title, published, publisher;
+                     the title is what names an article once its own
+                     document has expired (#532)
     centroid         the mean of the members' embeddings, for linking
                      Events into trends (#393)
     first_published  \\ the span of the members
@@ -56,11 +58,17 @@ from api.db_constants import EVENT_GROUP_ORIGIN
 from api.issue_fields import (
     CLOSED_AT,
     CREATED_AT,
+    HISTORY,
+    HISTORY_CREATED,
+    HISTORY_MERGED,
+    HISTORY_MERGED_INTO,
     KIND,
     KIND_EVENT,
     MEMBERS,
     TITLE,
     article_member,
+    history_entry,
+    with_history,
 )
 from tasks.event_groups import Article, EventGroups, language_code, normalise
 from tasks.event_store import pack_embedding
@@ -227,13 +235,33 @@ def _languages(members: Iterable[Article], before: Iterable[Mapping] = ()) -> li
     return sorted(code for code in codes if code)
 
 
+def _article_titles(
+    titles: Mapping[str, str], before: Iterable[Optional[Mapping]]
+) -> dict[str, str]:
+    """The title of each article: as stored before, else as just looked up.
+
+    Only an article that no Issue names yet is looked up, so the title of
+    one that an Issue holds is the one that Issue has.
+    """
+    known = {i: _title(t) for i, t in titles.items() if t}
+    for event in before:
+        articles = event.get("articles") if isinstance(event, Mapping) else None
+        for article in articles or []:
+            if isinstance(article, dict) and isinstance(article.get("title"), str):
+                known[article.get("id")] = article["title"]
+    return {i: t for i, t in known.items() if t}
+
+
 def _event(
     members: list[Article],
     links: Mapping[str, str],
     title: str,
-    before: Iterable[Mapping] = (),
+    before: Iterable[Optional[Mapping]] = (),
+    titles: Optional[Mapping[str, str]] = None,
 ) -> dict:
+    before = list(before)
     members = sorted(members, key=lambda a: (a.published, a.id))
+    named = _article_titles(titles or {}, before)
     return {
         # The name the grouping gave; a different ``title`` is a person's.
         TITLE: title,
@@ -241,6 +269,9 @@ def _event(
             {
                 "id": a.id,
                 "link": links[a.id],
+                # What the article was called: its document expires before
+                # the Issue does (#532). Left out when it is not known.
+                **({"title": named[a.id]} if a.id in named else {}),
                 "published": _iso(a.published),
                 "publisher": a.publisher,
             }
@@ -404,7 +435,7 @@ def _store(
     ids = {a.id for a in members}
     if not stored:
         first = min(members, key=lambda a: (a.published, a.id)).id
-        event = _event(members, links, _title(titles.get(first, "")))
+        event = _event(members, links, _title(titles.get(first, "")), titles=titles)
         if db.create(_new_issue(event, now)):
             return []
         logger.warning("Could not store the event Issue of the group of %s", first)
@@ -416,7 +447,8 @@ def _store(
     # the two like that. The list is renewed before the other is removed.
     listed = set(_languages((), [stays.get("event")]))
     brought = set(_languages((), (i.get("event") for i in stored.values())))
-    if set(_member_ids(stays)) != ids or brought - listed:
+    went = sorted(i for i in stored if i != stays["_id"])
+    if set(_member_ids(stays)) != ids or brought - listed or _unrecorded(stays, went):
 
         def add_members(latest: dict) -> Optional[dict]:
             # Another worker may have written since this run read the Issue.
@@ -426,11 +458,22 @@ def _store(
                 return None
             # The Issues that go into this one bring their languages along.
             before = [latest["event"], *(i.get("event") for i in stored.values())]
-            event = _event(members, links, latest["event"].get(TITLE, ""), before)
-            return {
+            event = _event(
+                members, links, latest["event"].get(TITLE, ""), before, titles
+            )
+            change = {
                 MEMBERS: _issue_members(latest.get(MEMBERS), event),
                 "event": event,
             }
+            # The id of an Issue that goes is kept here, where it can still
+            # be found: an untouched one is deleted (#532).
+            merges = [
+                history_entry(HISTORY_MERGED, now, **{"from": gone})
+                for gone in _unrecorded(latest, went)
+            ]
+            if merges:
+                change[HISTORY] = with_history(latest, *merges)
+            return change
 
         if not db.update(stays["_id"], add_members):
             logger.warning("Could not update the event Issue %s", stays["_id"])
@@ -438,9 +481,20 @@ def _store(
 
     merged = []
     for gone in stored.values():
-        if gone["_id"] != stays["_id"] and _retire(gone, stays["_id"], ids, db):
+        if gone["_id"] != stays["_id"] and _retire(gone, stays["_id"], ids, db, now):
             merged.append((gone["_id"], stays["_id"]))
     return merged
+
+
+def _unrecorded(issue: Mapping, went: Iterable[str]) -> list[str]:
+    """Of the Issues that went into this one, those its history does not name."""
+    history = issue.get(HISTORY)
+    named = {
+        entry.get("from")
+        for entry in (history if isinstance(history, list) else [])
+        if isinstance(entry, dict) and entry.get("what") == HISTORY_MERGED
+    }
+    return [gone for gone in went if gone not in named]
 
 
 def _new_issue(event: dict, now: datetime) -> dict:
@@ -456,11 +510,14 @@ def _new_issue(event: dict, now: datetime) -> dict:
         "public": False,
         CREATED_AT: _iso(now),
         CLOSED_AT: None,
+        HISTORY: [history_entry(HISTORY_CREATED, now)],
         "event": event,
     }
 
 
-def _retire(issue: Mapping, into: str, moved: set[str], db: IssueDb) -> bool:
+def _retire(
+    issue: Mapping, into: str, moved: set[str], db: IssueDb, now: datetime
+) -> bool:
     """Remove an Issue whose group merged into that of another.
 
     ``moved`` are the articles the Issue that stays now holds.
@@ -483,7 +540,12 @@ def _retire(issue: Mapping, into: str, moved: set[str], db: IssueDb) -> bool:
             # Issue is left as it is; the next run reads it with the article.
             if set(_member_ids(latest)) - moved:
                 return None
-            return {"event": {**latest["event"], "merged_into": into}}
+            return {
+                "event": {**latest["event"], "merged_into": into},
+                HISTORY: with_history(
+                    latest, history_entry(HISTORY_MERGED_INTO, now, into=into)
+                ),
+            }
 
         done = db.update(issue["_id"], mark)
     if not done:

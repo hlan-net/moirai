@@ -38,6 +38,8 @@ spec:
               env:
               - name: ARTICLE_EXPIRATION_DAYS
                 value: {{ .Values.api.articleExpirationDays | quote }}
+              - name: EVENT_ARCHIVE_DAYS
+                value: {{ dig "eventArchiveDays" 365 .Values.api | quote }}
               - name: FEED_BACKOFF_MAX_HOURS
                 value: {{ dig "feedBackoffMaxHours" 6 .Values.scheduler | quote }}
               {{- if .Values.scheduler.maxWorkers }}

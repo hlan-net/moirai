@@ -79,6 +79,7 @@ from api.issue_fields import (
     TITLE,
     article_member,
     new_issue,
+    recorded_change,
 )
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
@@ -961,7 +962,8 @@ def remove_issue_member(issue_id):
     members = issue.get(MEMBERS)
     if not isinstance(members, list):
         abort(500, description="Failed to update issue")
-    issue[MEMBERS] = [m for m in members if (m or {}).get("id") != member_id]
+    kept = [m for m in members if (m or {}).get("id") != member_id]
+    issue.update(recorded_change(issue, {MEMBERS: kept}))
     if not update_couchdb_doc("issues", issue_id, issue):
         abort(500, description="Failed to update issue")
     return jsonify(issue)
@@ -983,7 +985,7 @@ def patch_issue(issue_id):
     if not updates:
         return jsonify(issue)
 
-    if update_couchdb_doc_safe("issues", issue_id, updates):
+    if update_couchdb_doc_safe("issues", issue_id, recorded_change(issue, updates)):
         updated = fetch_from_couchdb("issues", issue_id)
         return jsonify(updated)
     abort(500, description="Failed to update issue")

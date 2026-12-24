@@ -97,6 +97,7 @@ Each value is commented in [`values.yaml`](values.yaml); this is the map.
 
 ### Articles and feeds
 - `api.articleExpirationDays` (30): articles older than this are not ingested and are deleted, unless an Issue that is kept refers to them.
+- `api.eventArchiveDays` (365): an Event that the event grouping made is kept this many days after its last article, without the articles themselves; a value no larger than `api.articleExpirationDays` deletes it with them.
 - `scheduler.schedule` (`*/10 * * * *`), `scheduler.maxWorkers` (4 fetches at a time).
 - `scheduler.feedBackoffMaxHours` (6): a feed that brings nothing new, or keeps failing, is fetched less often, up to this many hours apart; a feed silent for 30 days is checked weekly. 0 fetches every feed on every run. A server's `Retry-After` is honoured either way, and `Cache-Control: max-age` and an RSS `<ttl>` hold a feed back for up to 6 hours.
 - `scheduler.activeDeadlineSeconds` (480): a run that has not finished by then is stopped, so a run that cannot pull its image or hangs does not hold back the next ones. Keep it shorter than the interval of `schedule`.

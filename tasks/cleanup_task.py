@@ -7,17 +7,25 @@ import logging
 from collections.abc import Iterator
 from urllib.parse import quote
 
-from api.db_config import get_article_expiration_days, get_couchdb_uri
+from api.db_config import (
+    get_article_expiration_days,
+    get_couchdb_uri,
+    get_event_archive_days,
+)
 from api.issue_fields import (
     ARTICLE,
     CREATED_AT,
+    HISTORY,
+    HISTORY_ARCHIVED,
     ISSUE,
     KIND,
     KIND_EVENT,
     KIND_TREND,
     MEMBERS,
     STATUS_CLOSED,
+    history_entry,
     rename_issue,
+    with_history,
 )
 from tasks.event_issues import is_untouched
 
@@ -156,17 +164,51 @@ def _event_has_expired(issue, now, expiration_days):
     return now - dt > datetime.timedelta(days=expiration_days)
 
 
-def _process_issues(issues, linked_issue_ids, now, expiration_days):
+def _archive_event(issue, now):
+    """Mark an automatic Event whose articles have expired; True when written.
+
+    The Event stays as the record of what was reported (#532): its articles
+    are named under ``event.articles`` by title and link, and their
+    documents go. The write names the version that was read, so it is
+    refused if the Event was changed meanwhile; the next run sees the change.
+    """
+    doc = {
+        **issue,
+        "event": {**issue["event"], "archived_at": now.isoformat()},
+        HISTORY: with_history(issue, history_entry(HISTORY_ARCHIVED, now)),
+    }
+    url = f"{get_couchdb_uri()}issues/{quote(str(issue['_id']), safe='')}"
+    try:
+        res = requests.put(url, json=doc, timeout=30)
+        if res.status_code in (200, 201, 202):
+            return True
+        logger.warning(
+            "Cleanup: Event %s not marked as archived: %s",
+            issue.get("_id"),
+            res.status_code,
+        )
+    except requests.exceptions.RequestException as e:
+        logger.warning(
+            "Cleanup: Event %s not marked as archived: %s", issue.get("_id"), e
+        )
+    return False
+
+
+def _process_issues(issues, linked_issue_ids, now, expiration_days, archive_days=0):
     """Process issues for cleanup and return deletion count + active article links.
 
     An automatic Event (#378) that nobody has touched and no Trend refers to
-    does not keep its articles: they expire as other articles do, and the
-    Event is deleted when its last article has. One that a person has taken
-    over, or that a Trend refers to, is kept as any other Issue is.
+    does not keep its articles: they expire as other articles do. The Event
+    itself stays for ``archive_days`` after its last article (#532), marked
+    as archived when the articles have expired, and is deleted then. With
+    ``archive_days`` no longer than the article limit it is deleted when its
+    last article is. One that a person has taken over, or that a Trend
+    refers to, is kept as any other Issue is.
     """
     active_article_links = set()
     issues_deleted = 0
     issues_kept = 0
+    events_archived = 0
 
     for issue in issues:
         if issue.get("type") != "issue":
@@ -183,6 +225,13 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
 
         if is_untouched(issue) and issue_id not in linked_issue_ids:
             if not _event_has_expired(issue, now, expiration_days):
+                issues_kept += 1
+                continue
+            if not _event_has_expired(issue, now, archive_days):
+                # Kept without its articles. A mark that could not be
+                # written is written by the next run.
+                if not issue["event"].get("archived_at"):
+                    events_archived += _archive_event(issue, now)
                 issues_kept += 1
                 continue
             logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
@@ -221,6 +270,11 @@ def _process_issues(issues, linked_issue_ids, now, expiration_days):
         issues_kept += 1
         active_article_links.update(_collect_article_links(issue))
 
+    if events_archived:
+        logger.info(
+            "Cleanup: Archived %s automatic events whose articles expired.",
+            events_archived,
+        )
     return issues_deleted, issues_kept, active_article_links
 
 
@@ -290,7 +344,7 @@ def run_cleanup():
 
     expiration_days = get_article_expiration_days()
     issues_deleted, issues_kept, active_article_links = _process_issues(
-        issues, linked_issue_ids, now, expiration_days
+        issues, linked_issue_ids, now, expiration_days, get_event_archive_days()
     )
 
     logger.info(

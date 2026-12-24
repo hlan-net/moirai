@@ -17,6 +17,7 @@ from api.issue_fields import (
     STATUS_CLOSED,
     TITLE,
     new_issue,
+    recorded_change,
 )
 from ..responses import (
     success,
@@ -153,7 +154,7 @@ def _update_issue_internal(
             "No updates specified - provide kind, description, or add_members"
         ).to_dict()
 
-    ok, msg = update_doc("issues", issue_id, updates)
+    ok, msg = update_doc("issues", issue_id, recorded_change(existing, updates))
     if not ok:
         return _conflict_or_error(msg, "updating")
     return success(
@@ -186,7 +187,9 @@ def _close_issue_internal(issue_id: str) -> dict:
 
     closed_at = datetime.now(timezone.utc).isoformat()
     ok, msg = update_doc(
-        "issues", issue_id, {"status": STATUS_CLOSED, CLOSED_AT: closed_at}
+        "issues",
+        issue_id,
+        recorded_change(existing, {"status": STATUS_CLOSED, CLOSED_AT: closed_at}),
     )
     if not ok:
         return _conflict_or_error(msg, "closing")
