@@ -20,8 +20,26 @@ article.
       "what": "created",
       "subject": {"type": "issue", "id": ..., "kind": "event", "title": ...},
       "refs": [{"type": "article", "id": <link>, "title": ..., ...}, ...],
+      "by": {"source": "event_grouping"},             who did it, see below
       ...                                             whatever else ``what`` has
     }
+
+An entry cannot be completed later, so it carries what no later reading
+could find again:
+
+- An Issue it refers to (one that merged into the subject, an Event that
+  entered a Trend) is named with its kind and title, read when the entry is
+  written.
+- ``by`` says who did it: ``source`` is ``event_grouping``, ``cleanup``,
+  ``mcp`` (a tool call, by an agent or a conversation) or ``api`` (a
+  person, through the REST API), with ``user`` when one is known. One
+  collector serves several points of view; which links a rule made and
+  which a person chose is what tells them apart afterwards.
+- The entry of a deleted automatic Event keeps what the grouping knew of
+  it under ``event`` (its centroid and the model it belongs to, its span,
+  its languages), so that events long gone can still be related to each
+  other, by another rule or from another point of view than the one that
+  was in use while they lived.
 
 ``what`` is one of the names of ``api.issue_fields`` (``created``,
 ``merged``, ``merged_into``, ``archived``, ``title``, ``kind``, ``status``,
@@ -39,7 +57,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from api.db import create_couchdb_doc, query_couchdb
+from api.db import create_couchdb_doc, fetch_from_couchdb, query_couchdb
 from api.issue_fields import (
     ARTICLE,
     HISTORY,
@@ -62,6 +80,16 @@ ARTICLES_ADDED = "articles_added"
 ARTICLES_REMOVED = "articles_removed"
 DELETED = "deleted"
 
+# What the entry of a deleted automatic Event keeps of ``event``.
+EVENT_KEPT = (
+    "centroid",
+    "embedding_model",
+    "first_published",
+    "last_published",
+    "languages",
+)
+# An entry looks up at most this many of the Issues it refers to.
+LOOKUP_LIMIT = 50
 # How many entries one read answers with at most.
 READ_LIMIT = 500
 _ID_TIME = "%Y%m%dT%H%M%S%fZ"
@@ -139,11 +167,35 @@ def article_refs(links: Iterable, *issues: Optional[Mapping]) -> list:
     return refs
 
 
+def issue_refs(ids: Iterable, known: Iterable[Mapping] = ()) -> list:
+    """The Issues with these ids, each named by kind and title where it can be.
+
+    ``known`` are Issues the caller has at hand; the others are read, since
+    the entry has to say what they were after they are gone. One that cannot
+    be read is named by its id alone.
+    """
+    at_hand = {i.get("_id"): i for i in known if isinstance(i, Mapping)}
+    refs = []
+    for count, issue_id in enumerate(ids):
+        issue = at_hand.get(issue_id)
+        if issue is None and count < LOOKUP_LIMIT:
+            try:
+                issue = fetch_from_couchdb("issues", str(issue_id))
+            except Exception:  # the helper aborts on an id it does not take
+                issue = None
+        if isinstance(issue, Mapping) and issue.get("_id") == issue_id:
+            refs.append(issue_ref(issue))
+        else:
+            refs.append({"type": ISSUE, "id": issue_id})
+    return refs
+
+
 def record(
     what: str,
     subject: Mapping,
     at: Any = None,
     refs: Iterable[Mapping] = (),
+    by: Optional[Mapping] = None,
     **detail: Any,
 ) -> bool:
     """Add one entry to the History; False when it could not be written.
@@ -162,6 +214,8 @@ def record(
     refs = [dict(ref) for ref in refs]
     if refs:
         doc["refs"] = refs
+    if by:
+        doc["by"] = {k: v for k, v in by.items() if v is not None}
     try:
         if create_couchdb_doc(HISTORY_DB, doc):
             return True
@@ -176,11 +230,11 @@ def _entries(issue: Optional[Mapping]) -> list:
     return [e for e in held if isinstance(e, Mapping)] if isinstance(held, list) else []
 
 
-def _entry_refs(entry: Mapping, after: Mapping) -> list:
+def _entry_refs(entry: Mapping, after: Mapping, known: Iterable[Mapping]) -> list:
     """What an entry of an Issue's own history refers to."""
     what = entry.get("what")
     if what == HISTORY_CREATED:
-        issues = [{"type": ISSUE, "id": i} for i in _member_ids(after, ISSUE)]
+        issues = issue_refs(_member_ids(after, ISSUE), known)
         return article_refs(_member_ids(after, ARTICLE), after) + issues
     for name, key in (
         (HISTORY_MERGED, "from"),
@@ -189,18 +243,26 @@ def _entry_refs(entry: Mapping, after: Mapping) -> list:
         (HISTORY_ISSUE_REMOVED, "issue"),
     ):
         if what == name and entry.get(key):
-            return [{"type": ISSUE, "id": entry[key]}]
+            return issue_refs([entry[key]], known)
     return []
 
 
-def record_issue_write(before: Optional[Mapping], after: Mapping) -> int:
+def record_issue_write(
+    before: Optional[Mapping],
+    after: Mapping,
+    by: Optional[Mapping] = None,
+    known: Iterable[Mapping] = (),
+) -> int:
     """Record what a write to an Issue did; the number of entries added.
 
     ``before`` is the Issue as it was read, None for a new one; ``after``
     as it was written. Each new entry of the Issue's own ``history`` becomes
     an entry here, and so do the articles that joined or left its members,
-    which the Issue's own history leaves out.
+    which the Issue's own history leaves out. ``by`` says who made the
+    write; ``known`` are other Issues the caller has read, to name those the
+    entries refer to without reading them again.
     """
+    known = list(known)
     subject = issue_ref(after)
     seen = _entries(before)
     written = 0
@@ -212,7 +274,8 @@ def record_issue_write(before: Optional[Mapping], after: Mapping) -> int:
             str(entry.get("what")),
             subject,
             entry.get("at"),
-            _entry_refs(entry, after),
+            _entry_refs(entry, after, known),
+            by,
             **detail,
         )
     if before is None:
@@ -221,20 +284,33 @@ def record_issue_write(before: Optional[Mapping], after: Mapping) -> int:
     added = [link for link in now_held if link not in held]
     removed = [link for link in held if link not in now_held]
     if added:
-        written += record(ARTICLES_ADDED, subject, refs=article_refs(added, after))
+        written += record(
+            ARTICLES_ADDED, subject, refs=article_refs(added, after), by=by
+        )
     if removed:
-        written += record(ARTICLES_REMOVED, subject, refs=article_refs(removed, before))
+        written += record(
+            ARTICLES_REMOVED, subject, refs=article_refs(removed, before), by=by
+        )
     return written
 
 
-def record_issue_deleted(issue: Mapping, reason: str) -> bool:
+def record_issue_deleted(
+    issue: Mapping, reason: str, by: Optional[Mapping] = None
+) -> bool:
     """Record that an Issue is gone, with what it held when it went."""
-    issues = [{"type": ISSUE, "id": i} for i in _member_ids(issue, ISSUE)]
+    detail: dict = {"reason": reason}
+    event = issue.get("event")
+    if isinstance(event, Mapping):
+        kept = {name: event[name] for name in EVENT_KEPT if event.get(name)}
+        if kept:
+            detail["event"] = kept
     return record(
         DELETED,
         issue_ref(issue),
-        refs=article_refs(_member_ids(issue, ARTICLE), issue) + issues,
-        reason=reason,
+        refs=article_refs(_member_ids(issue, ARTICLE), issue)
+        + issue_refs(_member_ids(issue, ISSUE)),
+        by=by,
+        **detail,
     )
 
 

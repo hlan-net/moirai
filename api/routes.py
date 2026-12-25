@@ -873,7 +873,7 @@ def create_issue():
     stored = store_to_couchdb("issues", issue_doc)
     if not stored or not stored.get("id"):
         abort(500, description="Failed to create issue")
-    history.record_issue_write(None, {**issue_doc, "_id": stored["id"]})
+    history.record_issue_write(None, {**issue_doc, "_id": stored["id"]}, _history_by())
 
     return jsonify({"issue_id": stored["id"], "title": validated.title}), 201
 
@@ -946,7 +946,7 @@ def delete_issue(issue_id):
     if not issue:
         abort(404)
     if delete_from_couchdb("issues", issue_id, issue["_rev"]):
-        history.record_issue_deleted(issue, "deleted")
+        history.record_issue_deleted(issue, "deleted", _history_by())
         return jsonify({"status": "deleted"})
     abort(500)
 
@@ -970,7 +970,7 @@ def remove_issue_member(issue_id):
     issue.update(recorded_change(issue, {MEMBERS: kept}))
     if not update_couchdb_doc("issues", issue_id, issue):
         abort(500, description="Failed to update issue")
-    history.record_issue_write(before, issue)
+    history.record_issue_write(before, issue, _history_by())
     return jsonify(issue)
 
 
@@ -992,7 +992,7 @@ def patch_issue(issue_id):
 
     written = recorded_change(issue, updates)
     if update_couchdb_doc_safe("issues", issue_id, written):
-        history.record_issue_write(issue, {**issue, **written})
+        history.record_issue_write(issue, {**issue, **written}, _history_by())
         updated = fetch_from_couchdb("issues", issue_id)
         return jsonify(updated)
     abort(500, description="Failed to update issue")
@@ -1551,6 +1551,11 @@ def get_recent_articles_endpoint():
         r.pop("_sort_date", None)
 
     return jsonify({"total": len(results), "hours": hours, "results": results[:limit]})
+
+
+def _history_by() -> dict:
+    """Who the History says made a request: the signed-in user."""
+    return {"source": "api", "user": getattr(g, "user_id", None)}
 
 
 def _history_time(name: str) -> datetime | None:

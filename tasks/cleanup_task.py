@@ -33,6 +33,8 @@ from tasks.event_issues import is_untouched
 logger = logging.getLogger(__name__)
 
 ARTICLE_PAGE_SIZE = 1000
+# Who the History says did what the cleanup does.
+BY = {"source": "cleanup"}
 
 # An unreferenced Event is deleted after this many days.
 TRANSIENT_ISSUE_MAX_AGE_DAYS = 365
@@ -182,7 +184,7 @@ def _archive_event(issue, now):
     try:
         res = requests.put(url, json=doc, timeout=30)
         if res.status_code in (200, 201, 202):
-            history.record_issue_write(issue, doc)
+            history.record_issue_write(issue, doc, BY)
             return True
         logger.warning(
             "Cleanup: Event %s not marked as archived: %s",
@@ -221,7 +223,7 @@ def _automatic_event_outcome(issue, now, expiration_days, archive_days):
     issue_id = issue.get("_id")
     logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
     if delete_doc("issues", issue_id, issue.get("_rev")):
-        history.record_issue_deleted(issue, "expired")
+        history.record_issue_deleted(issue, "expired", BY)
         return True, False, False
     # Still there (it may have been written to since it was read): its
     # articles stay with it until the next run.
@@ -246,7 +248,7 @@ def _made_event_outcome(issue, linked_issue_ids, now):
             "Cleanup: Deleting orphaned event %s (Age: %s days)", issue_id, age.days
         )
         if delete_doc("issues", issue_id, issue.get("_rev")):
-            history.record_issue_deleted(issue, "orphaned")
+            history.record_issue_deleted(issue, "orphaned", BY)
             return True, False, False
         # Still there: it keeps its articles until the next run.
     return False, True, False

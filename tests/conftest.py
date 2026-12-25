@@ -45,4 +45,6 @@ def history_entries(request, monkeypatch):
             return True
 
         monkeypatch.setattr(history, "create_couchdb_doc", keep)
+        # An Issue an entry refers to is looked up to be named; not found.
+        monkeypatch.setattr(history, "fetch_from_couchdb", lambda db, doc_id: None)
     return written

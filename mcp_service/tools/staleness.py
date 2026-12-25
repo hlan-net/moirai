@@ -92,7 +92,7 @@ def delete_stale_entities(entity_type: Literal["event", "trend", "issue"]) -> di
         try:
             ok = delete_from_couchdb(db_name, entity["_id"], entity["_rev"])
             if ok:
-                history.record_issue_deleted(entity, "stale")
+                history.record_issue_deleted(entity, "stale", {"source": "mcp"})
                 deleted_count += 1
             else:
                 errors.append(

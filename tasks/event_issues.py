@@ -71,12 +71,15 @@ from api.issue_fields import (
     history_entry,
     with_history,
 )
+from tasks.event_embedding import EMBEDDING_MODEL
 from tasks.event_groups import Article, EventGroups, language_code, normalise
 from tasks.event_store import pack_embedding
 
 logger = logging.getLogger(__name__)
 
 ORIGIN = EVENT_GROUP_ORIGIN
+# Who the History says wrote what this module writes.
+BY = {"source": "event_grouping"}
 TITLE_CHARS = 200
 # More event Issues than this in one window would be a fault somewhere else.
 FIND_LIMIT = 5000
@@ -279,6 +282,9 @@ def _event(
             for a in members
         ],
         "centroid": pack_embedding(centroid(members)),
+        # The model the centroid belongs to: one of another model cannot be
+        # compared with it (#532).
+        "embedding_model": EMBEDDING_MODEL,
         "first_published": _iso(members[0].published),
         "last_published": _iso(members[-1].published),
         "languages": _languages(members, before),
@@ -591,7 +597,7 @@ class CouchIssues:
     def create(self, doc: dict) -> bool:
         try:
             store_to_couchdb("issues", doc)
-            history.record_issue_write(None, doc)
+            history.record_issue_write(None, doc, BY)
             return True
         except Exception as exc:  # the helper aborts on any refusal, 409 included
             logger.info("Event Issue %s was not stored: %s", doc.get("_id"), exc)
@@ -615,7 +621,7 @@ class CouchIssues:
                     return False
                 written = {**latest, **updates}
                 if update_couchdb_doc("issues", issue_id, written):
-                    history.record_issue_write(latest, written)
+                    history.record_issue_write(latest, written, BY)
                     return True
         except Exception as exc:
             logger.warning("Event Issue %s was not updated: %s", issue_id, exc)

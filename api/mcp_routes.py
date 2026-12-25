@@ -191,7 +191,9 @@ def _store_once(doc: dict) -> tuple[str, int]:
     equal requests at once get 201 and 200, not a 500.
     """
     if create_couchdb_doc("issues", doc):
-        history.record_issue_write(None, doc)
+        history.record_issue_write(
+            None, doc, {"source": "api", "user": getattr(g, "user_id", None)}
+        )
         return doc["_id"], 201
     return doc["_id"], 200
 

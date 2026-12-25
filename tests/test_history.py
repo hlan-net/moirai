@@ -331,3 +331,93 @@ def test_the_route_needs_a_signed_in_user() -> None:
     from main import app
 
     assert app.test_client().get("/api/history").status_code == 401
+
+
+# --- what cannot be added to an entry later ------------------------------------------
+
+
+def test_an_entry_says_who_did_it(history_entries) -> None:
+    history.record("created", {"id": "i1"}, NOW, by={"source": "api", "user": "u1"})
+    history.record("created", {"id": "i2"}, NOW, by={"source": "mcp", "user": None})
+
+    assert history_entries[0]["by"] == {"source": "api", "user": "u1"}
+    assert history_entries[1]["by"] == {"source": "mcp"}
+
+
+def test_an_issue_an_entry_refers_to_is_named(history_entries) -> None:
+    # The Event that enters a Trend may be deleted later; the entry says
+    # what it was.
+    joined = {"at": NOW.isoformat(), "what": "issue_added", "issue": "event-9"}
+    trend = _event(_id="t1", kind="trend", origin=None)
+    after = {**trend, "history": trend["history"] + [joined]}
+    drone = {"_id": "event-9", "kind": "event", "title": "Drone shot down"}
+
+    with patch.object(history, "fetch_from_couchdb", return_value=drone):
+        history.record_issue_write(trend, after)
+
+    (entry,) = history_entries
+    assert entry["refs"] == [
+        {"type": "issue", "id": "event-9", "kind": "event", "title": "Drone shot down"}
+    ]
+
+
+def test_an_issue_that_cannot_be_read_is_named_by_its_id(history_entries) -> None:
+    joined = {"at": NOW.isoformat(), "what": "issue_added", "issue": "event-9"}
+    trend = _event(_id="t1", kind="trend", origin=None)
+    after = {**trend, "history": trend["history"] + [joined]}
+
+    with patch.object(history, "fetch_from_couchdb", side_effect=RuntimeError("no")):
+        history.record_issue_write(trend, after)
+
+    assert history_entries[0]["refs"] == [{"type": "issue", "id": "event-9"}]
+
+
+def test_one_event_in_two_trends_leaves_an_entry_for_each(history_entries) -> None:
+    # One collector, several points of view: the same Event belongs to the
+    # war and to the story of autonomous weapons, and neither entry replaces
+    # the other.
+    joined = {"at": NOW.isoformat(), "what": "issue_added", "issue": "event-9"}
+    for trend_id, title in (("t-war", "War in Ukraine"), ("t-drones", "Drones")):
+        trend = _event(_id=trend_id, kind="trend", origin=None, title=title)
+        history.record_issue_write(
+            trend, {**trend, "history": trend["history"] + [joined]}
+        )
+
+    assert [(e["subject"]["title"], e["refs"][0]["id"]) for e in history_entries] == [
+        ("War in Ukraine", "event-9"),
+        ("Drones", "event-9"),
+    ]
+
+
+def test_a_deleted_event_keeps_what_relates_it_to_others(history_entries) -> None:
+    gone = _event()
+    gone["event"].update(
+        centroid="AAAA", embedding_model="model-1", languages=["en", "fi"]
+    )
+
+    history.record_issue_deleted(gone, "expired", {"source": "cleanup"})
+
+    (entry,) = history_entries
+    assert entry["event"] == {
+        "centroid": "AAAA",
+        "embedding_model": "model-1",
+        "last_published": NOW.isoformat(),
+        "languages": ["en", "fi"],
+    }
+    assert entry["by"] == {"source": "cleanup"}
+
+
+def test_the_grouping_and_the_tools_sign_their_entries(history_entries) -> None:
+    with patch("tasks.event_issues.store_to_couchdb"):
+        CouchIssues().create(_event())
+    with (
+        patch("mcp_service.tools.issues.get_doc", return_value=_event()),
+        patch("mcp_service.tools.issues.delete_doc", return_value=(True, None)),
+        patch("mcp_service.core.ADMIN_PASSWORD", "test_password"),
+    ):
+        delete_issue(issue_id="event-1")
+
+    assert [entry["by"]["source"] for entry in history_entries] == [
+        "event_grouping",
+        "mcp",
+    ]
