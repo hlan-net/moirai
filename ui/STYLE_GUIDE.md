@@ -103,6 +103,16 @@ Use inline SVGs.
 - **Overlay:** `.modal-overlay` with `rgba(0, 0, 0, 0.7)`.
 - **Content:** `.modal-content` with `var(--bg-color)` and `var(--text-color)`.
 
+### 3.5 Settings
+
+The Settings page and its sections follow the Stream page: a group title, then rows parted by a thin line, and no boxes. The shared classes are in `src/style.css`.
+
+- **Group:** `<section class="settings-group">` with an `<h2 class="settings-group-title">` and, when it helps, a `.settings-desc`.
+- **Row:** `.settings-row` holds a `.settings-label` (a `<small>` inside it is the hint) and its control. Add `.inline` when the control is small (a switch, a button), so it stays beside the label on a phone.
+- **Controls:** `.settings-field` for inputs and selects, `.settings-switch` on a checkbox, `.settings-btn` for a button. Only the button that saves takes `.primary`.
+- **A row that opens:** `<details class="settings-fold">` with a `.settings-fold-title` in its summary and a `.settings-fold-body`.
+- **Text in the accent colour:** `var(--accent-text)`, which is readable in both themes; `--primary-color` is for fills.
+
 ## 4. Best Practices
 
 1.  **Scoped Styles:** Always use `<style scoped>` in Vue components.
