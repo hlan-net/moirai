@@ -321,9 +321,10 @@ def test_the_route_refuses_what_it_cannot_read(query) -> None:
     from api import routes
     from main import app
 
+    view = _view(routes.read_history)
     with app.test_request_context(f"/api/history?{query}"):
         with pytest.raises(BadRequest):
-            _view(routes.read_history)()
+            view()
 
 
 def test_the_route_needs_a_signed_in_user() -> None:
