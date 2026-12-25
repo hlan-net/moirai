@@ -44,6 +44,17 @@ Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its sta
 **Rolling back to 0.13.x**
 Possible, with `helm rollback` to the 0.13 revision, as long as the `userspaces` database is still there and `defaultUserspace` comes back with the revision's values. Check first that the old images can still be pulled: `python3 scripts/check_release_images.py 0.13.2` (the GHCR housekeeping keeps the two latest releases of each major, #485). 0.13 reads the documents 1.0 writes, and its start-up puts back its own views. But what was made under 1.0 has no userspace, and 0.13 narrows by one in places: its REST API shows such Issues, but its MCP `list_issues`, `search_issues` and `list_feeds` do not list them, its orchestrator skips an `on_new_article` agent configuration without a userspace and marks a scheduled one `ERROR`, and sharing uses the account on the userspace document again. Nothing is lost: on the way back to 1.0 they are seen again. The deleted event windows in Redis are not restored; with event groups on, the grouping starts from an empty window.
 
+### Leftovers removed after a review of the whole code (2026-12-24)
+Found by reading the code against what Moirai is now: a reader with one shared space. Nothing a caller or a reader sees changes.
+
+- **The feed list files go.** `feeds/*.txt`, the Helm ConfigMap `<release>-feed-lists` and its mount at `/app/feeds` in the API pod (and in `docker-compose.yml`) come from the time feeds were read from files; nothing has read them since feeds are kept in CouchDB and managed in Settings.
+- **`api/db_indexes.py` goes**, with its test. It was a second way to create the CouchDB indexes, run by nothing; start-up (`tasks/init.py`) creates them. Run by hand it made the same indexes again under other names (`idx_published` beside `published-index`).
+- **Dead code:** `mcp_service/config.py` and `mcp_service/tools/constants.py` (imported by nothing), the `delay_ignored` argument of `FetchFeedTask`, two unused attributes of the agent orchestrator.
+- **Comments** that recorded a thought of the moment instead of the code are rewritten or removed (`api/auth.py`, `api/routes.py`, `api/article_ops.py`, `LoginForm.vue`), and the developer guide no longer names a function that does not exist (`init_dbs`; it is `python init_db.py`).
+
+**Upgrade notes**
+- Nothing to do. The upgrade deletes the ConfigMap `<release>-feed-lists`. A database on which `api/db_indexes.py` was once run by hand keeps its `idx_*` indexes; they are duplicates and can be deleted in Fauxton.
+
 ### Settings: the page takes the Stream page's look
 The Settings page was boxes inside boxes with centred headings, its sections ran past the right edge on a phone, and the headings that open a section were drawn as filled purple bars (a scoped `button` rule that outweighed `.plain-button`). It is now built as the Stream page is: a left-aligned heading, a row of plain tabs and rows parted by a thin line.
 

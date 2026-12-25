@@ -22,7 +22,6 @@ spec:
         checksum/moirai-secret: {{ include (print $.Template.BasePath "/moirai-secret.yaml") . | sha256sum }}
         checksum/openai-secret: {{ include (print $.Template.BasePath "/openai-secret.yaml") . | sha256sum }}
         checksum/gemini-secret: {{ include (print $.Template.BasePath "/gemini-secret.yaml") . | sha256sum }}
-        checksum/feed-configmap: {{ include (print $.Template.BasePath "/feed-list-configmap.yaml") . | sha256sum }}
       labels:
         {{- include "moirai.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: api
@@ -146,16 +145,11 @@ spec:
           {{- include "moirai.llmEnv" . | nindent 10 }}
           {{- include "moirai.blueskyEnv" . | nindent 10 }}
           {{- include "moirai.redisEnv" . | nindent 10 }}
+          {{- with (include "moirai.llmVolumeMounts" .) }}
           volumeMounts:
-            - name: feeds-volume
-              mountPath: /app/feeds
-            {{- with (include "moirai.llmVolumeMounts" .) }}
             {{- . | nindent 12 }}
-            {{- end }}
+          {{- end }}
+      {{- with (include "moirai.llmVolumes" .) }}
       volumes:
-        - name: feeds-volume
-          configMap:
-            name: {{ include "moirai.fullname" . }}-feed-lists
-        {{- with (include "moirai.llmVolumes" .) }}
         {{- . | nindent 8 }}
-        {{- end }}
+      {{- end }}

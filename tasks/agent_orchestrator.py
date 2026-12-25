@@ -73,8 +73,6 @@ class AgentOrchestrator(threading.Thread):
         self.running = False
         self.agent_configs_db = "agent_configs"
         self.articles_db = "articles"
-        self.feeds_db = "feeds"
-        self.issues_db = "issues"
         self.mcp_client = None  # To be initialized with an MCP client for tool calls
 
         # Redis distributed locking
