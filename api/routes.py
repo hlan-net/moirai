@@ -1578,6 +1578,8 @@ def read_history():
 
     ``since`` and ``until`` are ISO 8601 times, ``limit`` at most
     ``history.READ_LIMIT``, ``order=asc`` gives the oldest first.
+    Entries about the feasts of every year are left out unless
+    ``include_recurring=true``.
     """
     try:
         limit = int(request.args.get("limit", 100))
@@ -1585,8 +1587,13 @@ def read_history():
         abort(400, description=ERROR_LIMIT_INTEGER)
     since, until = _history_time("since"), _history_time("until")
     newest_first = request.args.get("order", "desc").lower() != "asc"
+    recurring = request.args.get("include_recurring", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
     try:
-        entries = history.read(since, until, limit, newest_first)
+        entries = history.read(since, until, limit, newest_first, recurring)
     except requests.exceptions.RequestException:
         abort(503, description="The history could not be read.")
     for entry in entries:

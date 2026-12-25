@@ -87,6 +87,17 @@ def test_a_read_keeps_to_its_span_and_its_limit(couchdb) -> None:
     assert [e["subject"]["id"] for e in one] == ["i3"]
 
 
+def test_a_read_leaves_the_feasts_out_unless_asked(couchdb) -> None:
+    history.record("created", _subject(0), NOW)
+    history.record("created", _subject(1), NOW + timedelta(hours=1), recurring=["jul"])
+
+    assert [e["subject"]["id"] for e in history.read()] == ["i0"]
+    assert [e["subject"]["id"] for e in history.read(include_recurring=True)] == [
+        "i1",
+        "i0",
+    ]
+
+
 def test_an_event_the_grouping_stores_leaves_an_entry(couchdb) -> None:
     issue = {
         "_id": EVENT_ID,

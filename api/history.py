@@ -54,10 +54,19 @@ somebody made, changed or published is a choice of a point of view and
 always belongs, and so does every Trend and Epic. An Event may cross the
 line days after it began: its first entry is then written at the time it
 was made, with every article it has by then, each with its own time, and
-``recorded_at`` says when that was written. Nothing here tells a theme that
-returns every year (Christmas, midsummer) from other events; the grouping
-keeps to single events of at most three days, and the centroid kept with a
-deleted Event is what a later rule could find the returning ones by.
+``recorded_at`` says when that was written.
+
+What returns every year. A feast whose point is that it returns (Christmas,
+Easter, midsummer) is not history in this sense, and the reader of the
+History is not shown it. It is told by the titles: an Event of the grouping
+most of whose articles name such a feast (``recurring_terms``) has its
+entries marked ``recurring``, and ``read`` leaves marked entries out unless
+asked. They are marked and not dropped because the titles can mislead both
+ways and an entry that was never written cannot be had back: an attack on a
+Christmas market is named by Christmas in every headline. News that merely
+falls on a feast day is not marked, since few of its headlines name the
+day. The seasons themselves (winter, summer) are not looked for: the words
+are too common in other news.
 
 Writing is best effort: a write that fails is logged and the change to the
 Issue stands. The History is a record beside the work, not a step of it.
@@ -66,6 +75,7 @@ Issue stands. The History is a record beside the work, not a step of it.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timezone
@@ -98,6 +108,24 @@ DELETED = "deleted"
 MIN_LANGUAGES = 2
 MIN_PUBLISHERS = 3
 EVENT_GROUP_ORIGIN = "event_group"  # as api.db_constants names it
+# The feasts that return every year, as headlines name them in the languages
+# of the feeds (Finnish, English, Swedish, Danish). Whole words or their
+# beginnings; "joulukuu" is December and "juli" is July, not the feast.
+RECURRING_TERMS = re.compile(
+    r"\b("
+    r"joulu(?!kuu)\w*|juhannu\w*|pääsiäi\w*|vappu\w*|vapun\w*"
+    r"|uudenvuoden\w*|uusivuosi|uuttavuotta|uusi vuosi|uuden vuoden"
+    r"|itsenäisyyspäiv\w*|äitienpäiv\w*|isänpäiv\w*|ystävänpäiv\w*"
+    r"|christmas\w*|xmas|easter|midsummer\w*|new year\w*|halloween"
+    r"|thanksgiving|valentine\w*|boxing day|mother's day|father's day"
+    r"|jul|julen|julens|julafton\w*|juldag\w*|julhelg\w*|juleaften\w*"
+    r"|påsk\w*|påske\w*|midsommar\w*|sankthans\w*|nyår\w*|nytår\w*"
+    r"|valborg\w*"
+    r")\b",
+    re.IGNORECASE,
+)
+# An Event is of such a feast when this share of its titles names one.
+RECURRING_SHARE = 0.6
 # What the entry of a deleted automatic Event keeps of ``event``.
 EVENT_KEPT = (
     "centroid",
@@ -170,6 +198,30 @@ def belongs(issue: Optional[Mapping]) -> bool:
         or len(languages) >= MIN_LANGUAGES
         or len(publishers) >= MIN_PUBLISHERS
     )
+
+
+def recurring_terms(issue: Mapping) -> list:
+    """The yearly feasts that most titles of an automatic Event name.
+
+    Empty when the Event is not of the grouping, when fewer than two of its
+    articles have a title, or when less than ``RECURRING_SHARE`` of the
+    titles name a feast: news that falls on a feast day is news.
+    """
+    event = issue.get("event")
+    if issue.get("origin") != EVENT_GROUP_ORIGIN or not isinstance(event, Mapping):
+        return []
+    titles = [
+        a["title"]
+        for a in event.get("articles") or []
+        if isinstance(a, Mapping) and isinstance(a.get("title"), str) and a["title"]
+    ]
+    if len(titles) < 2:
+        return []
+    found = [RECURRING_TERMS.findall(title) for title in titles]
+    naming = [terms for terms in found if terms]
+    if len(naming) < RECURRING_SHARE * len(titles):
+        return []
+    return sorted({term.lower() for terms in naming for term in terms})
 
 
 def issue_ref(issue: Mapping) -> dict:
@@ -305,6 +357,12 @@ def _entry_refs(entry: Mapping, after: Mapping, known: Iterable[Mapping]) -> lis
     return []
 
 
+def _recurring_detail(issue: Mapping) -> dict:
+    """The mark of an entry about an Event of a yearly feast, if it is one."""
+    terms = recurring_terms(issue)
+    return {"recurring": terms} if terms else {}
+
+
 def _coverage_detail(issue: Mapping) -> dict:
     """How widely an automatic Event is reported, as the entry found it."""
     languages, publishers = _coverage(issue)
@@ -333,11 +391,11 @@ def record_issue_write(
     """
     if not belongs(after):
         return 0
-    late: dict = {}
+    late: dict = _recurring_detail(after)
     if before is not None and not belongs(before):
         # It has just become part of the History: told from its beginning.
         before = None
-        late = {"recorded_at": datetime.now(timezone.utc).isoformat()}
+        late["recorded_at"] = datetime.now(timezone.utc).isoformat()
     known = list(known)
     subject = issue_ref(after)
     seen = _entries(before)
@@ -369,10 +427,15 @@ def record_issue_write(
             refs=article_refs(added, after),
             by=by,
             **_coverage_detail(after),
+            **_recurring_detail(after),
         )
     if removed:
         written += record(
-            ARTICLES_REMOVED, subject, refs=article_refs(removed, before), by=by
+            ARTICLES_REMOVED,
+            subject,
+            refs=article_refs(removed, before),
+            by=by,
+            **_recurring_detail(after),
         )
     return written
 
@@ -386,7 +449,7 @@ def record_issue_deleted(
     """
     if not belongs(issue):
         return False
-    detail: dict = {"reason": reason}
+    detail: dict = {"reason": reason, **_recurring_detail(issue)}
     event = issue.get("event")
     if isinstance(event, Mapping):
         kept = {name: event[name] for name in EVENT_KEPT if event.get(name)}
@@ -407,8 +470,12 @@ def read(
     until: Any = None,
     limit: int = 100,
     newest_first: bool = True,
+    include_recurring: bool = False,
 ) -> list:
     """The entries between two times, in the order of time.
+
+    Without those marked ``recurring`` (the feasts of every year) unless
+    ``include_recurring``.
 
     Raises the ``requests`` exception when the database cannot be read: an
     empty answer would say that nothing happened.
@@ -419,10 +486,13 @@ def read(
     if until is not None:
         # Every id of that moment: the id goes on after the time.
         span["$lte"] = time_key(until) + "\ufff0"
+    # Every entry when no time is given: an id is above null.
+    selector: dict = {"_id": span or {"$gt": None}}
+    if not include_recurring:
+        selector["recurring"] = {"$exists": False}
     return query_couchdb(
         HISTORY_DB,
-        # Every entry when no time is given: an id is above null.
-        selector={"_id": span or {"$gt": None}},
+        selector=selector,
         limit=max(1, min(int(limit), READ_LIMIT)),
         sort=[{"_id": "desc" if newest_first else "asc"}],
         raise_on_error=True,

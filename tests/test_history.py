@@ -288,7 +288,10 @@ def test_a_read_asks_for_a_span_of_ids(mock_query) -> None:
 def test_a_read_without_times_asks_for_everything_newest_first(mock_query) -> None:
     history.read()
 
-    assert mock_query.call_args.kwargs["selector"] == {"_id": {"$gt": None}}
+    assert mock_query.call_args.kwargs["selector"] == {
+        "_id": {"$gt": None},
+        "recurring": {"$exists": False},
+    }
     assert mock_query.call_args.kwargs["sort"] == [{"_id": "desc"}]
 
 
@@ -511,3 +514,96 @@ def test_an_event_already_in_the_history_is_not_told_again(history_entries) -> N
 
     assert _whats(history_entries) == ["articles_added"]
     assert "recorded_at" not in history_entries[0]
+
+
+# --- the feasts of every year -----------------------------------------------------------
+
+
+def _titled(*titles: str) -> dict:
+    """An automatic Event in two languages whose articles have these titles."""
+    issue = _event()
+    issue["event"]["articles"] = [
+        {"id": f"a{n}", "link": f"http://news/{n}", "title": title}
+        for n, title in enumerate(titles, 1)
+    ]
+    issue["members"] = [
+        {"type": "article", "id": a["link"]} for a in issue["event"]["articles"]
+    ]
+    return issue
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
+        ("Joulurauha julistettiin Turussa", "Christmas peace declared in Turku"),
+        ("Juhannuksen sää: sadetta luvassa", "Juhannusliikenne ruuhkautuu"),
+        ("Påskhelgen: så blir vädret", "Pääsiäisen menoliikenne alkoi"),
+        ("Kungens jultal", "Kuninkaan joulupuhe", "The King's Christmas speech"),
+    ],
+)
+def test_an_event_about_a_yearly_feast_is_recurring(titles) -> None:
+    assert history.recurring_terms(_titled(*titles))
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [
+        # News that falls on a feast day: one headline of three names the day.
+        (
+            "Drooni pudotettiin Suomessa",
+            "Drone shot down over Finland",
+            "Suomi pudotti droonin jouluaaton aattona",
+        ),
+        # December and July are months, "eastern" a direction, "julkaisi" a verb.
+        ("Hallitus kaatui joulukuussa", "Regeringen föll i juli"),
+        ("Fighting in eastern Ukraine", "Yle julkaisi selvityksen"),
+        ("Talvimyrsky katkoi sähköt", "Winter storm cuts power"),
+    ],
+)
+def test_other_news_is_not_recurring(titles) -> None:
+    assert history.recurring_terms(_titled(*titles)) == []
+
+
+def test_what_somebody_made_is_never_recurring() -> None:
+    by_hand = _titled("Joulurauha", "Christmas peace")
+    by_hand["origin"] = None
+
+    assert history.recurring_terms(by_hand) == []
+
+
+def test_the_entries_of_a_feast_are_marked_not_dropped(history_entries) -> None:
+    feast = _titled("Joulurauha julistettiin", "Christmas peace declared")
+
+    assert history.record_issue_write(None, feast) == 1
+    history.record_issue_deleted(feast, "expired")
+
+    assert [entry["recurring"] for entry in history_entries] == [
+        ["christmas", "joulurauha"],
+        ["christmas", "joulurauha"],
+    ]
+
+
+def test_other_entries_carry_no_mark(history_entries) -> None:
+    history.record_issue_write(None, _event())
+
+    assert "recurring" not in history_entries[0]
+
+
+@patch.object(history, "query_couchdb", return_value=[])
+def test_a_read_shows_the_feasts_only_when_asked(mock_query) -> None:
+    history.read(include_recurring=True)
+
+    assert mock_query.call_args.kwargs["selector"] == {"_id": {"$gt": None}}
+
+
+def test_the_route_passes_the_wish_for_the_feasts_on() -> None:
+    from api import routes
+    from main import app
+
+    with (
+        app.test_request_context("/api/history?include_recurring=true"),
+        patch.object(history, "query_couchdb", return_value=[]) as mock_query,
+    ):
+        _view(routes.read_history)()
+
+    assert "recurring" not in mock_query.call_args.kwargs["selector"]
