@@ -8,6 +8,7 @@ which rewrites any Issue still stored with the old names, so a deployment
 that comes to 1.0 from a release before 0.13 is renamed before it is read.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -16,6 +17,8 @@ MEMBERS = "members"
 KIND = "kind"
 CREATED_AT = "created_at"
 CLOSED_AT = "closed_at"
+# What happened to the Issue, oldest first; see ``history_entry`` (#532).
+HISTORY = "history"
 
 # The types of a member: an article by its link, another Issue by its id.
 ARTICLE = "article"
@@ -28,6 +31,19 @@ KINDS = (KIND_EVENT, KIND_TREND, KIND_EPIC)
 
 STATUS_ACTIVE = "active"
 STATUS_CLOSED = "closed"
+
+# What a history entry says happened, in its ``what``.
+HISTORY_CREATED = "created"
+HISTORY_MERGED = "merged"  # another Issue went into this one: ``from``
+HISTORY_MERGED_INTO = "merged_into"  # this one went into another: ``into``
+HISTORY_ARCHIVED = "archived"  # its articles expired; the Issue was kept
+HISTORY_ISSUE_ADDED = "issue_added"  # ``issue``: the id of the new member
+HISTORY_ISSUE_REMOVED = "issue_removed"
+# The fields whose change is recorded under the field's own name, with the
+# value before (``from``) and after (``to``).
+HISTORY_FIELDS = (TITLE, KIND, "status", "public")
+# The oldest entries go first when an Issue has more than this.
+HISTORY_LIMIT = 500
 
 # The old names, as the previous releases wrote them.
 OLD_FIELDS = {
@@ -70,8 +86,82 @@ def article_member(link: str) -> dict:
     return {"type": ARTICLE, "id": link}
 
 
+def history_entry(what: str, at: Optional[datetime] = None, **detail: Any) -> dict:
+    """One thing that happened to an Issue, and when."""
+    moment = at or datetime.now(timezone.utc)
+    return {"at": moment.isoformat(), "what": what, **detail}
+
+
+def with_history(issue: Mapping, *entries: dict) -> list:
+    """The history of an Issue with ``entries`` after it.
+
+    The history only grows: what is there is never rewritten. Past
+    ``HISTORY_LIMIT`` the oldest entries are dropped, so that an Issue that
+    is changed for years stays a document of a bounded size.
+    """
+    held = issue.get(HISTORY)
+    held = [e for e in held if isinstance(e, dict)] if isinstance(held, list) else []
+    return (held + list(entries))[-HISTORY_LIMIT:]
+
+
+def _issue_member_ids(issue: Mapping) -> list:
+    members = issue.get(MEMBERS)
+    if not isinstance(members, list):
+        return []
+    return [
+        m.get("id") for m in members if isinstance(m, dict) and m.get("type") == ISSUE
+    ]
+
+
+def _history_of_members(
+    before: Mapping, updates: Mapping, at: Optional[datetime]
+) -> list:
+    """An entry for each Issue that joins the members, then each that leaves."""
+    held, now_held = _issue_member_ids(before), _issue_member_ids(updates)
+    added = [m for m in now_held if m not in held]
+    removed = [m for m in held if m not in now_held]
+    return [history_entry(HISTORY_ISSUE_ADDED, at, issue=m) for m in added] + [
+        history_entry(HISTORY_ISSUE_REMOVED, at, issue=m) for m in removed
+    ]
+
+
+def history_of_change(
+    before: Mapping, updates: Mapping, at: Optional[datetime] = None
+) -> list:
+    """The history entries for writing ``updates`` over the Issue ``before``.
+
+    Recorded: a new title, kind, status or ``public``, and an Issue that
+    joins or leaves the members (an Event that enters a Trend). Articles
+    are not: an Issue can gain hundreds, and those of an automatic Event
+    are listed with their times under ``event``.
+    """
+    entries = []
+    for name in HISTORY_FIELDS:
+        if name not in updates:
+            continue
+        old, new = before.get(name), updates[name]
+        if name == "public":
+            old, new = bool(old), bool(new)
+        if old != new:
+            entries.append(history_entry(name, at, **{"from": old, "to": new}))
+    if MEMBERS in updates:
+        entries += _history_of_members(before, updates, at)
+    return entries
+
+
+def recorded_change(
+    before: Mapping, updates: dict, at: Optional[datetime] = None
+) -> dict:
+    """``updates`` with the history they add to the Issue ``before``."""
+    entries = history_of_change(before, updates, at)
+    if not entries:
+        return updates
+    return {**updates, HISTORY: with_history(before, *entries)}
+
+
 def new_issue(title: Any, description: Any, members: list, kind: str) -> dict:
     """A new, open Issue; the caller adds anything else."""
+    now = datetime.now(timezone.utc)
     return {
         "type": "issue",
         TITLE: title,
@@ -79,8 +169,9 @@ def new_issue(title: Any, description: Any, members: list, kind: str) -> dict:
         MEMBERS: members,
         KIND: kind,
         "status": STATUS_ACTIVE,
-        CREATED_AT: datetime.now(timezone.utc).isoformat(),
+        CREATED_AT: now.isoformat(),
         CLOSED_AT: None,
+        HISTORY: [history_entry(HISTORY_CREATED, now)],
     }
 
 

@@ -358,6 +358,7 @@ def test_the_articles_of_an_event_that_could_not_be_deleted_are_not_deleted(
     mock_issues, mock_pages, monkeypatch
 ) -> None:
     monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "30")
+    monkeypatch.setenv("EVENT_ARCHIVE_DAYS", "0")  # no archive: gone with them
     mock_issues.return_value = [_event_issue("e", 31)]
     article = {
         "_id": "a0",
@@ -380,6 +381,7 @@ def test_the_articles_of_an_expired_automatic_event_are_deleted_with_it(
     mock_issues, mock_pages, mock_delete, monkeypatch
 ) -> None:
     monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "30")
+    monkeypatch.setenv("EVENT_ARCHIVE_DAYS", "0")  # no archive: gone with them
     mock_issues.return_value = [_event_issue("e", 31)]
     article = {
         "_id": "a0",
@@ -395,6 +397,143 @@ def test_the_articles_of_an_expired_automatic_event_are_deleted_with_it(
         ("issues", "e"),
         ("articles", "a0"),
     ]
+
+
+# --- the archive of automatic Events (#532) ------------------------------------
+
+
+def _written(status: int = 201) -> MagicMock:
+    return MagicMock(status_code=status)
+
+
+@patch("tasks.cleanup_task.get_couchdb_uri", return_value="http://db/")
+@patch("tasks.cleanup_task.requests.put")
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_an_automatic_event_outlives_its_articles(mock_delete, mock_put, _uri) -> None:
+    mock_put.return_value = _written()
+
+    deleted, kept, links = cleanup_task._process_issues(
+        [_event_issue("e", 31)], set(), NOW, 30, 365
+    )
+
+    assert (deleted, kept) == (0, 1)
+    assert links == set()  # it does not keep its articles
+    mock_delete.assert_not_called()
+    (made,) = mock_put.call_args_list
+    assert made.args == ("http://db/issues/e",)
+    doc = made.kwargs["json"]
+    assert doc["_rev"] == "1-a"  # refused if the Event changed meanwhile
+    assert doc["event"]["archived_at"] == NOW.isoformat()
+    assert doc["event"]["articles"] == _event_issue("e", 31)["event"]["articles"]
+    assert doc["history"] == [{"at": NOW.isoformat(), "what": "archived"}]
+
+
+@patch("tasks.cleanup_task.requests.put")
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_an_archived_event_is_marked_once(mock_delete, mock_put) -> None:
+    issue = _event_issue("e", 60)
+    issue["event"]["archived_at"] = (NOW - datetime.timedelta(days=29)).isoformat()
+
+    deleted, kept, _ = cleanup_task._process_issues([issue], set(), NOW, 30, 365)
+
+    assert (deleted, kept) == (0, 1)
+    mock_put.assert_not_called()
+    mock_delete.assert_not_called()
+
+
+@patch("tasks.cleanup_task.requests.put")
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_an_archived_event_goes_at_the_archive_limit(mock_delete, mock_put) -> None:
+    deleted, kept, _ = cleanup_task._process_issues(
+        [_event_issue("e", 366)], set(), NOW, 30, 365
+    )
+
+    assert (deleted, kept) == (1, 0)
+    mock_put.assert_not_called()
+
+
+@pytest.mark.parametrize("archive_days", [0, 30])
+@patch("tasks.cleanup_task.requests.put")
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_an_archive_no_longer_than_the_article_limit_is_none(
+    mock_delete, mock_put, archive_days
+) -> None:
+    deleted, _, _ = cleanup_task._process_issues(
+        [_event_issue("e", 31)], set(), NOW, 30, archive_days
+    )
+
+    assert deleted == 1
+    mock_put.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [_written(409), requests.exceptions.ConnectionError("down")],
+    ids=["changed-meanwhile", "unreachable"],
+)
+@patch("tasks.cleanup_task.get_couchdb_uri", return_value="http://db/")
+@patch("tasks.cleanup_task.requests.put")
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+def test_an_event_whose_mark_was_refused_is_kept_for_the_next_run(
+    mock_delete, mock_put, _uri, answer
+) -> None:
+    mock_put.side_effect = [answer]
+
+    deleted, kept, _ = cleanup_task._process_issues(
+        [_event_issue("e", 31)], set(), NOW, 30, 365
+    )
+
+    assert (deleted, kept) == (0, 1)
+    mock_delete.assert_not_called()
+
+
+@patch("tasks.cleanup_task.get_couchdb_uri", return_value="http://db/")
+@patch("tasks.cleanup_task.requests.put")
+@patch("tasks.cleanup_task.delete_doc", return_value=True)
+@patch("tasks.cleanup_task.iter_doc_pages")
+@patch("tasks.cleanup_task.get_all_docs")
+def test_by_default_the_event_stays_and_its_articles_go(
+    mock_issues, mock_pages, mock_delete, mock_put, _uri, monkeypatch
+) -> None:
+    monkeypatch.setenv("ARTICLE_EXPIRATION_DAYS", "30")
+    monkeypatch.delenv("EVENT_ARCHIVE_DAYS", raising=False)
+    mock_put.return_value = _written()
+    mock_issues.return_value = [_event_issue("e", 31)]
+    article = {
+        "_id": "a0",
+        "_rev": "1-a",
+        "link": "http://news/e-1",
+        "published": (NOW - datetime.timedelta(days=32)).isoformat(),
+    }
+    mock_pages.return_value = iter([[article]])
+
+    cleanup_task.run_cleanup()
+
+    assert [made.args[:2] for made in mock_delete.call_args_list] == [
+        ("articles", "a0")
+    ]
+    assert mock_put.call_count == 1
+
+
+def test_the_archive_limit_is_a_year_unless_set(monkeypatch) -> None:
+    from api.db_config import get_event_archive_days
+
+    monkeypatch.delenv("EVENT_ARCHIVE_DAYS", raising=False)
+    assert get_event_archive_days() == 365
+    monkeypatch.setenv("EVENT_ARCHIVE_DAYS", "0")
+    assert get_event_archive_days() == 0
+    monkeypatch.setenv("EVENT_ARCHIVE_DAYS", "90")
+    assert get_event_archive_days() == 90
+
+
+@pytest.mark.parametrize("value", ["soon", "-1", "1.5", str(10**12)])
+def test_an_invalid_archive_limit_is_logged(monkeypatch, caplog, value) -> None:
+    from api.db_config import get_event_archive_days
+
+    monkeypatch.setenv("EVENT_ARCHIVE_DAYS", value)
+    with caplog.at_level("WARNING"):
+        assert get_event_archive_days() == 365
+    assert "EVENT_ARCHIVE_DAYS" in caplog.text
 
 
 # --- a read of the Issues that fails ------------------------------------------

@@ -24,6 +24,13 @@ api:
   # the MCP server: ingestion skips older entries and the cleanup deletes older
   # articles.
   articleExpirationDays: 30
+  # -- Days an Event that the event grouping made is kept after its last
+  # article (#532). The articles themselves go at articleExpirationDays; the
+  # Event stays as the record of what was reported, with the title and link of
+  # each article. A value no larger than articleExpirationDays (0 included)
+  # deletes the Event with its articles. Set on the API, the worker and the
+  # scheduler, which run the cleanup.
+  eventArchiveDays: 365
   resources:
     requests:
       cpu: 100m
