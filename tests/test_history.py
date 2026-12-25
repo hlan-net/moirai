@@ -619,7 +619,8 @@ def test_an_article_that_leaves_is_recorded_though_it_takes_the_issue_under_the_
     after = _event(members=before["members"][:1])
     after["event"] = {**before["event"], "languages": ["fi"]}
     after["event"]["articles"] = before["event"]["articles"][:1]
-    assert history.belongs(before) and not history.belongs(after)
+    assert history.belongs(before)
+    assert not history.belongs(after)
 
     history.record_issue_write(before, after)
 
