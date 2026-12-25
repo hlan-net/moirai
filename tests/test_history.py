@@ -26,7 +26,7 @@ NOW = datetime(2026, 12, 25, 8, 38, 0, 123456, tzinfo=timezone.utc)
 
 
 def _event(**changes) -> dict:
-    """An automatic Event of two articles, as the grouping stores it."""
+    """An automatic Event of two articles in two languages, as stored."""
     links = ["http://news/1", "http://news/2"]
     issue = {
         "_id": "event-1",
@@ -53,6 +53,8 @@ def _event(**changes) -> dict:
                 }
                 for n, link in enumerate(links, 1)
             ],
+            # Reported in two languages: part of the History.
+            "languages": ["en", "fi"],
             "last_published": NOW.isoformat(),
         },
     }
@@ -421,3 +423,91 @@ def test_the_grouping_and_the_tools_sign_their_entries(history_entries) -> None:
         "event_grouping",
         "mcp",
     ]
+
+
+# --- what belongs to the History ------------------------------------------------------
+
+
+def _local(publishers=("yle.fi", "hs.fi"), **changes) -> dict:
+    """An automatic Event in one language, by these publishers."""
+    issue = _event(**changes)
+    issue["event"]["languages"] = ["fi"]
+    issue["event"]["articles"] = [
+        {
+            "id": f"a{n}",
+            "link": f"http://news/{n}",
+            "title": f"Storm, part {n}",
+            "publisher": publisher,
+            "published": (NOW + timedelta(hours=n)).isoformat(),
+        }
+        for n, publisher in enumerate(publishers, 1)
+    ]
+    issue["members"] = [
+        {"type": "article", "id": a["link"]} for a in issue["event"]["articles"]
+    ]
+    return issue
+
+
+def test_two_publishers_in_one_language_are_not_yet_history(history_entries) -> None:
+    local = _local()
+
+    assert not history.belongs(local)
+    assert history.record_issue_write(None, local) == 0
+    assert not history.record_issue_deleted(local, "expired")
+    assert history_entries == []
+
+
+def test_an_event_in_two_languages_or_by_three_publishers_belongs() -> None:
+    assert history.belongs(_event())  # two languages, one publisher
+    assert history.belongs(_local(("yle.fi", "hs.fi", "is.fi")))
+
+
+def test_what_somebody_made_or_took_over_always_belongs() -> None:
+    by_hand = {"_id": "i1", "kind": "event", "title": "Mine", "members": []}
+
+    assert history.belongs(by_hand)
+    assert history.belongs(_local(kind="trend"))
+    assert history.belongs(_local(title="My name for it"))
+    assert history.belongs(_local(description="Why it matters"))
+    assert history.belongs(_local(public=True))
+    assert history.belongs(_local(status="closed"))
+
+
+def test_an_event_that_crosses_the_line_is_told_from_its_beginning(
+    history_entries,
+) -> None:
+    made = NOW - timedelta(days=2)
+    before = _local(created_at=made.isoformat())
+    before["history"] = [{"at": made.isoformat(), "what": "created"}]
+    after = _local(("yle.fi", "hs.fi", "svt.se"), created_at=made.isoformat())
+    after["history"] = list(before["history"])
+    after["event"]["languages"] = ["fi", "sv"]
+
+    assert history.record_issue_write(before, after) == 1
+
+    (entry,) = history_entries
+    # Filed where the event began, not where it was noticed.
+    assert entry["what"] == "created"
+    assert entry["at"] == made.isoformat()
+    assert entry["_id"].startswith(history.time_key(made))
+    assert entry["recorded_at"] > entry["at"]
+    # Every article so far, each with its own time: the early ones too.
+    assert [ref["id"] for ref in entry["refs"]] == [
+        "http://news/1",
+        "http://news/2",
+        "http://news/3",
+    ]
+    assert entry["refs"][0]["published"] == (NOW + timedelta(hours=1)).isoformat()
+    assert entry["languages"] == ["fi", "sv"]
+    assert entry["publishers"] == ["hs.fi", "svt.se", "yle.fi"]
+
+
+def test_an_event_already_in_the_history_is_not_told_again(history_entries) -> None:
+    before = _event()
+    after = _event()
+    after["members"].append({"type": "article", "id": "http://news/3"})
+
+    history.record_issue_write(before, after)
+
+    assert _whats(history_entries) == ["articles_added"]
+    assert "recorded_at" not in history_entries[0]

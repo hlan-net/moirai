@@ -99,6 +99,7 @@ def test_an_event_the_grouping_stores_leaves_an_entry(couchdb) -> None:
         "history": [{"at": NOW.isoformat(), "what": "created"}],
         "event": {
             "title": "Storm",
+            "languages": ["en", "fi"],
             "articles": [
                 {"id": "a", "link": "https://news.example/a", "title": "Title of a"}
             ],

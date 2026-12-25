@@ -45,6 +45,20 @@ could find again:
 ``merged``, ``merged_into``, ``archived``, ``title``, ``kind``, ``status``,
 ``public``, ``issue_added``, ``issue_removed``) or one of the three below.
 
+What belongs here. Not everything that is grouped is history. An Event
+that the event grouping made enters when it is reported in at least
+``MIN_LANGUAGES`` languages or by at least ``MIN_PUBLISHERS`` publishers
+(``belongs``): two publishers in one language are a story, not yet history.
+A single article never enters by itself; it has no Issue. An Issue that
+somebody made, changed or published is a choice of a point of view and
+always belongs, and so does every Trend and Epic. An Event may cross the
+line days after it began: its first entry is then written at the time it
+was made, with every article it has by then, each with its own time, and
+``recorded_at`` says when that was written. Nothing here tells a theme that
+returns every year (Christmas, midsummer) from other events; the grouping
+keeps to single events of at most three days, and the centroid kept with a
+deleted Event is what a later rule could find the returning ones by.
+
 Writing is best effort: a write that fails is logged and the change to the
 Issue stands. The History is a record beside the work, not a step of it.
 """
@@ -80,6 +94,10 @@ ARTICLES_ADDED = "articles_added"
 ARTICLES_REMOVED = "articles_removed"
 DELETED = "deleted"
 
+# An Event of the event grouping belongs to the History from either of these.
+MIN_LANGUAGES = 2
+MIN_PUBLISHERS = 3
+EVENT_GROUP_ORIGIN = "event_group"  # as api.db_constants names it
 # What the entry of a deleted automatic Event keeps of ``event``.
 EVENT_KEPT = (
     "centroid",
@@ -112,6 +130,46 @@ def _moment(at: Any) -> datetime:
 def time_key(at: Any) -> str:
     """Where a time falls among the ids of the entries."""
     return _moment(at).strftime(_ID_TIME)
+
+
+def _coverage(issue: Mapping) -> tuple[list, list]:
+    """The languages and the publishers of an automatic Event's articles."""
+    event = issue.get("event")
+    if not isinstance(event, Mapping):
+        return [], []
+    listed = event.get("languages")
+    languages = sorted({c for c in listed or [] if isinstance(c, str) and c})
+    publishers = sorted(
+        {
+            a["publisher"]
+            for a in event.get("articles") or []
+            if isinstance(a, Mapping) and isinstance(a.get("publisher"), str)
+        }
+        - {""}
+    )
+    return languages, publishers
+
+
+def belongs(issue: Optional[Mapping]) -> bool:
+    """Is this Issue part of the History? See the module's description."""
+    if not isinstance(issue, Mapping):
+        return False
+    event = issue.get("event")
+    if issue.get("origin") != EVENT_GROUP_ORIGIN or not isinstance(event, Mapping):
+        return True  # somebody made it
+    taken_over = (
+        issue.get(KIND) not in (None, "event")
+        or issue.get("status") not in (None, "active")
+        or bool(issue.get("public"))
+        or bool(issue.get("description"))
+        or issue.get(TITLE) != event.get(TITLE)
+    )
+    languages, publishers = _coverage(issue)
+    return (
+        taken_over
+        or len(languages) >= MIN_LANGUAGES
+        or len(publishers) >= MIN_PUBLISHERS
+    )
 
 
 def issue_ref(issue: Mapping) -> dict:
@@ -247,6 +305,17 @@ def _entry_refs(entry: Mapping, after: Mapping, known: Iterable[Mapping]) -> lis
     return []
 
 
+def _coverage_detail(issue: Mapping) -> dict:
+    """How widely an automatic Event is reported, as the entry found it."""
+    languages, publishers = _coverage(issue)
+    detail: dict = {}
+    if languages:
+        detail["languages"] = languages
+    if publishers:
+        detail["publishers"] = publishers
+    return detail
+
+
 def record_issue_write(
     before: Optional[Mapping],
     after: Mapping,
@@ -262,6 +331,13 @@ def record_issue_write(
     write; ``known`` are other Issues the caller has read, to name those the
     entries refer to without reading them again.
     """
+    if not belongs(after):
+        return 0
+    late: dict = {}
+    if before is not None and not belongs(before):
+        # It has just become part of the History: told from its beginning.
+        before = None
+        late = {"recorded_at": datetime.now(timezone.utc).isoformat()}
     known = list(known)
     subject = issue_ref(after)
     seen = _entries(before)
@@ -270,6 +346,9 @@ def record_issue_write(
         if entry in seen:
             continue
         detail = {k: v for k, v in entry.items() if k not in ("at", "what")}
+        detail.update(late)
+        if entry.get("what") == HISTORY_CREATED:
+            detail.update(_coverage_detail(after))
         written += record(
             str(entry.get("what")),
             subject,
@@ -285,7 +364,11 @@ def record_issue_write(
     removed = [link for link in held if link not in now_held]
     if added:
         written += record(
-            ARTICLES_ADDED, subject, refs=article_refs(added, after), by=by
+            ARTICLES_ADDED,
+            subject,
+            refs=article_refs(added, after),
+            by=by,
+            **_coverage_detail(after),
         )
     if removed:
         written += record(
@@ -297,7 +380,12 @@ def record_issue_write(
 def record_issue_deleted(
     issue: Mapping, reason: str, by: Optional[Mapping] = None
 ) -> bool:
-    """Record that an Issue is gone, with what it held when it went."""
+    """Record that an Issue is gone, with what it held when it went.
+
+    Nothing for an Issue that never was part of the History.
+    """
+    if not belongs(issue):
+        return False
     detail: dict = {"reason": reason}
     event = issue.get("event")
     if isinstance(event, Mapping):
