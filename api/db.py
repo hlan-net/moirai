@@ -57,12 +57,15 @@ ALLOWED_DBS = {
     "chat_history",
     "users",
     "agent_configs",
+    # The History (#532): entries are only ever added, see api/history.py.
+    "history",
 }
 
 # Databases too large to read whole with document bodies: a full read of
 # ``articles`` (~30 000 documents) took an API pod past its memory limit (#369).
 # Query them with ``query_couchdb`` and a limit, or count with ``count_docs``.
-NO_FULL_READ_DBS = {"articles"}
+# ``history`` only grows (#532); read it by time with ``api.history.read``.
+NO_FULL_READ_DBS = {"articles", "history"}
 
 # Error messages
 ERROR_INVALID_DB_NAME = "Invalid database name."

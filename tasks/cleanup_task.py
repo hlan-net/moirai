@@ -7,6 +7,7 @@ import logging
 from collections.abc import Iterator
 from urllib.parse import quote
 
+from api import history
 from api.db_config import (
     get_article_expiration_days,
     get_couchdb_uri,
@@ -181,6 +182,7 @@ def _archive_event(issue, now):
     try:
         res = requests.put(url, json=doc, timeout=30)
         if res.status_code in (200, 201, 202):
+            history.record_issue_write(issue, doc)
             return True
         logger.warning(
             "Cleanup: Event %s not marked as archived: %s",
@@ -219,6 +221,7 @@ def _automatic_event_outcome(issue, now, expiration_days, archive_days):
     issue_id = issue.get("_id")
     logger.info("Cleanup: Deleting expired automatic event %s", issue_id)
     if delete_doc("issues", issue_id, issue.get("_rev")):
+        history.record_issue_deleted(issue, "expired")
         return True, False, False
     # Still there (it may have been written to since it was read): its
     # articles stay with it until the next run.
@@ -243,6 +246,7 @@ def _made_event_outcome(issue, linked_issue_ids, now):
             "Cleanup: Deleting orphaned event %s (Age: %s days)", issue_id, age.days
         )
         if delete_doc("issues", issue_id, issue.get("_rev")):
+            history.record_issue_deleted(issue, "orphaned")
             return True, False, False
         # Still there: it keeps its articles until the next run.
     return False, True, False

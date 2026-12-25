@@ -1,4 +1,5 @@
 from mcp_service.core import mcp
+from api import history
 from api.db import (
     fetch_from_couchdb,
     update_couchdb_doc,
@@ -91,6 +92,7 @@ def delete_stale_entities(entity_type: Literal["event", "trend", "issue"]) -> di
         try:
             ok = delete_from_couchdb(db_name, entity["_id"], entity["_rev"])
             if ok:
+                history.record_issue_deleted(entity, "stale")
                 deleted_count += 1
             else:
                 errors.append(

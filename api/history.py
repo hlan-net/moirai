@@ -1,0 +1,265 @@
+"""The History: a timeline of the deployment that only grows (#532).
+
+An Issue tells its own story in its ``history`` field, for as long as the
+Issue exists. The History is the same story told beside everything, in a
+database of its own (``history``), one document for each thing that
+happened: an Issue was made, gained articles, merged with another, entered a
+Trend, was archived, was deleted.
+
+Nothing is ever removed from it, and nothing reads it to decide anything.
+What an entry refers to may go as it always did: an article expires, an
+Event is deleted. So an entry does not rely on what it points at. It names
+its subject and each thing it refers to with enough to be read alone: the
+id, the kind and the title of an Issue, the link, title and publisher of an
+article.
+
+    {
+      "_id": "20261225T083800123456Z-9f2c4e1ab07d",   time first: sorts by it
+      "type": "history",
+      "at": "2026-12-25T08:38:00.123456+00:00",
+      "what": "created",
+      "subject": {"type": "issue", "id": ..., "kind": "event", "title": ...},
+      "refs": [{"type": "article", "id": <link>, "title": ..., ...}, ...],
+      ...                                             whatever else ``what`` has
+    }
+
+``what`` is one of the names of ``api.issue_fields`` (``created``,
+``merged``, ``merged_into``, ``archived``, ``title``, ``kind``, ``status``,
+``public``, ``issue_added``, ``issue_removed``) or one of the three below.
+
+Writing is best effort: a write that fails is logged and the change to the
+Issue stands. The History is a record beside the work, not a step of it.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from api.db import create_couchdb_doc, query_couchdb
+from api.issue_fields import (
+    ARTICLE,
+    HISTORY,
+    HISTORY_CREATED,
+    HISTORY_ISSUE_ADDED,
+    HISTORY_ISSUE_REMOVED,
+    HISTORY_MERGED,
+    HISTORY_MERGED_INTO,
+    ISSUE,
+    KIND,
+    MEMBERS,
+    TITLE,
+)
+
+logger = logging.getLogger(__name__)
+
+HISTORY_DB = "history"
+
+ARTICLES_ADDED = "articles_added"
+ARTICLES_REMOVED = "articles_removed"
+DELETED = "deleted"
+
+# How many entries one read answers with at most.
+READ_LIMIT = 500
+_ID_TIME = "%Y%m%dT%H%M%S%fZ"
+
+
+def _moment(at: Any) -> datetime:
+    """``at`` as a time in UTC; now when it is not a time."""
+    if isinstance(at, str):
+        try:
+            at = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        except ValueError:
+            at = None
+    if not isinstance(at, datetime):
+        return datetime.now(timezone.utc)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return at.astimezone(timezone.utc)
+
+
+def time_key(at: Any) -> str:
+    """Where a time falls among the ids of the entries."""
+    return _moment(at).strftime(_ID_TIME)
+
+
+def issue_ref(issue: Mapping) -> dict:
+    """An Issue, named so that the entry can be read when the Issue is gone."""
+    ref = {
+        "type": ISSUE,
+        "id": issue.get("_id"),
+        KIND: issue.get(KIND),
+        TITLE: issue.get(TITLE),
+    }
+    if issue.get("origin"):
+        ref["origin"] = issue["origin"]
+    return ref
+
+
+def _known_articles(issue: Mapping) -> dict:
+    """What an automatic Event knows of its articles, by link."""
+    event = issue.get("event")
+    articles = event.get("articles") if isinstance(event, Mapping) else None
+    return {
+        a["link"]: a
+        for a in articles or []
+        if isinstance(a, Mapping) and isinstance(a.get("link"), str)
+    }
+
+
+def _member_ids(issue: Optional[Mapping], member_type: str) -> list:
+    members = issue.get(MEMBERS) if isinstance(issue, Mapping) else None
+    if not isinstance(members, list):
+        return []
+    ids = []
+    for member in members:
+        if isinstance(member, Mapping) and member.get("type") == member_type:
+            if member.get("id") is not None and member.get("id") not in ids:
+                ids.append(member.get("id"))
+    return ids
+
+
+def article_refs(links: Iterable, *issues: Optional[Mapping]) -> list:
+    """The articles at ``links``, with what any of ``issues`` knows of them."""
+    known: dict = {}
+    for issue in issues:
+        if isinstance(issue, Mapping):
+            known.update(_known_articles(issue))
+    refs = []
+    for link in links:
+        ref = {"type": ARTICLE, "id": link}
+        about = known.get(link, {})
+        for name in ("title", "publisher", "published"):
+            if about.get(name):
+                ref[name] = about[name]
+        refs.append(ref)
+    return refs
+
+
+def record(
+    what: str,
+    subject: Mapping,
+    at: Any = None,
+    refs: Iterable[Mapping] = (),
+    **detail: Any,
+) -> bool:
+    """Add one entry to the History; False when it could not be written.
+
+    Never raises: the caller has already done what the entry tells.
+    """
+    moment = _moment(at)
+    doc = {
+        **detail,
+        "_id": f"{time_key(moment)}-{uuid.uuid4().hex[:12]}",
+        "type": "history",
+        "at": moment.isoformat(),
+        "what": what,
+        "subject": dict(subject),
+    }
+    refs = [dict(ref) for ref in refs]
+    if refs:
+        doc["refs"] = refs
+    try:
+        if create_couchdb_doc(HISTORY_DB, doc):
+            return True
+        logger.warning("History: entry %s was refused", doc["_id"])
+    except Exception as exc:  # the helper aborts on a failed request
+        logger.warning("History: %s of %s not recorded: %s", what, doc["subject"], exc)
+    return False
+
+
+def _entries(issue: Optional[Mapping]) -> list:
+    held = issue.get(HISTORY) if isinstance(issue, Mapping) else None
+    return [e for e in held if isinstance(e, Mapping)] if isinstance(held, list) else []
+
+
+def _entry_refs(entry: Mapping, after: Mapping) -> list:
+    """What an entry of an Issue's own history refers to."""
+    what = entry.get("what")
+    if what == HISTORY_CREATED:
+        issues = [{"type": ISSUE, "id": i} for i in _member_ids(after, ISSUE)]
+        return article_refs(_member_ids(after, ARTICLE), after) + issues
+    for name, key in (
+        (HISTORY_MERGED, "from"),
+        (HISTORY_MERGED_INTO, "into"),
+        (HISTORY_ISSUE_ADDED, "issue"),
+        (HISTORY_ISSUE_REMOVED, "issue"),
+    ):
+        if what == name and entry.get(key):
+            return [{"type": ISSUE, "id": entry[key]}]
+    return []
+
+
+def record_issue_write(before: Optional[Mapping], after: Mapping) -> int:
+    """Record what a write to an Issue did; the number of entries added.
+
+    ``before`` is the Issue as it was read, None for a new one; ``after``
+    as it was written. Each new entry of the Issue's own ``history`` becomes
+    an entry here, and so do the articles that joined or left its members,
+    which the Issue's own history leaves out.
+    """
+    subject = issue_ref(after)
+    seen = _entries(before)
+    written = 0
+    for entry in _entries(after):
+        if entry in seen:
+            continue
+        detail = {k: v for k, v in entry.items() if k not in ("at", "what")}
+        written += record(
+            str(entry.get("what")),
+            subject,
+            entry.get("at"),
+            _entry_refs(entry, after),
+            **detail,
+        )
+    if before is None:
+        return written  # the articles of a new Issue are named with "created"
+    held, now_held = _member_ids(before, ARTICLE), _member_ids(after, ARTICLE)
+    added = [link for link in now_held if link not in held]
+    removed = [link for link in held if link not in now_held]
+    if added:
+        written += record(ARTICLES_ADDED, subject, refs=article_refs(added, after))
+    if removed:
+        written += record(ARTICLES_REMOVED, subject, refs=article_refs(removed, before))
+    return written
+
+
+def record_issue_deleted(issue: Mapping, reason: str) -> bool:
+    """Record that an Issue is gone, with what it held when it went."""
+    issues = [{"type": ISSUE, "id": i} for i in _member_ids(issue, ISSUE)]
+    return record(
+        DELETED,
+        issue_ref(issue),
+        refs=article_refs(_member_ids(issue, ARTICLE), issue) + issues,
+        reason=reason,
+    )
+
+
+def read(
+    since: Any = None,
+    until: Any = None,
+    limit: int = 100,
+    newest_first: bool = True,
+) -> list:
+    """The entries between two times, in the order of time.
+
+    Raises the ``requests`` exception when the database cannot be read: an
+    empty answer would say that nothing happened.
+    """
+    span: dict = {}
+    if since is not None:
+        span["$gte"] = time_key(since)
+    if until is not None:
+        # Every id of that moment: the id goes on after the time.
+        span["$lte"] = time_key(until) + "\ufff0"
+    return query_couchdb(
+        HISTORY_DB,
+        # Every entry when no time is given: an id is above null.
+        selector={"_id": span or {"$gt": None}},
+        limit=max(1, min(int(limit), READ_LIMIT)),
+        sort=[{"_id": "desc" if newest_first else "asc"}],
+        raise_on_error=True,
+    )

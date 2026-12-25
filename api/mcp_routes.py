@@ -5,6 +5,7 @@ import json
 from api.auth import verify_request_auth
 from api.db import create_couchdb_doc, fetch_from_couchdb, query_couchdb
 from api.db_constants import MONGO_GT, MONGO_GTE, without_automatic_events
+from api import history
 from api.enrichment import enrich_issues_with_constituents
 from api.extensions import limiter
 from api.issue_fields import (
@@ -190,6 +191,7 @@ def _store_once(doc: dict) -> tuple[str, int]:
     equal requests at once get 201 and 200, not a 500.
     """
     if create_couchdb_doc("issues", doc):
+        history.record_issue_write(None, doc)
         return doc["_id"], 201
     return doc["_id"], 200
 

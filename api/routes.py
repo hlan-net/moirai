@@ -68,6 +68,7 @@ from api.article_ops import (
     build_article_selector,
     paginate_results,
 )
+from api import history
 from api.issue_fields import (
     ARTICLE,
     CREATED_AT,
@@ -872,6 +873,7 @@ def create_issue():
     stored = store_to_couchdb("issues", issue_doc)
     if not stored or not stored.get("id"):
         abort(500, description="Failed to create issue")
+    history.record_issue_write(None, {**issue_doc, "_id": stored["id"]})
 
     return jsonify({"issue_id": stored["id"], "title": validated.title}), 201
 
@@ -944,6 +946,7 @@ def delete_issue(issue_id):
     if not issue:
         abort(404)
     if delete_from_couchdb("issues", issue_id, issue["_rev"]):
+        history.record_issue_deleted(issue, "deleted")
         return jsonify({"status": "deleted"})
     abort(500)
 
@@ -963,9 +966,11 @@ def remove_issue_member(issue_id):
     if not isinstance(members, list):
         abort(500, description="Failed to update issue")
     kept = [m for m in members if (m or {}).get("id") != member_id]
+    before = dict(issue)
     issue.update(recorded_change(issue, {MEMBERS: kept}))
     if not update_couchdb_doc("issues", issue_id, issue):
         abort(500, description="Failed to update issue")
+    history.record_issue_write(before, issue)
     return jsonify(issue)
 
 
@@ -985,7 +990,9 @@ def patch_issue(issue_id):
     if not updates:
         return jsonify(issue)
 
-    if update_couchdb_doc_safe("issues", issue_id, recorded_change(issue, updates)):
+    written = recorded_change(issue, updates)
+    if update_couchdb_doc_safe("issues", issue_id, written):
+        history.record_issue_write(issue, {**issue, **written})
         updated = fetch_from_couchdb("issues", issue_id)
         return jsonify(updated)
     abort(500, description="Failed to update issue")
@@ -1544,6 +1551,42 @@ def get_recent_articles_endpoint():
         r.pop("_sort_date", None)
 
     return jsonify({"total": len(results), "hours": hours, "results": results[:limit]})
+
+
+def _history_time(name: str) -> datetime | None:
+    """A time of the query string, None when it is not given; 400 when unreadable."""
+    raw = request.args.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        # A "+" of an offset arrives as a space when it was not encoded.
+        return datetime.fromisoformat(raw.replace(" ", "+").replace("Z", "+00:00"))
+    except ValueError:
+        abort(400, description=f"'{name}' is not a time in ISO 8601.")
+
+
+@api_blueprint.route("/history", methods=["GET"])
+@jwt_required
+@limiter.limit("30 per minute")
+def read_history():
+    """The History (#532): what happened to the Issues, newest first.
+
+    ``since`` and ``until`` are ISO 8601 times, ``limit`` at most
+    ``history.READ_LIMIT``, ``order=asc`` gives the oldest first.
+    """
+    try:
+        limit = int(request.args.get("limit", 100))
+    except ValueError:
+        abort(400, description=ERROR_LIMIT_INTEGER)
+    since, until = _history_time("since"), _history_time("until")
+    newest_first = request.args.get("order", "desc").lower() != "asc"
+    try:
+        entries = history.read(since, until, limit, newest_first)
+    except requests.exceptions.RequestException:
+        abort(503, description="The history could not be read.")
+    for entry in entries:
+        entry.pop("_rev", None)
+    return jsonify({"entries": entries})
 
 
 @api_blueprint.route("/issues/search", methods=["GET"])

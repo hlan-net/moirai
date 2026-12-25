@@ -360,6 +360,8 @@ def init_db():
         # Was made only by the MCP server's start-up; the members view below
         # and the event group worker (#378) need it wherever start-up runs.
         "issues",
+        # The History (#532), written wherever an Issue is written.
+        "history",
     ]
     for db in allowed_dbs:
         ensure_db(db)

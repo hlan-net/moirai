@@ -47,6 +47,7 @@ from typing import Callable, Iterable, Mapping, Optional, Protocol
 
 import bleach
 
+from api import history
 from api.db import (
     delete_from_couchdb,
     fetch_from_couchdb,
@@ -590,6 +591,7 @@ class CouchIssues:
     def create(self, doc: dict) -> bool:
         try:
             store_to_couchdb("issues", doc)
+            history.record_issue_write(None, doc)
             return True
         except Exception as exc:  # the helper aborts on any refusal, 409 included
             logger.info("Event Issue %s was not stored: %s", doc.get("_id"), exc)
@@ -611,7 +613,9 @@ class CouchIssues:
                 updates = change(dict(latest))
                 if updates is None:
                     return False
-                if update_couchdb_doc("issues", issue_id, {**latest, **updates}):
+                written = {**latest, **updates}
+                if update_couchdb_doc("issues", issue_id, written):
+                    history.record_issue_write(latest, written)
                     return True
         except Exception as exc:
             logger.warning("Event Issue %s was not updated: %s", issue_id, exc)
