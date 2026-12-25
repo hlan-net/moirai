@@ -607,3 +607,42 @@ def test_the_route_passes_the_wish_for_the_feasts_on() -> None:
         _view(routes.read_history)()
 
     assert "recurring" not in mock_query.call_args.kwargs["selector"]
+
+
+# --- notes of the review (#533) ---------------------------------------------------------
+
+
+def test_an_article_that_leaves_is_recorded_though_it_takes_the_issue_under_the_measure(
+    history_entries,
+) -> None:
+    before = _event()
+    after = _event(members=before["members"][:1])
+    after["event"] = {**before["event"], "languages": ["fi"]}
+    after["event"]["articles"] = before["event"]["articles"][:1]
+    assert history.belongs(before) and not history.belongs(after)
+
+    history.record_issue_write(before, after)
+
+    assert _whats(history_entries) == ["articles_removed"]
+
+
+def test_a_deletion_carries_what_the_caller_adds(history_entries) -> None:
+    history.record_issue_deleted(_event(), "merged", into="event-2")
+
+    assert history_entries[0]["reason"] == "merged"
+    assert history_entries[0]["into"] == "event-2"
+
+
+def test_the_route_reads_a_time_with_a_space_between_date_and_time() -> None:
+    from api import routes
+    from main import app
+
+    with (
+        app.test_request_context("/api/history?since=2026-12-01 00:00:00"),
+        patch.object(history, "query_couchdb", return_value=[]) as mock_query,
+    ):
+        _view(routes.read_history)()
+
+    assert mock_query.call_args.kwargs["selector"]["_id"] == {
+        "$gte": "20261201T000000000000Z"
+    }

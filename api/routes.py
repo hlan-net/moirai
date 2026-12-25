@@ -1555,11 +1555,15 @@ def _history_time(name: str) -> datetime | None:
     raw = request.args.get(name, "").strip()
     if not raw:
         return None
-    try:
-        # A "+" of an offset arrives as a space when it was not encoded.
-        return datetime.fromisoformat(raw.replace(" ", "+").replace("Z", "+00:00"))
-    except ValueError:
-        return abort(400, description=f"'{name}' is not a time in ISO 8601.")
+    raw = raw.replace("Z", "+00:00")
+    # A "+" of an offset arrives as a space when it was not encoded; a space
+    # between the date and the time is read as it is.
+    for text in (raw.replace(" ", "+"), raw):
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            continue
+    return abort(400, description=f"'{name}' is not a time in ISO 8601.")
 
 
 @api_blueprint.route("/history", methods=["GET"])

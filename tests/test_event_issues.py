@@ -924,3 +924,21 @@ def test_an_issue_a_person_took_over_records_where_it_went() -> None:
         "into": issue_id("a"),
     }
     assert db.docs[issue_id("a")]["history"][-1]["from"] == issue_id("c")
+
+
+def test_the_issue_that_goes_in_a_merge_is_told_under_its_own_id(
+    history_entries,
+) -> None:
+    db = FakeDb()
+    window = _two_issues(db)
+    db.docs[issue_id("a")]["created_at"] = (NOW - timedelta(hours=2)).isoformat()
+    # Reported in two languages, so it is part of the History.
+    db.docs[issue_id("c")]["event"]["languages"] = ["da", "fi"]
+
+    _merged(db, window, [_article("e", "dr.dk", 1, BRIDGE)])
+
+    (gone,) = [e for e in history_entries if e["what"] == "deleted"]
+    assert gone["subject"]["id"] == issue_id("c")
+    assert gone["reason"] == "merged"
+    assert gone["into"] == issue_id("a")
+    assert gone["by"] == {"source": "event_grouping"}

@@ -389,7 +389,9 @@ def record_issue_write(
     write; ``known`` are other Issues the caller has read, to name those the
     entries refer to without reading them again.
     """
-    if not belongs(after):
+    # An Issue that was part of the History stays told when a member that
+    # leaves takes it under the measure: what left is recorded too.
+    if not belongs(after) and (before is None or not belongs(before)):
         return 0
     late: dict = _recurring_detail(after)
     if before is not None and not belongs(before):
@@ -441,15 +443,16 @@ def record_issue_write(
 
 
 def record_issue_deleted(
-    issue: Mapping, reason: str, by: Optional[Mapping] = None
+    issue: Mapping, reason: str, by: Optional[Mapping] = None, **more: Any
 ) -> bool:
     """Record that an Issue is gone, with what it held when it went.
 
-    Nothing for an Issue that never was part of the History.
+    ``more`` goes on the entry as it is (``into`` of a merge). Nothing for
+    an Issue that never was part of the History.
     """
     if not belongs(issue):
         return False
-    detail: dict = {"reason": reason, **_recurring_detail(issue)}
+    detail: dict = {**more, "reason": reason, **_recurring_detail(issue)}
     event = issue.get("event")
     if isinstance(event, Mapping):
         kept = {name: event[name] for name in EVENT_KEPT if event.get(name)}

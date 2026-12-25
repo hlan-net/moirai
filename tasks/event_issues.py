@@ -540,6 +540,10 @@ def _retire(
     """
     if is_untouched(issue):
         done = db.delete(dict(issue))
+        if done:
+            # Under its own id too: the Issue that stays records the merge,
+            # but a reader who follows this one would find it end unsaid.
+            history.record_issue_deleted(issue, "merged", BY, into=into)
     else:
 
         def mark(latest: dict) -> Optional[dict]:
