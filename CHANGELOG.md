@@ -54,6 +54,17 @@ The first step towards following Events, Trends and Epics and tracing them after
 - Both are additions to the stored Issue: no field is renamed, and an Issue stored before this is read as before and gets its history with its next change. A history does not make an automatic Event somebody's own.
 - Not in this change: nothing in the UI shows the history or lists archived Events yet; they are read with `GET /api/issues/<id>` and the Issue tools (`include_automatic`).
 
+### Leftovers removed after a review of the whole code (2026-12-24)
+Found by reading the code against what Moirai is now: a reader with one shared space. Nothing a caller or a reader sees changes.
+
+- **The feed list files go.** `feeds/*.txt`, the Helm ConfigMap `<release>-feed-lists` and its mount at `/app/feeds` in the API pod (and in `docker-compose.yml`) come from the time feeds were read from files; nothing has read them since feeds are kept in CouchDB and managed in Settings.
+- **`api/db_indexes.py` goes**, with its test. It was a second way to create the CouchDB indexes, run by nothing; start-up (`tasks/init.py`) creates them. Run by hand it made the same indexes again under other names (`idx_published` beside `published-index`).
+- **Dead code:** `mcp_service/config.py` and `mcp_service/tools/constants.py` (imported by nothing), the `delay_ignored` argument of `FetchFeedTask`, two unused attributes of the agent orchestrator.
+- **Comments** that recorded a thought of the moment instead of the code are rewritten or removed (`api/auth.py`, `api/routes.py`, `api/article_ops.py`, `LoginForm.vue`), and the developer guide no longer names a function that does not exist (`init_dbs`; it is `python init_db.py`).
+
+**Upgrade notes**
+- Nothing to do. The upgrade deletes the ConfigMap `<release>-feed-lists`. A database on which `api/db_indexes.py` was once run by hand keeps its `idx_*` indexes; they are duplicates and can be deleted in Fauxton.
+
 ### Settings: the page takes the Stream page's look
 The Settings page was boxes inside boxes with centred headings, its sections ran past the right edge on a phone, and the headings that open a section were drawn as filled purple bars (a scoped `button` rule that outweighed `.plain-button`). It is now built as the Stream page is: a left-aligned heading, a row of plain tabs and rows parted by a thin line.
 

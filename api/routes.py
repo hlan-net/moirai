@@ -264,11 +264,6 @@ def health_check():
     return jsonify({"status": "healthy"})
 
 
-# Removed before_request_auth as we use explicit decorators now
-# But we need to handle OPTIONS requests generally or via CORS ext
-# api_blueprint.before_request ... (Skipping, existing logic was mainly for Basic Auth)
-
-
 # --- Feeds ---
 @api_blueprint.route("/feeds", methods=["POST"])
 @admin_required
@@ -1186,10 +1181,7 @@ def update_config():
     if validated.iteration_interval is not None:
         new_doc["iteration_interval"] = validated.iteration_interval
 
-    # Handle extra fields that might not be in ConfigUpdateRequest strict model yet
-    # We can allow dynamic fields for now or update the model.
-    # Let's assume request.json has them if passed.
-
+    # Taken when the key is sent at all, so that an empty value clears it.
     if "github_client_id" in body:
         new_doc["github_client_id"] = body["github_client_id"]
 

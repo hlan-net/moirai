@@ -28,18 +28,12 @@ const handleAuth = async () => {
     if (isLogin.value) {
       const success = await authStore.login(email.value, password.value)
       if (success) {
+        // The parent decides what follows a sign-in.
         emit('success')
-        // Only redirect if we are not handling success in parent (e.g. modal)
-        // But here we just emit success. The parent decides what to do?
-        // Actually, for the standalone page, we want redirect. For modal, we want close.
-        // Let's let the parent handle the success.
       } else {
         errorMessage.value = 'Invalid email or password'
       }
     } else {
-      // Register (We need to add a register action to store or call API directly)
-      // For now, assuming store has register or we call axios directly
-      // Let's implement basic register call here for MVP
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

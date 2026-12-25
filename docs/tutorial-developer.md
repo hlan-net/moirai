@@ -66,7 +66,7 @@ source .env.local
 
 ### Step 5: Initialize Databases
 ```bash
-python -c "from api.db import init_dbs; init_dbs()"
+python init_db.py
 ```
 
 ### Step 6: Start Development Servers (3 Terminal Windows)
