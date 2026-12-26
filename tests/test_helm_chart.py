@@ -46,6 +46,18 @@ def _workloads_with(docs: list[dict], variable: str) -> dict[str, str]:
     return found
 
 
+def test_the_event_archive_reaches_every_workload_that_cleans_up() -> None:
+    # The API, the worker and the scheduler call tasks.init.run, which starts
+    # the cleanup. Zero is a value of its own (no archive), not "unset".
+    assert _workloads_with(_render(), "EVENT_ARCHIVE_DAYS") == {
+        "moirai-api": "365",
+        "moirai-worker": "365",
+        "moirai-scheduler": "365",
+    }
+    docs = _render("--set", "api.eventArchiveDays=0")
+    assert set(_workloads_with(docs, "EVENT_ARCHIVE_DAYS").values()) == {"0"}
+
+
 def test_article_expiration_reaches_every_workload_that_ingests_or_cleans_up() -> None:
     # The API, the worker and the scheduler call tasks.init.run, which starts
     # the cleanup; the MCP server builds an ArticleProcessor in read_feed.

@@ -35,7 +35,6 @@ class FetchFeedTask(threading.Thread):
         feed_id: str,
         url: str,
         original_url: str,
-        delay_ignored: int = 0,
         etag: str | None = None,
         last_modified: str | None = None,
         manual: bool = False,

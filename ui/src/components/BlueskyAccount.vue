@@ -71,17 +71,13 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="settings-section bluesky-account" data-testid="bluesky-account">
-    <h2>Bluesky</h2>
-    <p class="section-desc">
-      The account that shared Issues and articles are posted under. It is set in the deployment's
-      Secret, not here.
-    </p>
+  <section class="settings-group bluesky-account" data-testid="bluesky-account">
+    <h2 class="settings-group-title">Bluesky</h2>
 
-    <div v-if="loading" class="state">Loading...</div>
-    <div v-else-if="loadError" class="state error">{{ loadError }}</div>
+    <div v-if="loading" class="settings-state">Loading...</div>
+    <div v-else-if="loadError" class="settings-state settings-error">{{ loadError }}</div>
 
-    <p v-else-if="!handle" class="state" data-testid="bluesky-off">
+    <p v-else-if="!handle" class="settings-desc" data-testid="bluesky-off">
       Sharing to Bluesky is off. To turn it on, set <code>BLUESKY_HANDLE</code> and
       <code>BLUESKY_APP_PASSWORD</code> (an app password, not the account's password): in Helm, a
       Secret with those keys named in <code>bluesky.existingSecret</code>; with Docker Compose, the
@@ -89,12 +85,17 @@ onMounted(() => {
     </p>
 
     <template v-else>
-      <p class="handle-line">
-        Posts go out as <strong data-testid="bluesky-handle">@{{ handle }}</strong>
-      </p>
-      <div class="button-group">
+      <div class="settings-row inline">
+        <span class="settings-label">
+          <span data-testid="bluesky-handle">@{{ handle }}</span>
+          <small>
+            Shared Issues and articles are posted under this account. It is set in the deployment's
+            Secret, not here.
+          </small>
+        </span>
         <button
-          class="secondary"
+          type="button"
+          class="settings-btn"
           :disabled="testState === 'testing'"
           :aria-busy="testState === 'testing'"
           @click="testSignIn"
@@ -127,81 +128,39 @@ onMounted(() => {
           </div>
           <span class="notice">Signed in</span>
         </div>
-        <p v-else-if="testState === 'failure'" class="error" data-testid="bluesky-test-error">
+        <p
+          v-else-if="testState === 'failure'"
+          class="settings-error"
+          data-testid="bluesky-test-error"
+        >
           {{ testError }}
         </p>
       </div>
     </template>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.settings-section {
-  text-align: left;
-  background: var(--card-bg);
-  color: var(--text-color);
-  padding: 20px;
-  margin-bottom: 20px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-}
-h2 {
-  margin-top: 0;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 10px;
-}
-.section-desc,
 .meta {
   opacity: 0.75;
   font-size: 0.9rem;
 }
-.state {
-  padding: 8px 0;
-  opacity: 0.8;
-}
-.error {
-  color: #e5534b;
-}
 .notice {
-  color: var(--primary-color);
+  color: var(--accent-text);
   font-size: 0.9rem;
 }
-.handle-line {
-  margin: 8px 0 12px;
-}
-button {
-  background: var(--primary-color);
-  color: white;
-  border: none;
-  padding: 10px 20px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-button:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button.secondary {
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-}
-.button-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-color) 10%, transparent);
+  font-size: 0.85em;
 }
 .account-card {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 12px;
-  padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-color);
 }
 .avatar {
   width: 48px;

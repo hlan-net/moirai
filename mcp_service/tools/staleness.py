@@ -1,4 +1,5 @@
 from mcp_service.core import mcp
+from api import history
 from api.db import (
     fetch_from_couchdb,
     update_couchdb_doc,
@@ -6,6 +7,8 @@ from api.db import (
     delete_from_couchdb,
 )
 from typing import Literal
+
+from ..caller import current_caller
 
 from ..responses import (
     success,
@@ -16,6 +19,12 @@ from ..responses import (
 
 # Database names
 ISSUES_DB = "issues"
+
+
+def _by() -> dict:
+    """Who the History says made a tool call: the caller, if there is one."""
+    caller = current_caller() or {}
+    return {"source": "mcp", "user": caller.get("sub")}
 
 
 @mcp.tool(
@@ -91,6 +100,7 @@ def delete_stale_entities(entity_type: Literal["event", "trend", "issue"]) -> di
         try:
             ok = delete_from_couchdb(db_name, entity["_id"], entity["_rev"])
             if ok:
+                history.record_issue_deleted(entity, "stale", _by())
                 deleted_count += 1
             else:
                 errors.append(

@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_ARTICLE_EXPIRATION_DAYS = 30
 # Both readers build a timedelta from the value; a larger one overflows.
 MAX_ARTICLE_EXPIRATION_DAYS = datetime.timedelta.max.days
+# How long an automatic Event stays after its last article (#532).
+DEFAULT_EVENT_ARCHIVE_DAYS = 365
 
 
 def get_couchdb_uri():
@@ -71,4 +73,30 @@ def get_article_expiration_days() -> int:
             DEFAULT_ARTICLE_EXPIRATION_DAYS,
         )
         return DEFAULT_ARTICLE_EXPIRATION_DAYS
+    return days
+
+
+def get_event_archive_days() -> int:
+    """Return how many days an automatic Event is kept, from EVENT_ARCHIVE_DAYS.
+
+    Counted from the Event's last article. The articles themselves go at
+    ARTICLE_EXPIRATION_DAYS; a value no larger than that (0 included) means
+    the Event goes with them. A value that is not a whole number from 0 to
+    MAX_ARTICLE_EXPIRATION_DAYS falls back to the default.
+    """
+    raw = os.environ.get("EVENT_ARCHIVE_DAYS")
+    if raw is None:
+        return DEFAULT_EVENT_ARCHIVE_DAYS
+    try:
+        days = int(raw)
+    except ValueError:
+        days = -1
+    if not 0 <= days <= MAX_ARTICLE_EXPIRATION_DAYS:
+        logger.warning(
+            "EVENT_ARCHIVE_DAYS=%r is not a whole number from 0 to %s; using %s",
+            raw,
+            MAX_ARTICLE_EXPIRATION_DAYS,
+            DEFAULT_EVENT_ARCHIVE_DAYS,
+        )
+        return DEFAULT_EVENT_ARCHIVE_DAYS
     return days

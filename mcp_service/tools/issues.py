@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
 from typing import Optional
 
+from ..caller import current_caller
 from ..core import mcp
 from ..db import store_doc, db_request, get_doc, update_doc, delete_doc
+from api import history
 from api.db_constants import without_automatic_events
 from api.issue_fields import (
     CLOSED_AT,
@@ -17,6 +19,7 @@ from api.issue_fields import (
     STATUS_CLOSED,
     TITLE,
     new_issue,
+    recorded_change,
 )
 from ..responses import (
     success,
@@ -71,6 +74,12 @@ def _conflict_or_error(msg: str, what: str) -> dict:
     return internal_error(message=f"Error {what} issue: {msg}").to_dict()
 
 
+def _by() -> dict:
+    """Who the History says made a tool call: the caller, if there is one."""
+    caller = current_caller() or {}
+    return {"source": "mcp", "user": caller.get("sub")}
+
+
 # --- Internal Logic (No Auth Decorators) ---
 
 
@@ -93,6 +102,9 @@ def _create_issue_internal(
 
     try:
         doc_id = store_doc("issues", issue_doc)
+        # store_doc answers with a sentence instead when the id was taken.
+        if doc_id == issue_doc.get("_id"):
+            history.record_issue_write(None, issue_doc, _by())
         return success(
             data={
                 "issue_id": doc_id,
@@ -153,9 +165,11 @@ def _update_issue_internal(
             "No updates specified - provide kind, description, or add_members"
         ).to_dict()
 
-    ok, msg = update_doc("issues", issue_id, updates)
+    written = recorded_change(existing, updates)
+    ok, msg = update_doc("issues", issue_id, written)
     if not ok:
         return _conflict_or_error(msg, "updating")
+    history.record_issue_write(existing, {**existing, **written}, _by())
     return success(
         data={
             "issue_id": issue_id,
@@ -185,11 +199,11 @@ def _close_issue_internal(issue_id: str) -> dict:
         ).to_dict()
 
     closed_at = datetime.now(timezone.utc).isoformat()
-    ok, msg = update_doc(
-        "issues", issue_id, {"status": STATUS_CLOSED, CLOSED_AT: closed_at}
-    )
+    written = recorded_change(existing, {"status": STATUS_CLOSED, CLOSED_AT: closed_at})
+    ok, msg = update_doc("issues", issue_id, written)
     if not ok:
         return _conflict_or_error(msg, "closing")
+    history.record_issue_write(existing, {**existing, **written}, _by())
 
     created_at = existing.get(CREATED_AT)
     lifespan_days = None
@@ -293,6 +307,7 @@ def _delete_issue_internal(issue_id: str) -> dict:
 
     ok, msg = delete_doc("issues", issue_id)
     if ok:
+        history.record_issue_deleted(existing, "deleted", _by())
         return success(
             data={"issue_id": issue_id},
             message=f"Issue {issue_id} deleted successfully.",

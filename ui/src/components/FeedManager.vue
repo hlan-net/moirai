@@ -561,8 +561,8 @@ const bulkImportFeeds = async () => {
 
 <template>
   <div class="feed-manager">
-    <div class="column-header">
-      <h2>
+    <div class="feeds-header">
+      <h2 class="settings-group-title">
         Feeds ({{ filteredFeeds.length
         }}<span v-if="filteredFeeds.length !== feeds.length">&nbsp;/ {{ feeds.length }}</span
         >)
@@ -609,23 +609,25 @@ const bulkImportFeeds = async () => {
     </div>
 
     <!-- Search Input -->
-    <div class="search-container">
-      <input
-        v-model="searchQuery"
-        type="text"
-        placeholder="Search feeds by title, URL, or category..."
-        aria-label="Search feeds"
-        class="search-input"
-      />
-      <button
-        v-if="searchQuery"
-        @click="searchQuery = ''"
-        class="clear-search-btn"
-        title="Clear search"
-      >
-        ×
-      </button>
-      <select v-model="sortMode" class="sort-select" aria-label="Sort feeds">
+    <div class="feeds-toolbar">
+      <div class="search-container">
+        <input
+          v-model="searchQuery"
+          type="text"
+          placeholder="Search feeds by title, URL, or category..."
+          aria-label="Search feeds"
+          class="search-input"
+        />
+        <button
+          v-if="searchQuery"
+          @click="searchQuery = ''"
+          class="clear-search-btn"
+          title="Clear search"
+        >
+          ×
+        </button>
+      </div>
+      <select v-model="sortMode" class="settings-field sort-select" aria-label="Sort feeds">
         <option value="default">As added</option>
         <option value="last-article">Last article, oldest first</option>
       </select>
@@ -664,13 +666,14 @@ const bulkImportFeeds = async () => {
         <div v-if="renamingFeedId === feed._id && isAdmin" class="feed-info">
           <input
             v-model="newFeedTitle"
+            class="settings-field"
             aria-label="Feed title"
             @keyup.enter="renameFeed(feed)"
             @keyup.esc="cancelRename"
           />
           <div class="rename-actions">
-            <button @click="renameFeed(feed)">Save</button>
-            <button @click="cancelRename">Cancel</button>
+            <button class="settings-btn primary" @click="renameFeed(feed)">Save</button>
+            <button class="settings-btn" @click="cancelRename">Cancel</button>
           </div>
         </div>
         <div v-else class="feed-info">
@@ -696,39 +699,26 @@ const bulkImportFeeds = async () => {
             <span class="feed-name" :title="feed.url">
               {{ feed.title || getHostname(feed.url) }}
             </span>
-            <a
-              :href="feed.url"
-              target="_blank"
-              class="feed-link-icon"
-              :title="`Open ${feed.url}`"
-              @click.stop
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                <path
-                  d="M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z"
-                />
-              </svg>
-            </a>
           </div>
-          <select
-            v-if="isAdmin"
-            class="section-select"
-            :value="feed.category || 'general'"
-            :title="`Stream section for ${feed.title || getHostname(feed.url)}`"
-            :aria-label="`Stream section for ${feed.title || getHostname(feed.url)}`"
-            @click.stop
-            @change="updateFeedCategory(feed, $event.target as HTMLSelectElement)"
-          >
-            <option
-              v-for="option in sectionOptions(feed)"
-              :key="option.value"
-              :value="option.value"
-            >
-              {{ option.label }}
-            </option>
-          </select>
-          <span v-else-if="feed.category" class="category-tag">{{ feed.category }}</span>
           <div class="feed-health">
+            <select
+              v-if="isAdmin"
+              class="section-select"
+              :value="feed.category || 'general'"
+              :title="`Stream section for ${feed.title || getHostname(feed.url)}`"
+              :aria-label="`Stream section for ${feed.title || getHostname(feed.url)}`"
+              @click.stop
+              @change="updateFeedCategory(feed, $event.target as HTMLSelectElement)"
+            >
+              <option
+                v-for="option in sectionOptions(feed)"
+                :key="option.value"
+                :value="option.value"
+              >
+                {{ option.label }}
+              </option>
+            </select>
+            <span v-else-if="feed.category" class="category-tag">{{ feed.category }}</span>
             <span :title="feed.last_article_at ?? undefined"
               >Last article {{ ago(feed.last_article_at) }}</span
             >
@@ -889,9 +879,19 @@ const bulkImportFeeds = async () => {
 .feed-manager {
   display: flex;
   flex-direction: column;
+  margin-top: 24px;
+  text-align: left;
 }
 
-h2 {
+.feeds-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.feeds-header h2 {
   margin: 0;
 }
 
@@ -901,83 +901,74 @@ h2 {
   gap: 8px;
 }
 
+.action-btn {
+  box-shadow: none;
+}
+
+.feeds-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.search-container {
+  flex: 1 1 200px;
+  margin: 0;
+}
+
+.sort-select {
+  flex: 0 1 220px;
+}
+
 .feed-list {
   list-style-type: none;
   padding: 0;
   margin: 0;
-  overflow-y: auto;
-  max-height: 60vh;
 }
 
 .no-results {
-  padding: 12px;
+  padding: 12px 0;
   color: var(--text-color);
   opacity: 0.8;
   font-style: italic;
 }
 
 .feed-item {
-  margin: 10px 0;
-  padding: 8px;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border-color);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  transition:
-    background-color 0.2s,
-    border-left 0.2s;
-  border-left: 3px solid transparent;
-}
-
-.feed-item:hover {
-  background-color: #3a3a3a;
+  gap: 8px;
 }
 
 .feed-item.selected-feed {
-  background-color: #2d5a8f;
-  border-left: 3px solid #4a7eb7;
-}
-
-.feed-item.selected-feed:hover {
-  background-color: #3a6ba5;
+  background-color: color-mix(in srgb, var(--primary-color) 18%, transparent);
 }
 
 .feed-info {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  overflow: hidden;
+  flex: 1;
+  min-width: 0;
 }
 .feed-name-container {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1;
+  min-width: 0;
 }
 
 .feed-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #42b983;
-}
-
-.feed-link-icon {
-  color: #888;
-  display: inline-flex;
-  align-items: center;
-  opacity: 0;
-  transition: opacity 0.2s;
-  text-decoration: none;
-}
-
-.feed-name-container:hover .feed-link-icon {
-  opacity: 1;
-}
-
-.feed-link-icon:hover {
-  color: #007bff;
+  font-weight: 500;
 }
 
 .feed-favicon {
@@ -994,57 +985,44 @@ h2 {
   line-height: 16px;
   text-align: center;
 }
-.feed-link {
-  color: #42b983;
-  text-decoration: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.feed-link:hover {
-  text-decoration: underline;
-}
 .category-tag {
   font-size: 0.75rem;
-  background: var(--button-bg);
-  color: var(--primary-color);
   border: 1px solid var(--border-color);
-  padding: 2px 6px;
+  padding: 1px 6px;
   border-radius: 4px;
-  align-self: flex-start;
 }
 .section-select {
-  font-size: 0.75rem;
+  font-size: 0.8rem;
   background: var(--input-bg);
   color: var(--input-text);
   border: 1px solid var(--border-color);
   padding: 2px 4px;
   border-radius: 4px;
-  align-self: flex-start;
   cursor: pointer;
 }
 .feed-actions {
   display: flex;
-  gap: 5px;
+  flex: none;
   align-items: center;
 }
-.icon-btn {
+.icon-btn,
+.icon-btn:hover {
   background: transparent;
   border: none;
+  box-shadow: none;
   color: var(--text-color);
-  opacity: 0.7;
+  opacity: 0.6;
   cursor: pointer;
-  padding: 4px;
+  padding: 8px;
   border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s;
 }
-.icon-btn:hover {
-  background: var(--button-bg);
+.icon-btn:hover,
+.icon-btn:focus-visible {
+  background: color-mix(in srgb, var(--text-color) 10%, transparent);
   opacity: 1;
-  color: var(--primary-color);
 }
 .icon-btn.delete:hover {
   color: #cc0000;
@@ -1054,16 +1032,18 @@ h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  font-size: 0.75rem;
-  opacity: 0.8;
+  gap: 4px 6px;
+  font-size: 0.8rem;
+}
+
+.feed-health > span:not(.health-badge) {
+  opacity: 0.75;
 }
 
 .health-badge {
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 0 8px;
+  border-radius: 10px;
   border: 1px solid currentColor;
-  opacity: 1;
 }
 
 .health-badge.silent {
@@ -1072,15 +1052,6 @@ h2 {
 
 .health-badge.broken {
   color: #ff9800;
-}
-
-.sort-select {
-  margin-left: 8px;
-  padding: 6px 8px;
-  background: var(--input-bg);
-  color: var(--input-text);
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
 }
 
 .warning-icon {
@@ -1093,7 +1064,7 @@ h2 {
 
 .rename-actions {
   display: flex;
-  gap: 5px;
+  gap: 8px;
   margin-top: 5px;
 }
 
@@ -1130,11 +1101,12 @@ h2 {
 }
 .modal-header h3 {
   margin: 0;
-  color: #42b983;
 }
-.modal-close {
+.modal-close,
+.modal-close:hover {
   background: none;
   border: none;
+  box-shadow: none;
   font-size: 2rem;
   cursor: pointer;
   color: var(--text-color);
@@ -1199,11 +1171,11 @@ h2 {
   font-size: 1rem;
 }
 .import-btn {
-  background: #42b983;
+  background: var(--primary-color);
   color: white;
 }
 .import-btn:hover:not(:disabled) {
-  background: #359268;
+  background: var(--primary-hover);
 }
 .import-btn:disabled {
   background: #ccc;
@@ -1218,11 +1190,11 @@ h2 {
   background: var(--bg-color);
 }
 .close-btn {
-  background: #42b983;
+  background: var(--primary-color);
   color: white;
 }
 .close-btn:hover {
-  background: #359268;
+  background: var(--primary-hover);
 }
 .import-results {
   background: var(--button-bg);
@@ -1331,19 +1303,21 @@ h2 {
   flex-wrap: wrap;
 }
 
-.bulk-action-btn {
+.bulk-action-btn,
+.bulk-action-btn:hover {
   padding: 4px 12px;
-  background-color: #2c3e50;
-  color: #fff;
-  border: 1px solid #42b983;
-  border-radius: 3px;
+  background-color: transparent;
+  color: var(--text-color);
+  border: 1px solid var(--border-color);
+  box-shadow: none;
+  border-radius: 4px;
   cursor: pointer;
   font-size: 0.85rem;
   transition: background-color 0.2s;
 }
 
 .bulk-action-btn:hover {
-  background-color: #34495e;
+  border-color: var(--accent-text);
 }
 
 .selection-count {

@@ -72,6 +72,7 @@ from api.article_ops import (
     build_article_selector,
     paginate_results,
 )
+from api import history
 from api.issue_fields import (
     ARTICLE,
     CREATED_AT,
@@ -83,6 +84,7 @@ from api.issue_fields import (
     TITLE,
     article_member,
     new_issue,
+    recorded_change,
 )
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
@@ -264,11 +266,6 @@ def add_security_headers(response):
 @limiter.exempt
 def health_check():
     return jsonify({"status": "healthy"})
-
-
-# Removed before_request_auth as we use explicit decorators now
-# But we need to handle OPTIONS requests generally or via CORS ext
-# api_blueprint.before_request ... (Skipping, existing logic was mainly for Basic Auth)
 
 
 # --- Feeds ---
@@ -875,6 +872,7 @@ def create_issue():
     stored = store_to_couchdb("issues", issue_doc)
     if not stored or not stored.get("id"):
         abort(500, description="Failed to create issue")
+    history.record_issue_write(None, {**issue_doc, "_id": stored["id"]}, _history_by())
 
     return jsonify({"issue_id": stored["id"], "title": validated.title}), 201
 
@@ -947,6 +945,7 @@ def delete_issue(issue_id):
     if not issue:
         abort(404)
     if delete_from_couchdb("issues", issue_id, issue["_rev"]):
+        history.record_issue_deleted(issue, "deleted", _history_by())
         return jsonify({"status": "deleted"})
     abort(500)
 
@@ -965,9 +964,12 @@ def remove_issue_member(issue_id):
     members = issue.get(MEMBERS)
     if not isinstance(members, list):
         abort(500, description="Failed to update issue")
-    issue[MEMBERS] = [m for m in members if (m or {}).get("id") != member_id]
+    kept = [m for m in members if (m or {}).get("id") != member_id]
+    before = dict(issue)
+    issue.update(recorded_change(issue, {MEMBERS: kept}))
     if not update_couchdb_doc("issues", issue_id, issue):
         abort(500, description="Failed to update issue")
+    history.record_issue_write(before, issue, _history_by())
     return jsonify(issue)
 
 
@@ -987,7 +989,9 @@ def patch_issue(issue_id):
     if not updates:
         return jsonify(issue)
 
-    if update_couchdb_doc_safe("issues", issue_id, updates):
+    written = recorded_change(issue, updates)
+    if update_couchdb_doc_safe("issues", issue_id, written):
+        history.record_issue_write(issue, {**issue, **written}, _history_by())
         updated = fetch_from_couchdb("issues", issue_id)
         return jsonify(updated)
     abort(500, description="Failed to update issue")
@@ -1266,10 +1270,7 @@ def update_config():
     if validated.iteration_interval is not None:
         new_doc["iteration_interval"] = validated.iteration_interval
 
-    # Handle extra fields that might not be in ConfigUpdateRequest strict model yet
-    # We can allow dynamic fields for now or update the model.
-    # Let's assume request.json has them if passed.
-
+    # Taken when the key is sent at all, so that an empty value clears it.
     if "github_client_id" in body:
         new_doc["github_client_id"] = body["github_client_id"]
 
@@ -1631,6 +1632,58 @@ def get_recent_articles_endpoint():
         r.pop("_sort_date", None)
 
     return jsonify({"total": len(results), "hours": hours, "results": results[:limit]})
+
+
+def _history_by() -> dict:
+    """Who the History says made a request: the signed-in user."""
+    return {"source": "api", "user": getattr(g, "user_id", None)}
+
+
+def _history_time(name: str) -> datetime | None:
+    """A time of the query string, None when it is not given; 400 when unreadable."""
+    raw = request.args.get(name, "").strip()
+    if not raw:
+        return None
+    raw = raw.replace("Z", "+00:00")
+    # A "+" of an offset arrives as a space when it was not encoded; a space
+    # between the date and the time is read as it is.
+    for text in (raw.replace(" ", "+"), raw):
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            continue
+    return abort(400, description=f"'{name}' is not a time in ISO 8601.")
+
+
+@api_blueprint.route("/history", methods=["GET"])
+@jwt_required
+@limiter.limit("30 per minute")
+def read_history():
+    """The History (#532): what happened to the Issues, newest first.
+
+    ``since`` and ``until`` are ISO 8601 times, ``limit`` at most
+    ``history.READ_LIMIT``, ``order=asc`` gives the oldest first.
+    Entries about the feasts of every year are left out unless
+    ``include_recurring=true``.
+    """
+    try:
+        limit = int(request.args.get("limit", 100))
+    except ValueError:
+        abort(400, description=ERROR_LIMIT_INTEGER)
+    since, until = _history_time("since"), _history_time("until")
+    newest_first = request.args.get("order", "desc").lower() != "asc"
+    recurring = request.args.get("include_recurring", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    try:
+        entries = history.read(since, until, limit, newest_first, recurring)
+    except requests.exceptions.RequestException:
+        abort(503, description="The history could not be read.")
+    for entry in entries:
+        entry.pop("_rev", None)
+    return jsonify({"entries": entries})
 
 
 @api_blueprint.route("/issues/search", methods=["GET"])

@@ -39,7 +39,7 @@ const openBluesky = async (
     return route.fulfill({ json: [] })
   })
   await page.goto('/#/settings')
-  await page.getByRole('button', { name: 'System Settings' }).click()
+  await page.getByRole('button', { name: 'System', exact: true }).click()
 }
 
 const section = (page: Page) => page.getByTestId('bluesky-account')

@@ -38,14 +38,9 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days for now
 
 def get_auth_config():
     """Returns the effective auth configuration (Env vars override DB)."""
-    # Fetch config from DB
+    # The environment wins over what Settings saved; a deployment that is
+    # configured in the UI leaves the variables unset.
     config_doc = fetch_from_couchdb("config", "main") or {}
-
-    # Env vars take precedence for "hardcoded" deployments, but if missing, fallback to DB
-    # Actually, usually Env vars > DB > Default.
-    # But for "UI configuration", we might want DB to override Env if DB value is set?
-    # Let's stick to standard: Env > DB > Default.
-    # If user wants to configure via UI, they shouldn't set Env vars.
 
     return {
         "github_client_id": os.environ.get("GITHUB_CLIENT_ID")
@@ -332,9 +327,6 @@ def register():
         "settings": {},
         "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
-
-    # Make the first user admin (optional convenience)
-    # Check if any users exist? (Skipping for now)
 
     success, result = create_user(user_doc)
     if not success:

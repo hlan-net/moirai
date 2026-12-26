@@ -61,6 +61,8 @@ const rows = ref<EntryRow[]>([])
 const purposeKeys = ref<Record<string, number[]>>({})
 const pendingAdd = ref<Record<string, string>>({})
 const dirty = ref(false)
+// Which models are open for editing: a model is one line until it is opened.
+const openKeys = ref(new Set<number>())
 let nextKey = 1
 
 const sourceLabel = computed(() => {
@@ -139,9 +141,26 @@ const markDirty = () => {
   notice.value = ''
 }
 
+const setOpen = (key: number, event: Event) => {
+  if ((event.target as HTMLDetailsElement).open) openKeys.value.add(key)
+  else openKeys.value.delete(key)
+}
+
+const entrySummary = (row: EntryRow) =>
+  [
+    row.provider,
+    row.model.trim() || (row.provider === 'aisa' ? 'AISA default model' : ''),
+    row.provider === 'ollama' ? row.endpoint.trim() : '',
+    row.languages.trim(),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
 const addEntry = () => {
+  const key = nextKey++
+  openKeys.value.add(key)
   rows.value.push({
-    key: nextKey++,
+    key,
     name: '',
     provider: 'ollama',
     endpoint: '',
@@ -280,110 +299,153 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="settings-section model-catalog" data-testid="model-catalog">
-    <h2>Model Catalog</h2>
-    <p class="section-desc">
+  <section class="settings-group model-catalog" data-testid="model-catalog">
+    <h2 class="settings-group-title">
+      Model Catalog
+      <span v-if="!loading && !loadError" :class="['badge', 'settings-chip', `badge-${source}`]">{{
+        sourceLabel
+      }}</span>
+    </h2>
+    <p class="settings-desc">
       Named models and which jobs use them. Each purpose tries its models in order and falls through
       to the next on failure. API keys stay in the environment; an entry only names the variable.
     </p>
 
-    <div v-if="loading" class="state">Loading catalog...</div>
-    <div v-else-if="loadError" class="state error">{{ loadError }}</div>
+    <div v-if="loading" class="settings-state">Loading catalog...</div>
+    <div v-else-if="loadError" class="settings-state settings-error">{{ loadError }}</div>
     <template v-else>
-      <div class="source-line">
-        <span :class="['badge', `badge-${source}`]">{{ sourceLabel }}</span>
-        <span v-if="source === 'database' && updatedAt" class="meta">
-          Last saved {{ formatTime(updatedAt) }}<span v-if="updatedBy"> by {{ updatedBy }}</span>
-        </span>
-        <span v-if="source === 'file'" class="meta">Saving here overrides the Helm values.</span>
-      </div>
+      <p v-if="source === 'database' && updatedAt" class="settings-desc">
+        Last saved {{ formatTime(updatedAt) }}<span v-if="updatedBy"> by {{ updatedBy }}</span>
+      </p>
+      <p v-if="source === 'file'" class="settings-desc">Saving here overrides the Helm values.</p>
 
       <div v-if="skipped.length" class="warning">
         Ignored by the running services: {{ skipped.join(', ') }}. An AISA entry without a model
         needs a default model in the AISA Secret.
       </div>
 
-      <h3 class="static">Models</h3>
-      <div v-if="!rows.length" class="state">No models yet.</div>
-      <div v-for="row in rows" :key="row.key" class="entry-card">
-        <div class="entry-grid">
-          <label>
-            Name
-            <input v-model="row.name" type="text" placeholder="e.g. npu-qwen" @input="markDirty" />
-          </label>
-          <label>
-            Provider
-            <select v-model="row.provider" @change="markDirty">
+      <h3 class="settings-subtitle">Models</h3>
+      <div v-if="!rows.length" class="settings-state">No models yet.</div>
+      <details
+        v-for="(row, index) in rows"
+        :key="row.key"
+        class="settings-fold"
+        :open="openKeys.has(row.key)"
+        @toggle="setOpen(row.key, $event)"
+      >
+        <summary>
+          <span class="settings-fold-title">
+            {{ row.name || '(unnamed)' }}
+            <small>{{ entrySummary(row) }}</small>
+          </span>
+          <span class="capability-chips">
+            <span v-for="c in effectiveCapabilities(row)" :key="c" class="settings-chip">{{
+              c
+            }}</span>
+          </span>
+        </summary>
+        <div class="settings-fold-body">
+          <div class="settings-row">
+            <label class="settings-label" :for="`model-${index}-name`">Name</label>
+            <input
+              :id="`model-${index}-name`"
+              v-model="row.name"
+              class="settings-field"
+              type="text"
+              placeholder="e.g. npu-qwen"
+              @input="markDirty"
+            />
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" :for="`model-${index}-provider`">Provider</label>
+            <select
+              :id="`model-${index}-provider`"
+              v-model="row.provider"
+              class="settings-field"
+              @change="markDirty"
+            >
               <option v-for="p in providers" :key="p" :value="p">{{ p }}</option>
             </select>
-          </label>
-          <label>
-            Model
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" :for="`model-${index}-model`">Model</label>
             <input
+              :id="`model-${index}-model`"
               v-model="row.model"
+              class="settings-field"
               type="text"
               :placeholder="row.provider === 'aisa' ? 'AISA default model' : 'e.g. llama3.2:3b'"
               @input="markDirty"
             />
-          </label>
-          <label v-if="row.provider === 'ollama'">
-            Endpoint
+          </div>
+          <div v-if="row.provider === 'ollama'" class="settings-row">
+            <label class="settings-label" :for="`model-${index}-endpoint`">Endpoint</label>
             <input
+              :id="`model-${index}-endpoint`"
               v-model="row.endpoint"
+              class="settings-field"
               type="text"
               placeholder="http://host:11434/v1"
               @input="markDirty"
             />
-          </label>
-          <label v-if="KEYED_PROVIDERS.includes(row.provider)">
-            API key env var
+          </div>
+          <div v-if="KEYED_PROVIDERS.includes(row.provider)" class="settings-row">
+            <label class="settings-label" :for="`model-${index}-key`">API key env var</label>
             <input
+              :id="`model-${index}-key`"
               v-model="row.apiKeyEnv"
+              class="settings-field"
               type="text"
               :placeholder="`${row.provider.toUpperCase()}_API_KEY`"
               @input="markDirty"
             />
-          </label>
-          <label>
-            Languages
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" :for="`model-${index}-languages`">
+              Languages
+              <small>Empty means any.</small>
+            </label>
             <input
+              :id="`model-${index}-languages`"
               v-model="row.languages"
+              class="settings-field"
               type="text"
-              placeholder="any (e.g. en, fi)"
+              placeholder="e.g. en, fi"
               @input="markDirty"
             />
-          </label>
-        </div>
-        <div class="entry-footer">
-          <div class="capabilities">
-            <label v-for="c in capabilities" :key="c" class="checkbox-label">
-              <input
-                type="checkbox"
-                :checked="effectiveCapabilities(row).includes(c)"
-                @change="toggleCapability(row, c)"
-              />
-              {{ c }}
-            </label>
           </div>
-          <button class="secondary small" @click="removeEntry(row.key)">Remove</button>
+          <div class="settings-row inline">
+            <div class="capabilities">
+              <label v-for="c in capabilities" :key="c" class="checkbox-label">
+                <input
+                  type="checkbox"
+                  :checked="effectiveCapabilities(row).includes(c)"
+                  @change="toggleCapability(row, c)"
+                />
+                {{ c }}
+              </label>
+            </div>
+            <button type="button" class="settings-btn" @click="removeEntry(row.key)">Remove</button>
+          </div>
         </div>
-      </div>
-      <div class="button-group">
-        <button class="secondary" @click="addEntry">Add model</button>
+      </details>
+      <div class="settings-actions">
+        <button type="button" class="settings-btn" @click="addEntry">Add model</button>
       </div>
 
-      <h3 class="static">Purposes</h3>
+      <h3 class="settings-subtitle">Purposes</h3>
       <div v-for="purpose in purposeInfo" :key="purpose.id" class="purpose-row">
-        <div class="purpose-head">
-          <strong>{{ purpose.id }}</strong>
-          <span class="meta">{{ purpose.description }} · needs {{ purpose.needs }}</span>
+        <div class="settings-label">
+          {{ purpose.id }}
+          <small>{{ purpose.description }} · needs {{ purpose.needs }}</small>
         </div>
         <ol v-if="(purposeKeys[purpose.id] || []).length" class="purpose-list">
           <li v-for="(key, index) in purposeKeys[purpose.id]" :key="key">
             <span class="purpose-index">{{ index + 1 }}.</span>
             <span class="purpose-name">{{ rowByKey(key)?.name || '(unnamed)' }}</span>
             <button
-              class="secondary small"
+              type="button"
+              class="order-btn"
               :disabled="index === 0"
               aria-label="Move up"
               @click="movePurposeEntry(purpose.id, index, -1)"
@@ -391,7 +453,8 @@ onMounted(load)
               ↑
             </button>
             <button
-              class="secondary small"
+              type="button"
+              class="order-btn"
               :disabled="index === (purposeKeys[purpose.id] || []).length - 1"
               aria-label="Move down"
               @click="movePurposeEntry(purpose.id, index, 1)"
@@ -399,7 +462,8 @@ onMounted(load)
               ↓
             </button>
             <button
-              class="secondary small"
+              type="button"
+              class="order-btn"
               aria-label="Remove"
               @click="removeFromPurpose(purpose.id, index)"
             >
@@ -407,16 +471,21 @@ onMounted(load)
             </button>
           </li>
         </ol>
-        <p v-else class="meta">Not set: the environment default applies.</p>
+        <p v-else class="settings-hint">Not set: the environment default applies.</p>
         <div class="purpose-add">
-          <select v-model="pendingAdd[purpose.id]" :aria-label="`Add a model to ${purpose.id}`">
+          <select
+            v-model="pendingAdd[purpose.id]"
+            class="settings-field"
+            :aria-label="`Add a model to ${purpose.id}`"
+          >
             <option value="">Add a model…</option>
             <option v-for="row in candidatesFor(purpose)" :key="row.key" :value="String(row.key)">
               {{ row.name }}
             </option>
           </select>
           <button
-            class="secondary small"
+            type="button"
+            class="settings-btn"
             :disabled="!pendingAdd[purpose.id]"
             @click="addToPurpose(purpose.id)"
           >
@@ -425,19 +494,27 @@ onMounted(load)
         </div>
       </div>
 
-      <ul v-if="errors.length" class="errors">
+      <ul v-if="errors.length" class="errors settings-error">
         <li v-for="(e, i) in errors" :key="i">{{ e }}</li>
       </ul>
       <p v-if="notice" class="notice">{{ notice }}</p>
 
-      <div class="button-group">
-        <button :disabled="saving || !dirty" @click="save">Save catalog</button>
-        <button class="secondary" :disabled="saving || !dirty" @click="load">
+      <div class="settings-actions">
+        <button
+          type="button"
+          class="settings-btn primary"
+          :disabled="saving || !dirty"
+          @click="save"
+        >
+          Save catalog
+        </button>
+        <button type="button" class="settings-btn" :disabled="saving || !dirty" @click="load">
           Discard changes
         </button>
         <button
           v-if="source === 'database'"
-          class="secondary"
+          type="button"
+          class="settings-btn"
           :disabled="saving"
           @click="resetToHelm"
         >
@@ -445,39 +522,13 @@ onMounted(load)
         </button>
       </div>
     </template>
-  </div>
+  </section>
 </template>
 
 <style scoped>
-.settings-section {
-  text-align: left;
-  background: var(--card-bg);
-  color: var(--text-color);
-  padding: 20px;
-  margin-bottom: 20px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color);
-}
-h2 {
-  margin-top: 0;
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 10px;
-}
-h3.static {
-  margin: 24px 0 10px;
-}
-.section-desc,
-.meta {
-  opacity: 0.75;
-  font-size: 0.9rem;
-}
-.state {
-  padding: 8px 0;
-  opacity: 0.8;
-}
-.error,
-.errors {
-  color: #e5534b;
+.badge-database {
+  border-color: var(--accent-text);
+  color: var(--accent-text);
 }
 .errors {
   margin: 12px 0 0;
@@ -485,7 +536,7 @@ h3.static {
 }
 .notice {
   margin: 12px 0 0;
-  color: var(--primary-color);
+  color: var(--accent-text);
 }
 .warning {
   margin: 12px 0;
@@ -494,61 +545,17 @@ h3.static {
   border-radius: 6px;
   font-size: 0.9rem;
 }
-.source-line {
+.capability-chips {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-.badge {
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 0.85rem;
-  border: 1px solid var(--border-color);
-}
-.badge-database {
-  border-color: var(--primary-color);
-  color: var(--primary-color);
-}
-.entry-card {
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  padding: 12px;
-  margin-bottom: 10px;
-}
-.entry-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px;
-}
-.entry-grid label {
-  display: flex;
-  flex-direction: column;
+  justify-content: flex-end;
   gap: 4px;
-  font-size: 0.85rem;
-  font-weight: bold;
-}
-input[type='text'],
-select {
-  padding: 7px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background-color: var(--input-bg);
-  color: var(--input-text);
-  font-weight: normal;
-}
-.entry-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
 }
 .capabilities {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  gap: 6px 14px;
 }
 .checkbox-label {
   display: flex;
@@ -558,65 +565,57 @@ select {
   cursor: pointer;
 }
 .purpose-row {
-  padding: 10px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--border-color);
 }
-.purpose-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: baseline;
-}
 .purpose-list {
-  margin: 8px 0;
+  margin: 6px 0;
   padding-left: 0;
   list-style: none;
 }
 .purpose-list li {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
+  gap: 2px;
 }
 .purpose-index {
-  width: 18px;
+  width: 20px;
   opacity: 0.7;
 }
 .purpose-name {
-  min-width: 140px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Order and remove: a plain mark, as the Stream page's row actions. */
+.order-btn,
+.order-btn:hover {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+  color: var(--text-color);
+  opacity: 0.6;
+  cursor: pointer;
+}
+.order-btn:hover:not(:disabled),
+.order-btn:focus-visible {
+  background: color-mix(in srgb, var(--text-color) 10%, transparent);
+  opacity: 1;
+}
+.order-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
 }
 .purpose-add {
   display: flex;
   gap: 8px;
   margin-top: 6px;
 }
-button {
-  background: var(--primary-color);
-  color: white;
-  border: none;
-  padding: 10px 20px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-button:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button.secondary {
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-}
-button.small {
-  padding: 4px 10px;
-}
-.button-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 15px;
+.purpose-add .settings-field {
+  flex: 0 1 220px;
 }
 </style>

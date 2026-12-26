@@ -51,8 +51,8 @@ RUN apt-get update && \
         ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     useradd -ms /bin/bash appuser && \
-    mkdir -p /app/feeds /app/ui/dist /run/gunicorn /data/models && \
-    chown -R appuser:appuser /app/feeds /app/ui/dist /run/gunicorn /data/models
+    mkdir -p /app/ui/dist /run/gunicorn /data/models && \
+    chown -R appuser:appuser /app/ui/dist /run/gunicorn /data/models
 
 # Copy the conda environment from builder (cached unless environment-prod.yml or requirements.txt changes)
 COPY --from=builder /opt/conda/envs/moirai /opt/conda/envs/moirai
@@ -79,7 +79,6 @@ RUN mkdir -p /etc/moirai && \
 # Final permission lockdown
 RUN chown -R root:appuser /app && \
     chmod -R 550 /app && \
-    chmod -R 700 /app/feeds && \
     chmod -R 770 /app/ui/dist && \
     # /tmp must stay world-writable with the sticky bit for the non-root user;
     # the base image ships it that way, so assert it instead of re-granting it.
