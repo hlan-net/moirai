@@ -26,7 +26,6 @@ Every release updates these files together, in the release PR:
 | `CHANGELOG.md` | A `## [vX.Y.Z] — YYYY-MM-DD` heading at the top, above the previous release. If an `[Unreleased / In Development]` heading is present, rename it; otherwise add the heading. Add entries for anything merged without one. |
 | `helm/Chart.yaml` | `version` and `appVersion`. |
 | `ui/package.json` | `version`. |
-| `docs/readme.md` | The "Latest Version" line. |
 
 `version.py` is not edited. It reads `APP_VERSION` and `BUILD_NUMBER` from `/etc/moirai/build-info`, which the image build writes from the git tag.
 
@@ -41,7 +40,7 @@ The lifecycle is: **release PR → merge → tag → image build → GitHub Rele
 ```bash
 git checkout main && git pull
 git checkout -b release/X.Y.Z
-# edit the four files listed above
+# edit the three files listed above
 git commit -am "release: X.Y.Z"
 git push -u origin release/X.Y.Z
 gh pr create --title "release: X.Y.Z"
