@@ -18,6 +18,7 @@ os.environ.setdefault("ADMIN_USERNAME", "admin")
 os.environ.setdefault("ADMIN_PASSWORD", "test_password_123")
 
 import pytest  # noqa: E402
+from flask import g  # noqa: E402
 
 from api.article_ops import LOOKUPS_PER_ARTICLE, articles_of_issue  # noqa: E402
 from main import app  # noqa: E402
@@ -71,6 +72,13 @@ def prompt(monkeypatch):
         yield lambda: provider.create_chat_completion.call_args.kwargs["messages"][0][
             "content"
         ]
+
+
+def _as_admin():
+    """Sharing an Issue is an admin's since #474."""
+    g.user_id = "admin-1"
+    g.user_role = "admin"
+    return True, ""
 
 
 def test_the_articles_are_asked_for_by_link_and_returned_in_member_order(articles):
@@ -169,7 +177,7 @@ def test_an_issue_without_usable_members_has_no_articles(articles, issue):
 
 def test_the_route_writes_the_post_from_the_issues_articles(articles, prompt):
     with (
-        patch("api.auth.verify_request_auth", return_value=(True, "")),
+        patch("api.auth.verify_request_auth", side_effect=_as_admin),
         patch("api.routes.fetch_from_couchdb", return_value=dict(ISSUE)),
         patch("api.routes.resolve_llm_config", return_value={"provider": "ollama"}),
         patch("api.routes.update_couchdb_doc_safe"),
@@ -202,7 +210,7 @@ def test_the_mcp_tool_writes_the_post_from_the_issues_articles(articles, prompt)
 
 def test_an_issue_without_members_is_still_shared(articles, prompt):
     with (
-        patch("api.auth.verify_request_auth", return_value=(True, "")),
+        patch("api.auth.verify_request_auth", side_effect=_as_admin),
         patch(
             "api.routes.fetch_from_couchdb",
             return_value={"_id": "i1", "title": "Storm", "members": []},

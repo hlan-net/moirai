@@ -1,6 +1,7 @@
 // The auth config (GET /api/auth/config) for what the UI offers beyond
 // signing in: today the handle of the deployment's Bluesky account, which
-// says whether an article can be shared and under which account (#379).
+// says whether an article, an Event or a Trend can be shared and under which
+// account (#379, #474).
 // The server names it to a signed-in caller only (#483), so the request
 // carries the token, and the answer is kept for that token alone: what an
 // anonymous reader was told is not what the same page shows after a sign-in.
