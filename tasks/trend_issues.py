@@ -246,24 +246,31 @@ def merges_of(issues: Iterable[Mapping]) -> dict[str, str]:
     """
     went: dict[str, str] = {}
     for issue in issues:
-        if not event_issues.is_event_issue(issue):
+        if event_issues.is_event_issue(issue):
+            _note_merges(issue, went)
+    return {gone: _last(gone, went) for gone in went}
+
+
+def _note_merges(issue: Mapping, went: dict[str, str]) -> None:
+    """Add to ``went`` what one Issue says of merges."""
+    into = issue["event"].get("merged_into")
+    if isinstance(into, str) and into:
+        went[issue["_id"]] = into
+    for entry in issue.get(HISTORY) or []:
+        if not isinstance(entry, Mapping) or entry.get("what") != HISTORY_MERGED:
             continue
-        into = issue["event"].get("merged_into")
-        if isinstance(into, str) and into:
-            went[issue["_id"]] = into
-        for entry in issue.get(HISTORY) or []:
-            if isinstance(entry, Mapping) and entry.get("what") == HISTORY_MERGED:
-                gone = entry.get("from")
-                if isinstance(gone, str) and gone and gone != issue["_id"]:
-                    went.setdefault(gone, issue["_id"])
-    final = {}
-    for gone in went:
-        stays, seen = went[gone], {gone}
-        while stays in went and stays not in seen:
-            seen.add(stays)
-            stays = went[stays]
-        final[gone] = stays
-    return final
+        gone = entry.get("from")
+        if isinstance(gone, str) and gone and gone != issue["_id"]:
+            went.setdefault(gone, issue["_id"])
+
+
+def _last(gone: str, went: Mapping[str, str]) -> str:
+    """The Issue at the end of the merges that began with ``gone``."""
+    stays, seen = went[gone], {gone}
+    while stays in went and stays not in seen:
+        seen.add(stays)
+        stays = went[stays]
+    return stays
 
 
 def _mean(centroids: Iterable[tuple[float, ...]]) -> tuple[float, ...]:
@@ -318,7 +325,7 @@ def _refresh(trend: _Trend, by_id: Mapping[str, Event]) -> None:
     The centroid is the mean of the Events' own when all of them can still
     be read; otherwise it stays, and moves only by the Events that join.
     """
-    for event_id in list(trend.events):
+    for event_id in trend.events:
         event = by_id.get(event_id)
         if event is None:
             continue

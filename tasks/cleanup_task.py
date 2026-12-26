@@ -132,16 +132,23 @@ def _iter_members(doc):
     return []
 
 
+def _keeps_its_events(issue) -> bool:
+    """Is this a Trend whose Events stay as long as it refers to them?
+
+    A Trend of the linking (#393) does not keep its Events or their
+    articles: a third of the Events are in one.
+    """
+    return (
+        issue.get("type") == "issue"
+        and issue.get(KIND) == KIND_TREND
+        and issue.get("origin") != TREND_LINK_ORIGIN
+    )
+
+
 def _collect_linked_issue_ids(issues):
     linked_issue_ids = set()
     for issue in issues:
-        if issue.get("type") != "issue":
-            continue
-        if issue.get(KIND) != KIND_TREND:
-            continue
-        if issue.get("origin") == TREND_LINK_ORIGIN:
-            # A Trend of the linking (#393) does not keep its Events or
-            # their articles: a third of the Events are in one.
+        if not _keeps_its_events(issue):
             continue
         for member in _iter_members(issue):
             if member.get("type") in {ISSUE, "event", "trend"}:
