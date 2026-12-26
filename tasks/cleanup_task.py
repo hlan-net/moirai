@@ -13,6 +13,7 @@ from api.db_config import (
     get_couchdb_uri,
     get_event_archive_days,
 )
+from api.db_constants import TREND_LINK_ORIGIN
 from api.issue_fields import (
     ARTICLE,
     CREATED_AT,
@@ -137,6 +138,10 @@ def _collect_linked_issue_ids(issues):
         if issue.get("type") != "issue":
             continue
         if issue.get(KIND) != KIND_TREND:
+            continue
+        if issue.get("origin") == TREND_LINK_ORIGIN:
+            # A Trend of the linking (#393) does not keep its Events or
+            # their articles: a third of the Events are in one.
             continue
         for member in _iter_members(issue):
             if member.get("type") in {ISSUE, "event", "trend"}:

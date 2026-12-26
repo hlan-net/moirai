@@ -95,6 +95,8 @@ services:
       # grouping compares articles kept in Redis, and the embedding model is
       # downloaded into the volume at first use.
       - EVENT_EMBEDDING_ENABLED=${EVENT_EMBEDDING_ENABLED:-false}
+      # Trends of linked Events (#393); needs the event groups.
+      - EVENT_TRENDS_ENABLED=${EVENT_TRENDS_ENABLED:-false}
       - EMBEDDING_MODEL_DIR=/data/models
       - REDIS_HOST=redis
       - REDIS_PORT=6379

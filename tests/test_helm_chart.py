@@ -124,6 +124,24 @@ def test_event_groups_are_off_by_default() -> None:
     assert container["resources"]["limits"]["memory"] == "512Mi"
 
 
+def test_trends_are_off_until_asked_for_and_need_the_event_groups() -> None:
+    assert _workloads_with(_render(), "EVENT_TRENDS_ENABLED") == {}
+    assert (
+        _workloads_with(
+            _render("--set", "eventGroups.enabled=true"), "EVENT_TRENDS_ENABLED"
+        )
+        == {}
+    )
+    assert (
+        _workloads_with(
+            _render("--set", "eventGroups.trends=true"), "EVENT_TRENDS_ENABLED"
+        )
+        == {}
+    )
+    docs = _render("--set", "eventGroups.enabled=true,eventGroups.trends=true")
+    assert _workloads_with(docs, "EVENT_TRENDS_ENABLED") == {"moirai-worker": "true"}
+
+
 def test_event_groups_give_the_worker_the_model_redis_and_memory() -> None:
     docs = _render("--set", "eventGroups.enabled=true")
 

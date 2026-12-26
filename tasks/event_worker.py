@@ -28,7 +28,7 @@ from api.db import fetch_docs_by_ids, query_couchdb
 from api.db_constants import ARTICLE_SEARCH_INDEX
 from api.db_config import get_couchdb_uri
 from api.extensions import get_redis_client
-from tasks import event_issues, event_store
+from tasks import event_issues, event_store, trend_issues
 from tasks.init import ensure_db
 from tasks.event_embedding import (
     article_text,
@@ -302,7 +302,20 @@ def _group(new: list[Article], now: datetime) -> Optional[event_issues.Outcome]:
     # If this fails the longer list stays, and its articles are only grouped
     # once more than needed.
     event_store.save_waiting(outcome.waiting)
+    _link_trends(now)
     return outcome
+
+
+def _link_trends(now: datetime) -> None:
+    """Link the Events into Trends (#393), under the lock of the grouping.
+
+    A failure is not the grouping's: the articles are grouped, and the next
+    run that is due links the Events again.
+    """
+    try:
+        trend_issues.run(now)
+    except Exception as exc:
+        logger.warning("Could not link the Events into Trends: %s", exc)
 
 
 def _stored_seq(body: object) -> Optional[str]:

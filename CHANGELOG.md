@@ -44,6 +44,18 @@ Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its sta
 **Rolling back to 0.13.x**
 Possible, with `helm rollback` to the 0.13 revision, as long as the `userspaces` database is still there and `defaultUserspace` comes back with the revision's values. Check first that the old images can still be pulled: `python3 scripts/check_release_images.py 0.13.2` (the GHCR housekeeping keeps the two latest releases of each major, #485). 0.13 reads the documents 1.0 writes, and its start-up puts back its own views. But what was made under 1.0 has no userspace, and 0.13 narrows by one in places: its REST API shows such Issues, but its MCP `list_issues`, `search_issues` and `list_feeds` do not list them, its orchestrator skips an `on_new_article` agent configuration without a userspace and marks a scheduled one `ERROR`, and sharing uses the account on the userspace document again. Nothing is lost: on the way back to 1.0 they are seen again. The deleted event windows in Redis are not restored; with event groups on, the grouping starts from an empty window.
 
+### Events are linked into Trends that may overlap (#393)
+A subject that lasts is reported as a series of Events, each of at most three days, and nothing connected them. Off by default.
+
+- **A Trend of linked Events.** With `EVENT_TRENDS_ENABLED=true` (Helm `eventGroups.trends`; of no effect without the event groups) the worker links Events whose centroids are close (0.75, the value read from a month of data in #393) and keeps linked Events as an Issue of `kind: trend`, marked `origin: "trend_link"`, whose members are the Events. No article is in a Trend except through its Event.
+- **Trends overlap.** An Event joins every open Trend it is close to, and two linked Events that no Trend holds together begin one of their own even when each is in others. Moirai is one collector and its readers have viewpoints: an Event can belong to the war it is part of and to a subject of its own. Trends are never joined, and a run only adds.
+- **A single link is not enough to join.** An Event joins a Trend when it is close to the Trend as a whole (its centroid) and linked to one of its Events; chained single links gathered a whole topic and unrelated Events with it in the trial of #393. The single link is kept as a Trend of the two.
+- **A Trend follows its Events when they merge**: it names the Event that stays, once.
+- **What a person changes stays**: the title, description, kind, status and `public` of a Trend are written once, and a member that was taken away is not put back.
+- **A Trend of the linking keeps nothing alive.** Its Events are archived and deleted as other automatic Events are (`EVENT_ARCHIVE_DAYS`), and their articles expire; the Trend remembers what each Event was called and when. This changes what #393 first decided (a Trend keeps its Events and their articles), which was written before an Event outlived its articles (#532) and would keep a third of all articles for good. A Trend that somebody made keeps its Events as before.
+- The lists of Issues (API and MCP tools) leave these Trends out, as they do automatic Events, unless asked with `include_automatic`.
+- Not in this change: nothing in the UI shows a Trend yet; the thresholds have not been measured against a labelled sample or tried on real articles since #393; a Trend of the linking is never closed or deleted; Events older than three days when the feature is switched on are linked only as partners of newer ones.
+
 ### An automatic Event outlives its articles, and an Issue has a history (#532)
 The first step towards following Events, Trends and Epics and tracing them afterwards: what was grouped is no longer forgotten after a month.
 

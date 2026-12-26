@@ -22,6 +22,7 @@ import requests
 from api.db import query_couchdb
 from api.db_constants import (
     EVENT_GROUP_ORIGIN,
+    TREND_LINK_ORIGIN,
     MONGO_OR,
     MONGO_REGEX,
     without_automatic_events,
@@ -49,6 +50,11 @@ def userspace():
             "origin": EVENT_GROUP_ORIGIN,
         },
         "trend": {"kind": "trend", "title": "Storm season"},
+        "linked": {
+            "kind": "trend",
+            "title": "Storm after storm",
+            "origin": TREND_LINK_ORIGIN,
+        },
         "imported": {
             "kind": "event",
             "title": "Storm of another origin",
@@ -98,7 +104,13 @@ def _found(userspace: str, selector: dict) -> set[str]:
 def test_an_issue_without_an_origin_stays_in_the_list(userspace) -> None:
     selector = {"userspace": userspace}
 
-    assert _found(userspace, selector) == {"made", "automatic", "trend", "imported"}
+    assert _found(userspace, selector) == {
+        "made",
+        "automatic",
+        "trend",
+        "linked",
+        "imported",
+    }
     assert _found(userspace, without_automatic_events(selector)) == {
         "made",
         "trend",

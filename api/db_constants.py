@@ -98,10 +98,17 @@ function (doc) {
 EVENT_GROUP_ORIGIN = "event_group"
 
 
-def without_automatic_events(selector: dict) -> dict:
-    """The selector, narrowed to Issues that the event grouping did not make.
+# A Trend that the linking of Events made (issue #393) carries this.
+TREND_LINK_ORIGIN = "trend_link"
+AUTOMATIC_ORIGINS = (EVENT_GROUP_ORIGIN, TREND_LINK_ORIGIN)
 
-    The grouping adds tens of Events a day; the lists that people and agents
+
+def without_automatic_events(selector: dict) -> dict:
+    """The selector, narrowed to Issues that neither the event grouping nor
+    the linking of Events into Trends made.
+
+    The grouping adds tens of Events a day, and the linking makes Trends of
+    them; the lists that people and agents
     read are of the Issues somebody made, unless a caller asks otherwise.
     An Issue that somebody made has no `origin` at all, and CouchDB matches
     neither `$ne` nor `$not` against a missing field, so its absence is
@@ -110,7 +117,7 @@ def without_automatic_events(selector: dict) -> dict:
     made_by_somebody = {
         "$or": [
             {"origin": {"$exists": False}},
-            {"origin": {"$ne": EVENT_GROUP_ORIGIN}},
+            {"origin": {"$nin": list(AUTOMATIC_ORIGINS)}},
         ]
     }
     if not selector:
