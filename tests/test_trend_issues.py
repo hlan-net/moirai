@@ -258,6 +258,30 @@ def test_a_member_a_person_took_away_is_not_put_back() -> None:
     assert len(db.trends()) == 1  # and the pair does not begin a second Trend
 
 
+def test_a_trend_a_person_closed_takes_no_more_events() -> None:
+    db = FakeDb()
+    issues = [_event("e1", 0, days_ago=8), _event("e2", 10, days_ago=6)]
+    _run(db, issues, NOW - timedelta(days=6))
+    mine = db.docs[trend_id("e1", "e2")]
+    mine["status"] = "closed"
+
+    _run(db, issues + [_event("e3", 5)])
+
+    assert _ids(mine) == ["e1", "e2"]
+    assert mine["status"] == "closed"
+    assert [e["id"] for e in mine["trend"]["events"]] == ["e1", "e2"]
+
+
+def test_the_pair_of_a_closed_trend_does_not_begin_it_again() -> None:
+    db = FakeDb()
+    issues = [_event("e1", 0), _event("e2", 10)]
+    _run(db, issues)
+    db.docs[trend_id("e1", "e2")]["status"] = "closed"
+
+    assert _run(db, issues) == Outcome()
+    assert len(db.trends()) == 1
+
+
 # --- Events that merge --------------------------------------------------------------
 
 

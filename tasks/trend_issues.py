@@ -24,6 +24,9 @@ the Events into groups:
 - Two linked Events that no Trend holds together begin a Trend of their
   own, even when each is in other Trends.
 - Trends are never joined, and an Event never leaves one. A run only adds.
+- A Trend that a person closed (``status: closed``) takes no more Events.
+  Two Events it holds still count as held together, so the pair does not
+  begin a Trend again; a new Event linked to one of them may begin one.
 
 Such a Trend is marked ``origin: "trend_link"`` and carries, under
 ``trend``, what the linking needs of it:
@@ -82,6 +85,7 @@ from api.issue_fields import (
     KIND,
     KIND_TREND,
     MEMBERS,
+    STATUS_CLOSED,
     TITLE,
     history_entry,
     recorded_change,
@@ -155,6 +159,9 @@ class _Trend:
     added: list[str] = field(default_factory=list)
     moved: dict[str, str] = field(default_factory=dict)  # gone -> stays
     changed: bool = False
+    # Closed by a person: it is still followed through merges and kept up
+    # to date, but takes no more Events.
+    closed: bool = False
 
     @property
     def last_published(self) -> str:
@@ -301,6 +308,7 @@ def _load(issue: Mapping) -> Optional[_Trend]:
         centroid=centroid,
         languages=set(languages if isinstance(languages, list) else []),
         stored=issue,
+        closed=issue.get("status") == STATUS_CLOSED,
     )
 
 
@@ -414,9 +422,14 @@ def link(
 def _join_open_trends(
     event: Event, work: Mapping[str, _Trend], links: _Links, open_since: str
 ) -> None:
-    """Add the Event to every open Trend that accepts it."""
+    """Add the Event to every open Trend that accepts it.
+
+    Open: not closed by a person, and its latest Event within the window.
+    """
     for trend in work.values():
-        if event.id in trend.events or trend.last_published < open_since:
+        if trend.closed or event.id in trend.events:
+            continue
+        if trend.last_published < open_since:
             continue
         if _accepts(trend, event, links):
             _join(trend, event)
