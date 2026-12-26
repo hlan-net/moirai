@@ -24,6 +24,7 @@ from flask import g  # noqa: E402
 
 from api.db_constants import (  # noqa: E402
     EVENT_GROUP_ORIGIN,
+    TREND_LINK_ORIGIN,
     without_automatic_events,
 )
 from main import app  # noqa: E402
@@ -35,7 +36,7 @@ USERSPACE = "00000000-0000-0000-0000-000000000000"
 MADE_BY_SOMEBODY = {
     "$or": [
         {"origin": {"$exists": False}},
-        {"origin": {"$ne": EVENT_GROUP_ORIGIN}},
+        {"origin": {"$nin": [EVENT_GROUP_ORIGIN, TREND_LINK_ORIGIN]}},
     ]
 }
 
@@ -58,6 +59,12 @@ def _mentions_origin(selector: dict) -> bool:
 
 def test_the_mark_is_the_one_the_grouping_writes() -> None:
     assert event_issues.ORIGIN == EVENT_GROUP_ORIGIN
+
+
+def test_the_mark_of_a_trend_is_the_one_the_linking_writes() -> None:
+    from tasks import trend_issues
+
+    assert trend_issues.ORIGIN == TREND_LINK_ORIGIN
 
 
 def test_a_selector_is_kept_whole_beside_the_filter() -> None:

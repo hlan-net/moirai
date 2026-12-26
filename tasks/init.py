@@ -391,6 +391,15 @@ def init_db():
     )
     backfill_search_text()
     create_index("users", ["email"], "users-email-index")
+    # The grouping and the linking of Events read the Issues of their
+    # window on every run (#378, #393); without these each read goes
+    # through every Issue, archived Events of a year among them.
+    create_index(
+        "issues", ["origin", "event.last_published"], "origin-event-last-published"
+    )
+    create_index(
+        "issues", ["origin", "trend.last_published"], "origin-trend-last-published"
+    )
 
     ensure_design_doc(
         "articles",

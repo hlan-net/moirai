@@ -85,6 +85,9 @@ worker:
 # Needs redis.enabled: the articles of the last days are compared from Redis.
 eventGroups:
   enabled: false
+  # Link the Events into Trends that may overlap (#393). Of no effect unless
+  # enabled is true as well.
+  trends: false
   # Threads of the embedding model. Two were as fast as four on a Raspberry Pi 4.
   threads: 2
   # Where the embedding model is downloaded at first use (about 500 MB; it is
