@@ -369,7 +369,8 @@ def init_db():
     # Create indexes
     create_index("articles", ["published"], "published-index")
     create_index("articles", ["feed_url"], "feed-url-index")
-    # The articles of an Issue, which names them by their links (#473).
+    # The articles of an Issue, which names them by their links (#473), and
+    # sharing an article, which finds it by the link the stream knows (#379).
     create_index("articles", ["link"], "link-index")
     # The newest article of a feed, for its health in the feed list (#416).
     create_index("articles", ["feed_url", "published"], "feed-url-published-index")
