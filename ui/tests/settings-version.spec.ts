@@ -16,7 +16,8 @@ test.describe('Settings Page Version Display', () => {
     // Navigate to settings page
     await page.goto('/#/settings')
 
-    // Wait for the About Moirai section to be visible
+    // The versions are on the About tab
+    await page.getByRole('button', { name: 'About', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'About Moirai' })).toBeVisible()
 
     const aboutSection = page.getByRole('heading', { name: 'About Moirai' }).locator('..')

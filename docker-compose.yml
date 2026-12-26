@@ -45,7 +45,6 @@ services:
       - redis
     volumes:
       - ./:/app
-      - ./feeds:/app/feeds
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8088/api/health"]
       interval: 10s
@@ -147,7 +146,7 @@ services:
       - mcp-server
 
   couchdb:
-    image: couchdb:3.5.3
+    image: couchdb:3.5.4
     ports:
       - "5984:5984"
     environment:

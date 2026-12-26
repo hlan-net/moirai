@@ -36,10 +36,21 @@ const availableAisaModels = ref<string[]>([])
 // AISA availability comes from the server environment (AISA-managed Secret)
 const aisaStatus = ref<{ available: boolean; base_url: string; default_model: string } | null>(null)
 const verboseChatExport = ref(false)
-const collapsedSections = ref(
-  new Set(['general', 'ollama', 'openai', 'gemini', 'aisa', 'authentication'])
-)
-const activeTab = ref('user')
+type SettingsTab = 'user' | 'feeds' | 'system' | 'about'
+const tabs: { id: SettingsTab; label: string }[] = [
+  { id: 'user', label: 'User' },
+  { id: 'feeds', label: 'Feeds' },
+  { id: 'system', label: 'System' },
+  { id: 'about', label: 'About' },
+]
+const activeTab = ref<SettingsTab>('user')
+// The provider's own fields follow the choice: one provider's at a time.
+const providerOptions = [
+  { value: 'ollama', label: 'Ollama' },
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'gemini', label: 'Gemini' },
+  { value: 'aisa', label: 'AISA' },
+]
 
 // Create computed properties for settings store values
 const llmEndpoint = computed({
@@ -193,14 +204,6 @@ watch(geminiApiKey, (newKey) => {
     availableGeminiModels.value = []
   }
 })
-
-const toggleSection = (section: string) => {
-  if (collapsedSections.value.has(section)) {
-    collapsedSections.value.delete(section)
-  } else {
-    collapsedSections.value.add(section)
-  }
-}
 
 const fetchSchedulerLogs = async () => {
   schedulerLogsLoading.value = true
@@ -547,260 +550,218 @@ onMounted(() => {
 
 <template>
   <div class="settings-page">
-    <h1>Settings</h1>
-
-    <div class="settings-section">
-      <h2 class="about-header">
-        <span>About Moirai</span>
-        <span class="about-actions">
-          <button
-            class="secondary copy-btn"
-            @click="copyAbout"
-            title="Copy details"
-            aria-label="Copy details"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M8 8V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h2zm2 0h4a2 2 0 0 1 2 2v2h2V4h-8v4zm4 4H6v8h8v-8z"
-              />
-            </svg>
-          </button>
-          <span v-if="copyStatus" class="copy-status">{{ copyStatus }}</span>
-        </span>
-      </h2>
-      <div>
-        <div class="version-list">
-          <div v-for="component in componentVersions" :key="component.name" class="version-row">
-            <span class="version-name">{{ component.name }}</span>
-            <span class="version-value">{{ component.version }}</span>
-          </div>
-        </div>
-        <p class="about-description">{{ aboutDescription }}</p>
-      </div>
+    <div class="page-header">
+      <h1>Settings</h1>
+      <span v-if="authStore.user?.email" class="signed-in-as">{{ authStore.user.email }}</span>
     </div>
 
-    <!-- Tabs -->
     <div class="tabs">
-      <button :class="['tab-btn', { active: activeTab === 'user' }]" @click="activeTab = 'user'">
-        User Settings
-      </button>
-      <button :class="['tab-btn', { active: activeTab === 'feeds' }]" @click="activeTab = 'feeds'">
-        Feeds
-      </button>
       <button
-        :class="['tab-btn', { active: activeTab === 'system' }]"
-        @click="activeTab = 'system'"
+        v-for="tab in tabs"
+        :key="tab.id"
+        type="button"
+        :class="['tab-btn', { active: activeTab === tab.id }]"
+        :aria-pressed="activeTab === tab.id"
+        @click="activeTab = tab.id"
       >
-        System Settings
+        {{ tab.label }}
       </button>
     </div>
 
-    <!-- Feeds Tab: feed management, moved here from the Dashboard (#375) -->
+    <!-- Feeds: feed management, moved here from the Dashboard (#375) -->
     <div v-if="activeTab === 'feeds'" class="tab-content">
-      <div class="settings-section">
-        <FeedManager />
-      </div>
+      <FeedManager />
     </div>
 
-    <!-- User Settings Tab -->
+    <!-- User -->
     <div v-show="activeTab === 'user'" class="tab-content">
-      <div class="settings-section">
-        <h2>General (User)</h2>
-        <div>
-          <div class="form-group">
-            <label for="theme">Theme:</label>
-            <select
-              id="theme"
-              :value="theme"
-              @change="setTheme(($event.target as HTMLSelectElement).value as Theme)"
-            >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="auto">Auto (System)</option>
-            </select>
-          </div>
+      <section class="settings-group">
+        <h2 class="settings-group-title">Appearance</h2>
+        <div class="settings-row">
+          <label class="settings-label" for="theme">Theme</label>
+          <select
+            id="theme"
+            class="settings-field"
+            :value="theme"
+            @change="setTheme(($event.target as HTMLSelectElement).value as Theme)"
+          >
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+            <option value="auto">Auto (System)</option>
+          </select>
         </div>
-      </div>
+      </section>
 
-      <div class="settings-section">
-        <h2>LLM Endpoint Configuration</h2>
-        <div class="form-group">
-          <div class="radio-group">
-            <label>
-              <input type="radio" value="ollama" v-model="llmEndpoint" />
-              Ollama
-            </label>
-            <label>
-              <input type="radio" value="openai" v-model="llmEndpoint" />
-              OpenAI
-            </label>
-            <label>
-              <input type="radio" value="gemini" v-model="llmEndpoint" />
-              Gemini
-            </label>
-            <label>
+      <section class="settings-group">
+        <h2 class="settings-group-title">Chat model</h2>
+        <p class="settings-desc">The model your own conversations use.</p>
+        <div class="settings-row">
+          <span id="provider-label" class="settings-label">Provider</span>
+          <div class="provider-choice" role="radiogroup" aria-labelledby="provider-label">
+            <label v-for="option in providerOptions" :key="option.value">
               <input
                 type="radio"
-                value="aisa"
+                :value="option.value"
                 v-model="llmEndpoint"
-                :disabled="aisaStatus !== null && !aisaStatus.available"
+                :disabled="option.value === 'aisa' && aisaStatus !== null && !aisaStatus.available"
               />
-              AISA (in-cluster)
+              <span>{{ option.label }}</span>
             </label>
           </div>
         </div>
-        <div class="sub-section">
-          <h3>
-            <button
-              type="button"
-              class="plain-button"
-              @click="toggleSection('ollama')"
-              :aria-expanded="!collapsedSections.has('ollama')"
-            >
-              Ollama
-              <span class="toggle-icon">{{ collapsedSections.has('ollama') ? '▶' : '▼' }}</span>
-            </button>
-          </h3>
-          <div v-if="!collapsedSections.has('ollama')">
-            <div class="form-group">
-              <label for="ollama-url">Ollama Endpoint URL:</label>
-              <input type="text" id="ollama-url" v-model="ollamaEndpointUrl" />
-            </div>
-            <div class="form-group">
-              <label for="ollama-model">LLM Model Name (Ollama):</label>
-              <select v-if="availableModels.length" id="ollama-model" v-model="modelName">
-                <option v-for="model in availableModels" :key="model" :value="model">
-                  {{ model }}
-                </option>
-              </select>
-              <input
-                v-else
-                v-model="modelName"
-                placeholder="e.g. gemma3:1b"
-                aria-label="Ollama model name"
-              />
+
+        <template v-if="llmEndpoint === 'ollama'">
+          <div class="settings-row">
+            <label class="settings-label" for="ollama-url">Endpoint URL</label>
+            <input id="ollama-url" class="settings-field" type="text" v-model="ollamaEndpointUrl" />
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" for="ollama-model">
+              Model
               <small v-if="loadingModels">Loading available models...</small>
               <small v-else-if="availableModels.length"
-                >Select a model provided by your Ollama instance.</small
+                >The models your Ollama instance provides.</small
               >
               <small v-else
-                >Ensure this model is pulled in your Ollama instance. (Could not fetch list)</small
+                >Must be pulled in your Ollama instance. (Could not fetch the list.)</small
               >
-            </div>
-          </div>
-        </div>
-        <div class="sub-section">
-          <h3>
-            <button
-              type="button"
-              class="plain-button"
-              @click="toggleSection('openai')"
-              :aria-expanded="!collapsedSections.has('openai')"
+            </label>
+            <select
+              v-if="availableModels.length"
+              id="ollama-model"
+              class="settings-field"
+              v-model="modelName"
             >
-              OpenAI
-              <span class="toggle-icon">{{ collapsedSections.has('openai') ? '▶' : '▼' }}</span>
-            </button>
-          </h3>
-          <div v-if="!collapsedSections.has('openai')">
-            <div class="form-group">
-              <label for="openai-api-key">OpenAI API Key:</label>
-              <input type="password" id="openai-api-key" v-model="openaiApiKey" />
-            </div>
-            <div class="form-group">
-              <label for="openai-model">OpenAI Model Name:</label>
-              <button @click="fetchOpenAiModels" :disabled="!openaiApiKey || loadingModels">
-                {{ loadingModels ? 'Loading...' : 'Fetch Models' }}
-              </button>
+              <option v-for="model in availableModels" :key="model" :value="model">
+                {{ model }}
+              </option>
+            </select>
+            <input
+              v-else
+              id="ollama-model"
+              class="settings-field"
+              v-model="modelName"
+              placeholder="e.g. gemma3:1b"
+            />
+          </div>
+        </template>
+
+        <template v-else-if="llmEndpoint === 'openai'">
+          <div class="settings-row">
+            <label class="settings-label" for="openai-api-key">API key</label>
+            <input
+              id="openai-api-key"
+              class="settings-field"
+              type="password"
+              autocomplete="off"
+              v-model="openaiApiKey"
+            />
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" for="openai-model">
+              Model
+              <small v-if="loadingModels">Loading available models...</small>
+              <small v-else-if="!openaiApiKey">Add an API key to list the available models.</small>
+            </label>
+            <div class="settings-controls model-controls">
               <select
                 v-if="availableOpenAiModels.length"
                 id="openai-model"
+                class="settings-field"
                 v-model="openaiModelName"
               >
                 <option v-for="model in availableOpenAiModels" :key="model" :value="model">
                   {{ model }}
                 </option>
               </select>
-              <small v-if="loadingModels">Loading available models...</small>
-              <small v-if="!openaiApiKey"
-                >Provide an API key and click "Fetch Models" to see a list of available
-                models.</small
+              <input v-else id="openai-model" class="settings-field" v-model="openaiModelName" />
+              <button
+                type="button"
+                class="settings-btn"
+                :disabled="!openaiApiKey || loadingModels"
+                @click="fetchOpenAiModels"
               >
-            </div>
-          </div>
-        </div>
-
-        <div class="sub-section">
-          <h3>
-            <button
-              type="button"
-              class="plain-button"
-              @click="toggleSection('gemini')"
-              :aria-expanded="!collapsedSections.has('gemini')"
-            >
-              Gemini
-              <span class="toggle-icon">{{ collapsedSections.has('gemini') ? '▶' : '▼' }}</span>
-            </button>
-          </h3>
-          <div v-if="!collapsedSections.has('gemini')">
-            <div class="form-group">
-              <label for="gemini-api-key">Gemini API Key:</label>
-              <input type="password" id="gemini-api-key" v-model="geminiApiKey" />
-            </div>
-            <div class="form-group">
-              <label for="gemini-model">Gemini Model Name:</label>
-              <button @click="fetchGeminiModels" :disabled="!geminiApiKey || loadingModels">
                 {{ loadingModels ? 'Loading...' : 'Fetch Models' }}
               </button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="llmEndpoint === 'gemini'">
+          <div class="settings-row">
+            <label class="settings-label" for="gemini-api-key">API key</label>
+            <input
+              id="gemini-api-key"
+              class="settings-field"
+              type="password"
+              autocomplete="off"
+              v-model="geminiApiKey"
+            />
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" for="gemini-model">
+              Model
+              <small v-if="loadingModels">Loading available models...</small>
+              <small v-else-if="!geminiApiKey">Add an API key to list the available models.</small>
+            </label>
+            <div class="settings-controls model-controls">
               <select
                 v-if="availableGeminiModels.length"
                 id="gemini-model"
+                class="settings-field"
                 v-model="geminiModelName"
               >
                 <option v-for="model in availableGeminiModels" :key="model" :value="model">
                   {{ model }}
                 </option>
               </select>
-              <small v-if="loadingModels">Loading available models...</small>
-              <small v-if="!geminiApiKey"
-                >Provide an API key and click "Fetch Models" to see a list of available
-                models.</small
+              <input v-else id="gemini-model" class="settings-field" v-model="geminiModelName" />
+              <button
+                type="button"
+                class="settings-btn"
+                :disabled="!geminiApiKey || loadingModels"
+                @click="fetchGeminiModels"
               >
+                {{ loadingModels ? 'Loading...' : 'Fetch Models' }}
+              </button>
             </div>
           </div>
-        </div>
+        </template>
 
-        <div class="sub-section">
-          <h3>
-            <button
-              type="button"
-              class="plain-button"
-              @click="toggleSection('aisa')"
-              :aria-expanded="!collapsedSections.has('aisa')"
-            >
-              AISA (in-cluster inference proxy)
-              <span class="toggle-icon">{{ collapsedSections.has('aisa') ? '▶' : '▼' }}</span>
-            </button>
-          </h3>
-          <div v-if="!collapsedSections.has('aisa')">
-            <div class="form-group">
+        <template v-else-if="llmEndpoint === 'aisa'">
+          <div class="settings-row inline">
+            <span class="settings-label">
+              Connection
               <small v-if="aisaStatus === null">Checking AISA availability...</small>
               <small v-else-if="aisaStatus.available">
                 Connected via <code>{{ aisaStatus.base_url }}</code>. Credentials are managed by the
                 cluster; no API key is needed here.
               </small>
               <small v-else>
-                AISA is not configured on this deployment. Direct providers above keep working.
-                Operators enable it with
-                <code>aisa.enabled=true</code> in the Helm chart (or
+                AISA is not configured on this deployment. The other providers keep working.
+                Operators enable it with <code>aisa.enabled=true</code> in the Helm chart (or
                 <code>AISA_BASE_URL</code>/<code>AISA_API_KEY</code>).
               </small>
-            </div>
-            <div class="form-group">
-              <label for="aisa-model">AISA Model Name:</label>
-              <button @click="fetchAisaModels" :disabled="!aisaStatus?.available || loadingModels">
-                {{ loadingModels ? 'Loading...' : 'Fetch Models' }}
-              </button>
-              <select v-if="availableAisaModels.length" id="aisa-model" v-model="aisaModelName">
+            </span>
+            <span v-if="aisaStatus?.available" class="settings-chip accent">Connected</span>
+          </div>
+          <div class="settings-row">
+            <label class="settings-label" for="aisa-model">
+              Model
+              <small v-if="availableAisaModels.length"
+                >Only models with a healthy backend are listed.</small
+              >
+              <small v-else-if="aisaStatus?.default_model"
+                >Consumer default model: {{ aisaStatus.default_model }}</small
+              >
+            </label>
+            <div class="settings-controls model-controls">
+              <select
+                v-if="availableAisaModels.length"
+                id="aisa-model"
+                class="settings-field"
+                v-model="aisaModelName"
+              >
                 <option v-for="model in availableAisaModels" :key="model" :value="model">
                   {{ model }}
                 </option>
@@ -808,128 +769,158 @@ onMounted(() => {
               <input
                 v-else
                 id="aisa-model"
+                class="settings-field"
                 v-model="aisaModelName"
                 :placeholder="aisaStatus?.default_model || 'e.g. qwen3:8b'"
               />
-              <small v-if="availableAisaModels.length"
-                >Only models with a healthy backend are listed.</small
+              <button
+                type="button"
+                class="settings-btn"
+                :disabled="!aisaStatus?.available || loadingModels"
+                @click="fetchAisaModels"
               >
-              <small v-else-if="aisaStatus?.default_model"
-                >Consumer default model: {{ aisaStatus.default_model }}</small
-              >
+                {{ loadingModels ? 'Loading...' : 'Fetch Models' }}
+              </button>
             </div>
           </div>
-        </div>
-      </div>
+        </template>
+      </section>
     </div>
-    <!-- End User Tab -->
 
-    <!-- System Settings Tab -->
+    <!-- System -->
     <div v-show="activeTab === 'system'" class="tab-content">
-      <div class="settings-section">
-        <h2>System Configuration</h2>
-        <div>
-          <div class="form-group checkbox-group">
-            <label for="public-read" class="checkbox-label">
-              <input type="checkbox" id="public-read" v-model="allowPublicRead" />
-              Allow Public Read Access (Stream Page)
-            </label>
-            <small>If enabled, the Stream page can be viewed without logging in.</small>
-          </div>
-          <div class="form-group checkbox-group">
-            <label for="scheduler-enabled" class="checkbox-label">
-              <input type="checkbox" id="scheduler-enabled" v-model="schedulerEnabled" />
-              Enable Scheduler (Automatic Feed Refresh)
-            </label>
-            <small v-if="schedulerEnabled">Feeds will refresh on the interval below.</small>
-            <small v-else>Scheduler is paused. Turn this on to resume automatic updates.</small>
-          </div>
-          <div class="form-group">
-            <label for="interval">Feed Refresh Interval (seconds):</label>
-            <input
-              type="number"
-              id="interval"
-              v-model="iterationInterval"
-              min="60"
-              step="60"
-              :disabled="!schedulerEnabled"
-            />
-            <small>How often the system checks for new articles.</small>
-          </div>
-          <div class="form-group checkbox-group">
-            <label for="verbose-chat-export" class="checkbox-label">
-              <input id="verbose-chat-export" type="checkbox" v-model="verboseChatExport" />
-              Verbose Chat Export
-            </label>
-            <small
-              >Include tool calls, metadata, and trace summary in exported chat markdown for all
-              users.</small
-            >
-          </div>
-          <div class="button-group">
-            <button class="secondary" @click="openSchedulerLogs">View Scheduler Logs</button>
-          </div>
+      <section class="settings-group">
+        <h2 class="settings-group-title">Access</h2>
+        <div class="settings-row inline">
+          <label class="settings-label" for="public-read">
+            Public Stream
+            <small>Anyone can read the Stream page without logging in.</small>
+          </label>
+          <input
+            id="public-read"
+            class="settings-switch"
+            type="checkbox"
+            v-model="allowPublicRead"
+          />
         </div>
-      </div>
+        <details class="settings-fold">
+          <summary>
+            <span class="settings-fold-title">
+              GitHub sign-in
+              <small>{{ githubClientId ? 'Client set' : 'Not set here' }}</small>
+            </span>
+          </summary>
+          <div class="settings-fold-body">
+            <p class="settings-desc">
+              From a GitHub OAuth app whose callback URL is this site's <code>/login</code>. The
+              environment variables <code>GITHUB_CLIENT_ID</code> and
+              <code>GITHUB_CLIENT_SECRET</code> take precedence over these.
+            </p>
+            <div class="settings-row">
+              <label class="settings-label" for="github-client-id">GitHub Client ID</label>
+              <input
+                id="github-client-id"
+                class="settings-field"
+                type="text"
+                v-model="githubClientId"
+                autocomplete="off"
+                placeholder="e.g. Ov23li..."
+              />
+            </div>
+            <div class="settings-row">
+              <label class="settings-label" for="github-client-secret">GitHub Client Secret</label>
+              <input
+                id="github-client-secret"
+                class="settings-field"
+                type="password"
+                v-model="githubClientSecret"
+                autocomplete="new-password"
+              />
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="settings-group">
+        <h2 class="settings-group-title">Feed refresh</h2>
+        <div class="settings-row inline">
+          <label class="settings-label" for="scheduler-enabled">
+            Scheduler
+            <small v-if="schedulerEnabled">Feeds refresh on the interval below.</small>
+            <small v-else>Paused. Turn this on to resume automatic updates.</small>
+          </label>
+          <input
+            id="scheduler-enabled"
+            class="settings-switch"
+            type="checkbox"
+            v-model="schedulerEnabled"
+          />
+        </div>
+        <div class="settings-row inline">
+          <label class="settings-label" for="interval">
+            Interval
+            <small>Seconds between checks for new articles.</small>
+          </label>
+          <input
+            id="interval"
+            class="settings-field short"
+            type="number"
+            v-model="iterationInterval"
+            min="60"
+            step="60"
+            :disabled="!schedulerEnabled"
+          />
+        </div>
+        <div class="settings-row inline">
+          <span class="settings-label">
+            Scheduler logs
+            <small>The last 50 entries.</small>
+          </span>
+          <button type="button" class="settings-btn" @click="openSchedulerLogs">
+            View Scheduler Logs
+          </button>
+        </div>
+      </section>
 
       <ModelCatalogEditor />
 
       <BlueskyAccount v-if="isAdmin" />
 
-      <div class="settings-section">
-        <h2>
-          <button
-            type="button"
-            class="plain-button"
-            @click="toggleSection('authentication')"
-            :aria-expanded="!collapsedSections.has('authentication')"
-          >
-            Authentication Provider Configuration
-            <span class="toggle-icon">{{
-              collapsedSections.has('authentication') ? '▶' : '▼'
-            }}</span>
-          </button>
-        </h2>
-        <div v-if="!collapsedSections.has('authentication')">
-          <p class="section-desc">
-            Sign-in with GitHub, from a GitHub OAuth app whose callback URL is this site's
-            <code>/login</code>. <br />The environment variables <code>GITHUB_CLIENT_ID</code> and
-            <code>GITHUB_CLIENT_SECRET</code> take precedence over these.
-          </p>
-
-          <div class="form-group">
-            <label for="github-client-id">GitHub Client ID:</label>
-            <input
-              type="text"
-              id="github-client-id"
-              v-model="githubClientId"
-              autocomplete="off"
-              placeholder="e.g. Ov23li..."
-            />
-          </div>
-
-          <div class="form-group">
-            <label for="github-client-secret">GitHub Client Secret:</label>
-            <input
-              type="password"
-              id="github-client-secret"
-              v-model="githubClientSecret"
-              autocomplete="new-password"
-            />
-          </div>
+      <section class="settings-group">
+        <h2 class="settings-group-title">Chat export</h2>
+        <div class="settings-row inline">
+          <label class="settings-label" for="verbose-chat-export">
+            Verbose export
+            <small
+              >Include tool calls, metadata and a trace summary in exported chat markdown, for all
+              users.</small
+            >
+          </label>
+          <input
+            id="verbose-chat-export"
+            class="settings-switch"
+            type="checkbox"
+            v-model="verboseChatExport"
+          />
         </div>
-      </div>
+      </section>
 
-      <div class="settings-section">
-        <h2>Backup & Restore</h2>
-        <div>
-          <p>
-            Export your settings to a JSON file or restore from a backup. Note: Export includes your
-            API keys.
-          </p>
-          <div class="button-group">
-            <button class="secondary" @click="exportSettings">Export Settings</button>
-            <button class="secondary" @click="triggerImport">Import Settings</button>
+      <section class="settings-group">
+        <h2 class="settings-group-title">Backup</h2>
+        <div class="settings-row">
+          <span class="settings-label">
+            Settings file
+            <small
+              >Export to a JSON file or restore from one. The export includes your API keys.</small
+            >
+          </span>
+          <div class="settings-controls">
+            <button type="button" class="settings-btn" @click="exportSettings">
+              Export Settings
+            </button>
+            <button type="button" class="settings-btn" @click="triggerImport">
+              Import Settings
+            </button>
             <input
               type="file"
               ref="fileInput"
@@ -940,12 +931,36 @@ onMounted(() => {
             />
           </div>
         </div>
-      </div>
+      </section>
     </div>
-    <!-- End System Tab -->
 
-    <div v-if="activeTab !== 'feeds'" class="actions-bar">
-      <button @click="saveSettings" class="save-all-btn">Save All Settings</button>
+    <!-- About -->
+    <div v-show="activeTab === 'about'" class="tab-content">
+      <section class="settings-group">
+        <h2 class="settings-group-title">About Moirai</h2>
+        <p class="settings-desc">{{ aboutDescription }}</p>
+        <div class="version-list">
+          <div v-for="component in componentVersions" :key="component.name" class="version-row">
+            <span class="version-name">{{ component.name }}</span>
+            <span class="version-value">{{ component.version }}</span>
+          </div>
+        </div>
+        <div class="settings-actions">
+          <button type="button" class="settings-btn" @click="copyAbout">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M8 8V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h2zm2 0h4a2 2 0 0 1 2 2v2h2V4h-8v4zm4 4H6v8h8v-8z"
+              />
+            </svg>
+            Copy details
+          </button>
+          <span v-if="copyStatus" class="copy-status" aria-live="polite">{{ copyStatus }}</span>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="activeTab === 'user' || activeTab === 'system'" class="settings-actions end">
+      <button type="button" class="settings-btn primary" @click="saveSettings">Save</button>
     </div>
 
     <div v-if="showSchedulerLogs" class="modal-backdrop">
@@ -958,7 +973,7 @@ onMounted(() => {
       >
         <div class="modal-header">
           <h3 id="scheduler-logs-title">Scheduler Logs</h3>
-          <button class="secondary" @click="closeSchedulerLogs">Close</button>
+          <button type="button" class="settings-btn" @click="closeSchedulerLogs">Close</button>
         </div>
         <div class="modal-body">
           <div v-if="schedulerLogsLoading" class="modal-state">Loading logs...</div>
@@ -982,7 +997,12 @@ onMounted(() => {
           </ul>
         </div>
         <div class="modal-footer">
-          <button class="secondary" :disabled="schedulerLogsLoading" @click="fetchSchedulerLogs">
+          <button
+            type="button"
+            class="settings-btn"
+            :disabled="schedulerLogsLoading"
+            @click="fetchSchedulerLogs"
+          >
             Refresh
           </button>
         </div>
@@ -992,63 +1012,157 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* The Stream page's frame: one column, a header with a line under it. */
 .settings-page {
-  padding: 20px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  box-sizing: border-box;
   width: 100%;
-  max-width: 800px;
+  max-width: 900px;
   margin: 0 auto;
-  padding-bottom: 80px; /* Space for fixed bottom bar if needed, currently inline */
+  padding: 20px 20px 60px;
+  text-align: left;
 }
 
-/* Tabs */
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: 2rem;
+}
+
+.signed-in-as {
+  font-size: 0.9rem;
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
 .tabs {
   display: flex;
-  margin-bottom: 20px;
+  gap: 20px;
+  margin: 10px 0 0;
   border-bottom: 2px solid var(--border-color);
+  overflow-x: auto;
 }
 
-.tab-btn {
+.tab-btn,
+.tab-btn:hover {
+  min-width: 0;
+  margin-bottom: -2px;
+  padding: 10px 0;
   background: transparent;
-  color: var(--text-color);
   border: none;
-  border-bottom: 3px solid transparent;
-  padding: 10px 20px;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  box-shadow: none;
+  color: var(--text-color);
   font-size: 1rem;
   font-weight: 500;
-  cursor: pointer;
-  border-radius: 0;
+  white-space: nowrap;
   opacity: 0.7;
-  transition: all 0.2s;
+  cursor: pointer;
 }
 
 .tab-btn:hover {
-  background: var(--button-bg);
   opacity: 1;
+}
+
+/* The row of tabs scrolls sideways, which would cut an outline drawn outside. */
+.tab-btn:focus {
+  outline-offset: -2px;
+}
+
+.tab-btn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .tab-btn.active {
-  color: var(--primary-color);
-  border-bottom-color: var(--primary-color);
+  border-bottom-color: var(--accent-text);
   opacity: 1;
-  font-weight: bold;
 }
 
-.settings-section {
-  background: var(--card-bg);
-  color: var(--text-color);
-  padding: 20px;
-  margin-bottom: 20px;
-  border-radius: 8px;
+/* The provider: radio buttons drawn as one segmented control. */
+.provider-choice {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.provider-choice label {
+  cursor: pointer;
+}
+
+.provider-choice input {
+  position: absolute;
+  opacity: 0;
+}
+
+.provider-choice span {
+  display: block;
+  min-height: 36px;
+  box-sizing: border-box;
+  margin-left: -1px;
+  padding: 6px 14px;
   border: 1px solid var(--border-color);
 }
 
+.provider-choice label:first-child span {
+  margin-left: 0;
+  border-radius: 4px 0 0 4px;
+}
+
+.provider-choice label:last-child span {
+  border-radius: 0 4px 4px 0;
+}
+
+.provider-choice input:checked + span {
+  position: relative;
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #fff;
+}
+
+.provider-choice input:disabled + span {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.provider-choice input:focus-visible + span {
+  position: relative;
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.model-controls {
+  flex: 0 1 300px;
+  flex-wrap: nowrap;
+}
+
+.model-controls .settings-field {
+  flex: 1 1 auto;
+}
+
+@media (max-width: 520px) {
+  .model-controls {
+    flex-basis: 100%;
+  }
+}
+
+code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-color) 10%, transparent);
+  font-size: 0.85em;
+}
+
 .version-list {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .version-row {
@@ -1056,178 +1170,23 @@ onMounted(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 0;
+  padding: 10px 0;
   border-bottom: 1px solid var(--border-color);
-  border-bottom-color: color-mix(in srgb, var(--border-color) 40%, transparent);
-}
-
-.version-row:last-child {
-  border-bottom: none;
 }
 
 .version-name {
   font-weight: 500;
-  font-size: 0.95rem;
-  letter-spacing: 0.01em;
 }
 
 .version-value {
-  color: var(--text-color);
-  opacity: 0.8;
   text-align: right;
-  font-size: 0.98rem;
-  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 
-.about-description {
-  margin: 10px 0 0;
-  font-size: 1.15rem;
-  line-height: 1.65;
-  max-width: 62ch;
-}
-.about-header {
-  align-items: center;
-  gap: 12px;
-}
-.about-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.copy-btn {
-  padding: 6px;
-  width: 30px;
-  height: 30px;
-  border-radius: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 0;
-}
-
-.copy-btn svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
-}
 .copy-status {
+  align-self: center;
   font-size: 0.85rem;
-  color: var(--text-color);
   opacity: 0.7;
-}
-h2 {
-  margin-top: 0;
-  color: var(--text-color);
-  border-bottom: 1px solid var(--border-color);
-  padding-bottom: 10px;
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-}
-.sub-section {
-  margin-left: 20px;
-  border-left: 2px solid var(--border-color);
-  padding-left: 20px;
-  margin-top: 20px;
-}
-.sub-section.disabled {
-  opacity: 0.5;
-  pointer-events: none;
-}
-h3 {
-  cursor: pointer;
-  display: flex;
-  justify-content: space-between;
-}
-h2 > .plain-button,
-h3 > .plain-button {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-}
-.toggle-icon {
-  transition: transform 0.2s;
-}
-.form-group {
-  margin-bottom: 15px;
-}
-.form-group label {
-  display: block;
-  margin-bottom: 5px;
-  font-weight: bold;
-}
-.checkbox-group {
-  margin: 20px 0;
-}
-.checkbox-label {
-  display: flex !important;
-  align-items: center;
-  font-weight: normal !important;
-  cursor: pointer;
-}
-.checkbox-label input {
-  width: auto !important;
-  margin-right: 10px;
-}
-.form-group input,
-.form-group select {
-  padding: 8px;
-  width: 100%;
-  max-width: 300px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background-color: var(--input-bg);
-  color: var(--input-text);
-}
-.form-group small {
-  display: block;
-  margin-top: 5px;
-  color: var(--text-color);
-  opacity: 0.7;
-}
-
-.radio-group {
-  display: flex;
-  gap: 15px;
-}
-
-.radio-group label {
-  font-weight: normal;
-}
-
-button {
-  background: var(--primary-color);
-  color: white;
-  border: none;
-  padding: 10px 20px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-button:hover {
-  background: var(--primary-hover);
-}
-
-.button-group {
-  display: flex;
-  gap: 15px;
-  margin-top: 15px;
-}
-
-button.secondary {
-  background: var(--card-bg);
-  border: 1px solid var(--border-color);
-  color: var(--text-color);
-}
-
-button.secondary:hover {
-  background: var(--input-bg);
-}
-
-.save-all-btn {
-  width: 100%;
-  padding: 15px;
-  font-size: 1.1rem;
-  margin-top: 20px;
 }
 
 .modal-backdrop {

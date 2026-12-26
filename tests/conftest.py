@@ -26,3 +26,25 @@ def no_catalog_document(monkeypatch):
     catalog.invalidate_catalog_cache()
     yield
     catalog.invalidate_catalog_cache()
+
+
+@pytest.fixture(autouse=True)
+def history_entries(request, monkeypatch):
+    """The entries written to the History (#532), instead of a CouchDB.
+
+    Every write to an Issue adds to the History; a unit test has no database
+    for it. The integration tests keep the real write.
+    """
+    from api import history
+
+    written: list[dict] = []
+    if request.node.get_closest_marker("integration") is None:
+
+        def keep(db_name: str, doc: dict) -> bool:
+            written.append(doc)
+            return True
+
+        monkeypatch.setattr(history, "create_couchdb_doc", keep)
+        # An Issue an entry refers to is looked up to be named; not found.
+        monkeypatch.setattr(history, "fetch_from_couchdb", lambda db, doc_id: None)
+    return written
