@@ -4,7 +4,7 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## [v1.0.0] — 2026-12-26
+## [v1.0.0] — 2026-12-27
 
 ### Upgrading to v1.0.0
 This release carries the work on `main` since v0.13.0: the userspace is removed (#438), the old Issue names go (#408), registration is closed by default (#452), the Google and Entra sign-in is removed (#453), feeds back off (#414–#416), the Helm values nothing read are removed (#450) and the deploy is hardened (#480). Two additions come with it and change nothing for a deployment that leaves event groups off: an automatic Event is archived instead of deleted and every Issue gets a history (#532), and Events can be linked into Trends (#393, off by default). A deployment on 0.13.1 or 0.13.2 comes to it directly; 0.13.2 differs from 0.13.1 only by the chart and deploy changes of #480, which 1.0 also has. Several interfaces change without a transition period; the entries below have the details.
