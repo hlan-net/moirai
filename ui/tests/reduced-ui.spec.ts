@@ -76,3 +76,13 @@ test('feeds are managed in Settings', async ({ page }) => {
   await expect(page.locator('.section-select')).toHaveValue('sports')
   await expect(page.locator('button[title="Bulk Import Feeds"]')).toBeVisible()
 })
+
+test('the row of Settings tabs has nothing to scroll', async ({ page }) => {
+  await mockApi(page, { loggedIn: true })
+  await page.goto('/#/settings')
+
+  const tabs = page.locator('.tabs')
+  await expect(tabs.getByRole('button', { name: 'About', exact: true })).toBeVisible()
+  // A row that can scroll shows a scrollbar beside the tabs.
+  expect(await tabs.evaluate((el) => getComputedStyle(el).overflowY)).toBe('visible')
+})
