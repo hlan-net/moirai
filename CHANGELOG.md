@@ -4,6 +4,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## Unreleased
+
+### Start-up waits for the index of the feed health backfill (#543)
+On the first start after the upgrade to 1.0.0, start-up asked for each feed's newest article through an index it had just created (`feed-url-published-index`). While CouchDB built that index the queries timed out after 10 seconds each, every one logged as an `ERROR` with a traceback, and a feed whose query timed out was left without `last_article_at` until the next start. The backfill now tries a query that times out or finds no connection again, for 60 seconds in all, and says so on one `INFO` line. When CouchDB still has not answered by then, it stops with one `WARNING` that counts the feeds left for the next start (with Helm, the scheduler's next run) instead of spending a timeout on each of them. The number it logs counts only the feeds that process wrote: a feed another process had written at the same time was counted by both.
+
+---
+
 ## [v1.0.0] — 2026-12-27
 
 ### Upgrading to v1.0.0
