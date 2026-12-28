@@ -4,6 +4,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## Unreleased
+
+### Trends: Events grouped before 1.0.0 are linked too (#393)
+An Event last written before 1.0.0 names no embedding model (`event.embedding_model` came with #532), and the linking left out every Event that did not name the current one. A deployment that already had event groups therefore got no Trends from its stored Events: only Events written after the upgrade could link, and only with each other. Such an Event is now read as of the one model there has been since the grouping began.
+
+---
+
 ## [v1.0.0] — 2026-12-27
 
 ### Upgrading to v1.0.0

@@ -340,6 +340,18 @@ def test_only_live_events_of_this_model_are_linked() -> None:
     assert [event.id for event in found] == ["e1"]
 
 
+def test_an_event_written_before_the_model_was_named_is_linked() -> None:
+    """The Events of a deployment that grouped before #532 name no model."""
+    db = FakeDb()
+    old, new = _event("e1", 0, days_ago=5), _event("e2", 10)
+    del old["event"]["embedding_model"]
+    del new["event"]["embedding_model"]
+
+    _run(db, [old, new])
+
+    assert _ids(db.trends()[0]) == ["e1", "e2"]
+
+
 def test_a_person_s_title_of_an_event_is_the_one_the_trend_lists() -> None:
     renamed = _event("e1", 0)
     renamed["title"] = "What I call it"
