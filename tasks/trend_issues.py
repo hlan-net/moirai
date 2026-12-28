@@ -219,7 +219,10 @@ def events_of(issues: Iterable[Mapping]) -> list[Event]:
         if not event_issues.is_event_issue(issue):
             continue
         event = issue["event"]
-        if event.get("merged_into") or event.get("embedding_model") != EMBEDDING_MODEL:
+        # An Event last written before #532 names no model. There has been
+        # one model since the grouping began, so its centroid is of this one.
+        model = event.get("embedding_model") or EMBEDDING_MODEL
+        if event.get("merged_into") or model != EMBEDDING_MODEL:
             continue
         centroid = _centroid(event.get("centroid"))
         first, last = event.get("first_published"), event.get("last_published")
