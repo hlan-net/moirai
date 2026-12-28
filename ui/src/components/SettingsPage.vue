@@ -1044,12 +1044,14 @@ onMounted(() => {
   overflow-wrap: anywhere;
 }
 
+/* No overflow here: a tab's line sits on the row's own (margin-bottom: -2px), and a
+   row that scrolls sideways would then also scroll up and down and show a scrollbar. */
 .tabs {
   display: flex;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 0 20px;
   margin: 10px 0 0;
   border-bottom: 2px solid var(--border-color);
-  overflow-x: auto;
 }
 
 .tab-btn,
@@ -1072,11 +1074,6 @@ onMounted(() => {
 
 .tab-btn:hover {
   opacity: 1;
-}
-
-/* The row of tabs scrolls sideways, which would cut an outline drawn outside. */
-.tab-btn:focus {
-  outline-offset: -2px;
 }
 
 .tab-btn:focus:not(:focus-visible) {
