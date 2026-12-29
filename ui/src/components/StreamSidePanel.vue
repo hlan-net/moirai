@@ -3,10 +3,13 @@
 // the flow. An article shows its summary; an issue (an event or a trend) its
 // description and articles. Below either is the conversation about it.
 import { computed, onMounted, ref, watch } from 'vue'
+import BlueskyShare from './BlueskyShare.vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
 import { EVENT_GROUP_ORIGIN, automaticNote, type Article, type IssueRef } from '../utils/article'
+import { loadAuthConfig } from '../utils/authConfig'
 import { isValidUrl } from '../utils/formatters'
+import { useAuthStore } from '../stores/auth'
 import type { SubjectRef } from '../utils/streamSubject'
 
 interface Issue {
@@ -35,6 +38,13 @@ const emit = defineEmits<{
   close: []
   open: [subject: SubjectRef]
 }>()
+
+const authStore = useAuthStore()
+// Sharing posts from the deployment's one account: an admin's action, and
+// only when the deployment has an account (#379, #474). Its handle is told to a
+// signed-in caller only (#483), and the dialog names it.
+const blueskyHandle = ref('')
+const canShare = computed(() => blueskyHandle.value !== '' && authStore.user?.role === 'admin')
 
 const closeButton = ref<HTMLButtonElement | null>(null)
 const issue = ref<Issue | null>(null)
@@ -156,7 +166,12 @@ const formatTime = (value: string) => {
 }
 
 // Focus moves into the column when it opens; the page returns it on close.
-onMounted(() => closeButton.value?.focus())
+onMounted(() => {
+  closeButton.value?.focus()
+  void loadAuthConfig().then((config) => {
+    blueskyHandle.value = typeof config.bluesky_handle === 'string' ? config.bluesky_handle : ''
+  })
+})
 </script>
 
 <template>
@@ -192,6 +207,12 @@ onMounted(() => closeButton.value?.focus())
             <a :href="article.link" target="_blank" rel="noopener">Open the article</a>
           </p>
           <p v-if="plainSummary" class="side-text">{{ plainSummary }}</p>
+          <BlueskyShare
+            v-if="canShare"
+            route="/api/articles/share"
+            :subject="{ link: article.link }"
+            :account="blueskyHandle"
+          />
           <div v-if="articleIssues.length" class="side-refs">
             <span class="side-label">In</span>
             <template v-for="ref in articleIssues" :key="`${ref.kind}:${ref.id || ref.name}`">
@@ -227,6 +248,12 @@ onMounted(() => closeButton.value?.focus())
           </p>
           <p v-if="issue.description" class="side-text">{{ issue.description }}</p>
           <p v-else class="side-text muted">No description yet.</p>
+          <!-- Text only: an Issue has no address a reader outside can open. -->
+          <BlueskyShare
+            v-if="canShare"
+            :route="`/api/issues/${encodeURIComponent(issue._id)}/share`"
+            :account="blueskyHandle"
+          />
           <div v-if="nestedIssues.length" class="side-refs">
             <span class="side-label">Holds</span>
             <button

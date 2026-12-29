@@ -2,6 +2,7 @@
 Input validation utilities for Moirai API
 """
 
+import html
 import re
 import uuid
 from enum import Enum
@@ -415,10 +416,70 @@ class SocialPlatform(str, Enum):
     BLUESKY = "bluesky"
 
 
-class ShareIssueRequest(BaseModel):
-    """Validation for sharing an issue to a social platform."""
+def _plain_text(value: str) -> str:
+    """bleach.clean() for a field that is posted as plain text: markup is
+    dropped, and the characters bleach escapes (&, <) are given back."""
+    return html.unescape(bleach.clean(value, tags=[], strip=True)).strip()
+
+
+class ShareIssuePreviewRequest(BaseModel):
+    """Validation for proposing the post about an issue (#474)."""
 
     platform: SocialPlatform
+
+
+class ShareIssueRequest(ShareIssuePreviewRequest):
+    """Validation for sharing an issue to a social platform.
+
+    With ``text`` (the text the reader reviewed, #474) exactly that is posted.
+    Without it the server writes the post and sends it unseen, as before
+    (owner's decision of 2026-12-11). A text that is given but empty is
+    refused, not taken for a missing one.
+    """
+
+    text: Optional[str] = Field(None, min_length=1, max_length=300)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        text = _plain_text(v)
+        if not text:
+            raise ValueError("The post is empty")
+        return text
+
+
+class ShareArticlePreviewRequest(BaseModel):
+    """Validation for proposing the post about an article (#379)."""
+
+    platform: SocialPlatform
+    # The article's link, which is what the stream knows an article by.
+    link: str = Field(..., min_length=1, max_length=2048)
+
+    @field_validator("link")
+    @classmethod
+    def sanitize_link(cls, v: str) -> str:
+        # The validator runs after min_length: blanks or markup alone would
+        # pass as "" and be looked up, a 404 where the request is a 400.
+        link = _plain_text(v)
+        if not link:
+            raise ValueError("The link is empty")
+        return link
+
+
+class ShareArticleRequest(ShareArticlePreviewRequest):
+    """Validation for posting an article, with the text the reader reviewed."""
+
+    text: str = Field(..., min_length=1, max_length=300)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, v: str) -> str:
+        text = _plain_text(v)
+        if not text:
+            raise ValueError("The post is empty")
+        return text
 
 
 # --- Model catalog (admin UI) ---

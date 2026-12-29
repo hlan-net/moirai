@@ -131,7 +131,7 @@ def _share(app, monkeypatch, handle: str, password: str):
     monkeypatch.setenv("BLUESKY_HANDLE", handle)
     monkeypatch.setenv("BLUESKY_APP_PASSWORD", password)
     with (
-        patch("api.auth.verify_request_auth", side_effect=_as("user-2")),
+        patch("api.auth.verify_request_auth", side_effect=_as("admin-2", "admin")),
         patch(
             "api.routes.fetch_from_couchdb",
             return_value={"_id": "i1", "userspace": FOREIGN, "members": []},
