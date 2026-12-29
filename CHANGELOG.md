@@ -6,6 +6,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### A place in a changes feed that CouchDB saved with 202 is no longer logged as an error
+The four listeners of a changes feed (enrichment, annotation, event groups, the agent orchestrator) took only 200 and 201 as a saved place (`config/*_last_seq`). A CouchDB cluster answers 202 when a write is stored before every node the quorum asks for has confirmed it, as can happen while its pods restart, and the listeners logged that as a failure (`EventGroupWorker: last_seq not saved: {"ok":true,...}`) though the place was saved. 202 now counts as saved (`COUCHDB_WRITE_OK` in `api/db_constants.py`), and the event group worker's message names the status. Other writes that take only 200 and 201 are unchanged.
+
 ### Trends: one subject is not stored twice (#393)
 Read from the first run on real articles (production, 1.0.1: 54 Trends of 210 Events): one subject was stored as two Trends of the same fifteen Events, and another as Trends of 25 and 24 Events with 21 in common. Two Trends can begin in one run from different pairs of Events and then grow into the same Events.
 
