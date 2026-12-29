@@ -4,7 +4,14 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## Unreleased
+## [v1.0.1] — 2026-12-29
+
+### Upgrading to v1.0.1
+A patch release: fixes for what the first days of 1.0.0 in production showed. No Helm value is added or removed, and the upgrade command of `docs/releasing.md` (step 6) works as it is.
+
+- **The admin's sign-in address may change.** Where `ADMIN_USERNAME` is itself an address (`me@localhost.local`), 1.0.0 and earlier made the admin as `me@localhost.local@localhost.local`. The first start of 1.0.1 renames that user to the address of `ADMIN_USERNAME` and logs `Default admin user '...' renamed to '...': sign in with that address.` The password, the user id and what belongs to the user stay. A deployment whose `ADMIN_USERNAME` has no `@` is not touched.
+- **After the deploy:** the scheduler's log no longer has `Starting cleanup task...` or `Cleanup:` lines, and the worker's has them once at its start. With event groups and Trends on, the worker logs `Linked the Events: N Trend(s) made` after a grouping (#393).
+- **Rolling back** to 1.0.0 needs nothing: a renamed admin is not renamed back, and 1.0.0 then makes a second admin under the doubled address with the password of `ADMIN_PASSWORD`.
 
 ### The cleanup runs in the worker only (#545)
 `tasks.init.run()` started the cleanup thread in every process that initialises the database: the worker, and the scheduler at each run, so every 10 minutes with the Helm CronJob, where it was cut off when the job ended some 50 seconds later. Two cleanups could run at once, and since 1.0.0 each could write the same archived or deleted Issue to the History. The cleanup is now started by the worker alone (`init.start_cleanup()` in `run_worker.py`), when it starts and then once a day; the scheduler, the API and `python main.py` only initialise the database. A deployment that runs the scheduler without a worker gets no cleanup; neither the chart nor `docker-compose.yml` is such a deployment. An entry that two cleanups wrote twice stays in the History, which only grows.
@@ -20,6 +27,12 @@ On the first start after the upgrade to 1.0.0, start-up asked for each feed's ne
 
 ### Trends: Events grouped before 1.0.0 are linked too (#393)
 An Event last written before 1.0.0 names no embedding model (`event.embedding_model` came with #532), and the linking left out every Event that did not name the current one. A deployment that already had event groups therefore got no Trends from its stored Events: only Events written after the upgrade could link, and only with each other. Such an Event is now read as of the one model there has been since the grouping began.
+
+### Settings: no scrollbar beside the tabs (#544)
+Browsers with classic scrollbars drew a vertical scrollbar at the end of the row of tabs on the Settings page. The row now wraps instead of scrolling.
+
+### Dependency updates (#536–#542)
+Python: mcp 2.4.1, httpx2 2.18.2, openai 3.76.1 and atproto 0.0.76. UI: vue-router 5.7.7, axios 1.23, dompurify 3.5.2, marked 18.4.4 and, for development, vite 8.4.6, vue-tsc 3.4.4 and lint-staged 17.7.1. The MCP inspector image in `docker-compose.yml` is 2.21.0.
 
 ---
 
