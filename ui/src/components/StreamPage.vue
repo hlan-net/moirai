@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, computed, watch } from 'vue'
+import { nextTick, onDeactivated, onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   EVENT_GROUP_ORIGIN,
@@ -737,11 +737,22 @@ function hideDotDetailsListener() {
   hideDotDetails()
 }
 
-watch(dotDetailsPinned, (pinned) => {
+// App.vue keeps the page alive: leaving it for Settings deactivates it, and
+// details left open would keep their listeners on the document.
+onDeactivated(hideDotDetailsListener)
+
+// The cleanup also runs if the page is unmounted with the details open: the
+// watcher is stopped before onUnmounted, so a change made there is not seen.
+watch(dotDetailsPinned, (pinned, _before, onCleanup) => {
+  if (!pinned) return
   for (const [type, listener] of PINNED_LISTENERS) {
-    if (pinned) document.addEventListener(type, listener, true)
-    else document.removeEventListener(type, listener, true)
+    document.addEventListener(type, listener, true)
   }
+  onCleanup(() => {
+    for (const [type, listener] of PINNED_LISTENERS) {
+      document.removeEventListener(type, listener, true)
+    }
+  })
 })
 
 const showDotDetails = (article: Article, event: Event) => {

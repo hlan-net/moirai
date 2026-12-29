@@ -157,3 +157,26 @@ test('Enter on the focused dots keeps the details open, and Escape closes them',
   await page.keyboard.press('Escape')
   await expect(popover).toHaveCount(0)
 })
+
+test('leaving the page with the details open leaves no listener behind', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/#/stream')
+  await expect(page.getByRole('link', { name: 'Storm Warning' })).toBeVisible()
+
+  await dotsOf(page, 'Storm Warning').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('tooltip')).toBeVisible()
+
+  await page.evaluate(() => {
+    window.location.hash = '#/settings'
+  })
+  await expect(page.getByRole('link', { name: 'Storm Warning' })).toHaveCount(0)
+
+  // The open details took Escape for themselves; nothing does after them.
+  const prevented = await page.evaluate(() => {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(event)
+    return event.defaultPrevented
+  })
+  expect(prevented).toBe(false)
+})
