@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, computed, watch } from 'vue'
+import { nextTick, onDeactivated, onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   EVENT_GROUP_ORIGIN,
@@ -576,6 +576,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  hideDotDetails()
   if (refreshInterval !== null) {
     clearInterval(refreshInterval)
   }
@@ -653,6 +654,107 @@ const hasDots = (article: Article) =>
   !!article.events?.length ||
   !!article.trends?.length
 
+// A finger has no hover: a tap on a row's dots opens the details and keeps
+// them open, and there the events and trends are buttons. Between the finger
+// going down and its click, the mouse events a browser makes up for a tap
+// are not a hover.
+let touchTap = false
+const dotDetailsPinned = ref(false)
+
+const onDotsPointerDown = (event: PointerEvent) => {
+  touchTap = event.pointerType === 'touch'
+}
+
+const endTouchTap = () => {
+  touchTap = false
+}
+
+const hoverDotDetails = (article: Article, event: Event) => {
+  if (touchTap || dotDetailsPinned.value) return
+  showDotDetails(article, event)
+}
+
+const unhoverDotDetails = () => {
+  if (touchTap || dotDetailsPinned.value) return
+  hideDotDetails()
+}
+
+const onDotsClick = (article: Article, event: Event) => {
+  if (!touchTap) return
+  touchTap = false
+  togglePinnedDetails(article, event)
+}
+
+// Enter on the focused dots does what a tap does: the details stay open.
+const onDotsEnter = (article: Article, event: Event) => {
+  event.preventDefault()
+  togglePinnedDetails(article, event)
+}
+
+const togglePinnedDetails = (article: Article, event: Event) => {
+  if (dotDetailsPinned.value && hoveredArticle.value === article) {
+    hideDotDetails()
+    return
+  }
+  showDotDetails(article, event)
+  dotDetailsPinned.value = true
+}
+
+// With a mouse a dot opens its event or trend; a tap is the row's (above).
+const onDotButtonClick = (article: Article, kind: IssueRef['kind'], event: Event) => {
+  if (touchTap) return
+  event.stopPropagation()
+  openFromDot(article, kind, event)
+}
+
+// Only a logged-in user has the side column the buttons open.
+const detailsOpen = computed(() => dotDetailsPinned.value && isAuthenticated.value)
+
+const openFromDetails = (article: Article, ref: IssueRef) => {
+  openSubjectRef(ref.id ? { type: 'issue', id: ref.id } : { type: 'article', link: article.link })
+}
+
+// Pinned details close on a touch anywhere else, a scroll or Escape.
+const closePinnedOutside = (event: Event) => {
+  const target = event.target
+  if (target instanceof Element && target.closest('.dot-popover, .compact-tags')) return
+  hideDotDetails()
+}
+
+const closePinnedOnEscape = (event: KeyboardEvent) => {
+  if (event.key !== 'Escape') return
+  event.preventDefault()
+  hideDotDetails()
+}
+
+const PINNED_LISTENERS: [string, EventListener][] = [
+  ['pointerdown', closePinnedOutside],
+  ['scroll', hideDotDetailsListener],
+  ['keydown', closePinnedOnEscape as EventListener],
+]
+
+function hideDotDetailsListener() {
+  hideDotDetails()
+}
+
+// App.vue keeps the page alive: leaving it for Settings deactivates it, and
+// details left open would keep their listeners on the document.
+onDeactivated(hideDotDetailsListener)
+
+// The cleanup also runs if the page is unmounted with the details open: the
+// watcher is stopped before onUnmounted, so a change made there is not seen.
+watch(dotDetailsPinned, (pinned, _before, onCleanup) => {
+  if (!pinned) return
+  for (const [type, listener] of PINNED_LISTENERS) {
+    document.addEventListener(type, listener, true)
+  }
+  onCleanup(() => {
+    for (const [type, listener] of PINNED_LISTENERS) {
+      document.removeEventListener(type, listener, true)
+    }
+  })
+})
+
 const showDotDetails = (article: Article, event: Event) => {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const placeAbove = rect.bottom > window.innerHeight * 0.6
@@ -666,6 +768,7 @@ const showDotDetails = (article: Article, event: Event) => {
 
 const hideDotDetails = () => {
   hoveredArticle.value = null
+  dotDetailsPinned.value = false
 }
 
 const toggleTheme = () => {
@@ -827,10 +930,14 @@ const toggleTheme = () => {
                   class="compact-tags"
                   tabindex="0"
                   aria-describedby="dot-details-popover"
-                  @mouseenter="showDotDetails(article, $event)"
-                  @mouseleave="hideDotDetails"
-                  @focus="showDotDetails(article, $event)"
-                  @blur="hideDotDetails"
+                  @pointerdown="onDotsPointerDown"
+                  @pointercancel="endTouchTap"
+                  @mouseenter="hoverDotDetails(article, $event)"
+                  @mouseleave="unhoverDotDetails"
+                  @focus="hoverDotDetails(article, $event)"
+                  @blur="unhoverDotDetails"
+                  @click="onDotsClick(article, $event)"
+                  @keydown.enter.self="onDotsEnter(article, $event)"
                 >
                   <span
                     v-if="article.annotations?.priority === 'high'"
@@ -856,7 +963,7 @@ const toggleTheme = () => {
                         class="dot-tag dot-btn"
                         :class="dotClasses(article, kind)"
                         :aria-label="dotLabel(article, kind)"
-                        @click.stop="openFromDot(article, kind, $event)"
+                        @click="onDotButtonClick(article, kind, $event)"
                       >
                         {{ dotCount(article, kind) }}
                       </button>
@@ -994,7 +1101,7 @@ const toggleTheme = () => {
           id="dot-details-popover"
           role="tooltip"
           class="dot-popover"
-          :class="{ 'place-above': popoverPos.placeAbove }"
+          :class="{ 'place-above': popoverPos.placeAbove, pinned: dotDetailsPinned }"
           :style="{ top: `${popoverPos.top}px`, right: `${popoverPos.right}px` }"
         >
           <div v-if="hoveredArticle.annotations?.priority === 'high'" class="dot-popover-row">
@@ -1023,14 +1130,17 @@ const toggleTheme = () => {
             <span class="dot-tag event-dot"></span>
             <span class="dot-popover-label">Events</span>
             <span class="dot-popover-tags">
-              <span
+              <component
+                :is="detailsOpen ? 'button' : 'span'"
                 v-for="ref in refsOfKind(hoveredArticle, 'event')"
                 :key="ref.id || ref.name"
+                :type="detailsOpen ? 'button' : undefined"
                 class="tag tag-event"
+                @click="detailsOpen && openFromDetails(hoveredArticle, ref)"
                 >{{ ref.name
                 }}<span v-if="ref.automatic" class="tag-note">
                   · {{ automaticNote(ref.sources, ref.languages) }}</span
-                ></span
+                ></component
               >
             </span>
           </div>
@@ -1038,9 +1148,15 @@ const toggleTheme = () => {
             <span class="dot-tag trend-dot"></span>
             <span class="dot-popover-label">Trends</span>
             <span class="dot-popover-tags">
-              <span v-for="trend in hoveredArticle.trends" :key="trend" class="tag tag-trend">{{
-                trend
-              }}</span>
+              <component
+                :is="detailsOpen ? 'button' : 'span'"
+                v-for="ref in refsOfKind(hoveredArticle, 'trend')"
+                :key="ref.id || ref.name"
+                :type="detailsOpen ? 'button' : undefined"
+                class="tag tag-trend"
+                @click="detailsOpen && openFromDetails(hoveredArticle, ref)"
+                >{{ ref.name }}</component
+              >
             </span>
           </div>
           <div v-if="hoveredArticle.annotations?.topics?.length" class="dot-popover-row">
@@ -1421,7 +1537,10 @@ const toggleTheme = () => {
   background-color: #d32f2f;
 }
 
+/* Not the 40px a button is given on a phone (style.css): a dot stays a dot. */
 .dot-btn {
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   border: none;
   box-shadow: none;
@@ -1446,6 +1565,8 @@ const toggleTheme = () => {
 .discuss-btn {
   align-self: center;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 2px 4px;
   background: transparent;
   border: none;
@@ -1490,6 +1611,25 @@ const toggleTheme = () => {
   font-size: 0.85rem;
   text-align: left;
   pointer-events: none;
+}
+
+/* Opened by a tap: it stays, and its events and trends can be tapped. */
+.dot-popover.pinned {
+  pointer-events: auto;
+}
+
+.dot-popover.pinned .dot-popover-row {
+  align-items: center;
+}
+
+.dot-popover-tags button.tag {
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 12px;
+  box-shadow: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .dot-popover.place-above {
@@ -1785,6 +1925,12 @@ const toggleTheme = () => {
   .inline-source {
     flex-shrink: 1;
     max-width: min(140px, 30vw);
+  }
+
+  /* The Discuss button is 40px high here, as every button on a phone: the
+     row's text and dots sit at its middle, not above it. */
+  .compact-row {
+    align-items: center;
   }
 }
 </style>
