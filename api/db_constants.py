@@ -123,3 +123,9 @@ def without_automatic_events(selector: dict) -> dict:
     if not selector:
         return made_by_somebody
     return {"$and": [selector, made_by_somebody]}
+
+
+# What CouchDB answers to a write it has taken. 202 is a write stored by
+# fewer nodes of a cluster than the quorum asks for, before the others have
+# confirmed it: it is saved, and reaches the rest by itself.
+COUCHDB_WRITE_OK = (200, 201, 202)

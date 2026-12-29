@@ -4,6 +4,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## Unreleased
+
+### A place in a changes feed that CouchDB saved with 202 is no longer logged as an error
+The four listeners of a changes feed (enrichment, annotation, event groups, the agent orchestrator) took only 200 and 201 as a saved place (`config/*_last_seq`). A CouchDB cluster answers 202 when a write is stored before every node the quorum asks for has confirmed it, as can happen while its pods restart, and the listeners logged that as a failure (`EventGroupWorker: last_seq not saved: {"ok":true,...}`) though the place was saved. 202 now counts as saved (`COUCHDB_WRITE_OK` in `api/db_constants.py`), and the event group worker's message names the status. Other writes that take only 200 and 201 are unchanged.
+
+---
+
 ## [v1.0.1] — 2026-12-29
 
 ### Upgrading to v1.0.1
