@@ -9,6 +9,7 @@ import requests
 
 from api.db import query_couchdb, update_couchdb_doc_safe
 from api.db_config import get_couchdb_uri
+from api.db_constants import COUCHDB_WRITE_OK
 from api.validation import ALLOWED_LOGIC_MODULES, AgentStatus, AgentTriggerType
 from api.llm.catalog import PURPOSE_EVENT_SYNTHESIS, catalog_entry
 from api.llm.catalog import resolve_llm_config
@@ -181,7 +182,7 @@ class AgentOrchestrator(threading.Thread):
                 json=doc,
                 timeout=10,
             )
-            if res.status_code not in (200, 201):
+            if res.status_code not in COUCHDB_WRITE_OK:
                 logger.error(
                     f"AgentOrchestrator: failed to save last_seq: "
                     f"{res.status_code} {res.text}"
