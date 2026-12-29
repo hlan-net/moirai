@@ -52,7 +52,13 @@ from .auth import get_auth_config
 
 import uuid  # Import uuid
 
-from api.enrichment import enrich_articles_with_issues, invalidate_feed_mappings_cache
+from api.enrichment import (
+    enrich_articles_with_issues,
+    invalidate_feed_mappings_cache,
+    issues_holding,
+    language_count,
+    source_count,
+)
 from api.feed_ops import process_bulk_import_url
 from api.rss_ops import MOIRAI_RSS_NS, generate_rss_item_xml
 from tasks.sections import (
@@ -84,6 +90,7 @@ from api.issue_fields import (
 )
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
+    EVENT_GROUP_ORIGIN,
     ARTICLE_SEARCH_TEXT_FIELDS,
     MONGO_REGEX,
     MONGO_OR,
@@ -887,6 +894,7 @@ def get_issue(issue_id):
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
     if request.args.get("expand") == "issues":
         issue["nested_issues"] = _nested_issue_summaries(issue)
+        issue["parent_issues"] = issues_holding(issue_id)
     return jsonify(issue)
 
 
@@ -899,6 +907,11 @@ def _nested_issue_summaries(issue: dict) -> list[dict]:
 
     A trend's articles are those of its events; the Stream page's side column
     asks for them with ``?expand=issues`` (#376). One level is resolved.
+
+    An Event of the grouping comes with when it was reported, by how many
+    publishers and in how many languages, which is what the side column
+    draws a Trend's timeline from (#393). An Event that no longer exists is
+    listed as the Trend remembers it, marked ``gone``.
     """
     held_ids = [
         str(member["id"])
@@ -914,24 +927,64 @@ def _nested_issue_summaries(issue: dict) -> list[dict]:
     )
     children_by_id = {child.get("_id"): child for child in children}
 
+    remembered = _remembered_events(issue)
     summaries = []
     for held_id in held_ids:
         child = children_by_id.get(held_id)
-        if not child:
-            continue
-        summaries.append(
+        if child:
+            summaries.append(_nested_summary(child))
+        elif held_id in remembered:
+            summaries.append(remembered[held_id])
+    return summaries
+
+
+def _nested_summary(child: dict) -> dict:
+    summary = {
+        "id": child.get("_id"),
+        TITLE: child.get(TITLE),
+        KIND: child.get(KIND),
+        "article_links": [
+            m["id"]
+            for m in child.get(MEMBERS) or []
+            if m.get("type") == ARTICLE and m.get("id")
+        ],
+    }
+    event = child.get("event")
+    if child.get("origin") == EVENT_GROUP_ORIGIN and isinstance(event, dict):
+        summary.update(
             {
-                "id": child.get("_id"),
-                TITLE: child.get(TITLE),
-                KIND: child.get(KIND),
-                "article_links": [
-                    m["id"]
-                    for m in child.get(MEMBERS) or []
-                    if m.get("type") == ARTICLE and m.get("id")
-                ],
+                "first_published": event.get("first_published"),
+                "last_published": event.get("last_published"),
+                "sources": source_count(child),
+                "languages": language_count(child),
+                "archived": bool(event.get("archived_at")),
             }
         )
-    return summaries
+    return summary
+
+
+def _remembered_events(issue: dict) -> dict[str, dict]:
+    """The Events an automatic Trend lists, as it knew them, by id.
+
+    The Trend outlives its Events (#532), and a timeline with holes in it
+    says less than one that names what was there.
+    """
+    trend = issue.get("trend")
+    listed = trend.get("events") if isinstance(trend, dict) else None
+    remembered = {}
+    for entry in listed if isinstance(listed, list) else []:
+        if not isinstance(entry, dict) or not entry.get("id"):
+            continue
+        remembered[str(entry["id"])] = {
+            "id": str(entry["id"]),
+            TITLE: entry.get(TITLE),
+            KIND: KIND_EVENT,
+            "article_links": [],
+            "first_published": entry.get("first_published"),
+            "last_published": entry.get("last_published"),
+            "gone": True,
+        }
+    return remembered
 
 
 @api_blueprint.route("/issues/<issue_id>", methods=["DELETE"])
