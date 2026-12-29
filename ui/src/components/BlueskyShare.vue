@@ -1,13 +1,16 @@
 <script setup lang="ts">
-// Share an article to Bluesky, reviewed before posting (#379). The server
-// proposes a text (nothing is posted); the reader edits it; Post sends exactly
-// that text. Cancel discards it and calls nothing.
+// Share a subject of the side column to Bluesky, reviewed before posting: an
+// article (#379) or an Event or a Trend (#474). The server proposes a text
+// (nothing is posted); the reader edits it; Post sends exactly that text.
+// Cancel discards it and calls nothing.
 import { computed, ref, watch } from 'vue'
 import { authFetch } from '../utils/authFetch'
 
 const props = defineProps<{
-  // The article's link: what the stream knows an article by.
-  link: string
+  // The share route: `${route}/preview` proposes, `route` posts.
+  route: string
+  // What else the requests name the subject by, e.g. an article's link.
+  subject?: Record<string, string>
   // The handle of the account the post goes out under.
   account: string
 }>()
@@ -16,9 +19,11 @@ const state = ref<'idle' | 'loading' | 'editing' | 'sending' | 'shared'>('idle')
 const text = ref('')
 const maxChars = ref(300)
 const error = ref('')
-// Said with the proposed text when the model did not write it.
+// Said by the preview when the model did not write the text (#495).
 const notice = ref('')
 const postUrl = ref('')
+// An Issue is posted once (#494): the server names the earlier post.
+const alreadyShared = ref(false)
 
 // Counted as the server counts: in characters, not UTF-16 units, of the text
 // without the blanks around it, and with the link the server appends when
@@ -26,30 +31,32 @@ const postUrl = ref('')
 const chars = (value: string) => Array.from(value).length
 const remaining = computed(() => {
   const body = text.value.trim()
-  const appended = body.includes(props.link) ? 0 : chars(props.link) + 1
+  // An article's post carries its link; an Issue's is text only.
+  const link = props.subject?.link ?? ''
+  const appended = link && !body.includes(link) ? chars(link) + 1 : 0
   return maxChars.value - chars(body) - appended
 })
 const canPost = computed(
   () => state.value === 'editing' && text.value.trim().length > 0 && remaining.value >= 0
 )
 
+const subjectKey = computed(() => `${props.route} ${JSON.stringify(props.subject ?? {})}`)
+
 // Each request has a number, and an answer is used only while its number is
-// the newest: the link alone would let the answer for an article that was
-// left and opened again land on its fresh form.
+// the newest: the subject alone would let the answer for one that was left
+// and opened again land on its fresh form.
 let latest = 0
 
-// Another article starts over.
-watch(
-  () => props.link,
-  () => {
-    latest += 1
-    state.value = 'idle'
-    text.value = ''
-    error.value = ''
-    notice.value = ''
-    postUrl.value = ''
-  }
-)
+// Another subject starts over.
+watch(subjectKey, () => {
+  latest += 1
+  state.value = 'idle'
+  text.value = ''
+  error.value = ''
+  notice.value = ''
+  postUrl.value = ''
+  alreadyShared.value = false
+})
 
 const errorOf = async (response: Response, fallback: string) => {
   try {
@@ -61,11 +68,27 @@ const errorOf = async (response: Response, fallback: string) => {
 }
 
 const post = async (path: string, extra: Record<string, string> = {}) =>
-  authFetch(`/api/articles/share${path}`, {
+  authFetch(`${props.route}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ platform: 'bluesky', link: props.link, ...extra }),
+    body: JSON.stringify({ platform: 'bluesky', ...props.subject, ...extra }),
   })
+
+// 409: shared before. The earlier post is shown instead of a new one.
+const showEarlierPost = async (response: Response, mine: number) => {
+  let body: { url?: string } = {}
+  try {
+    body = await response.json()
+  } catch {
+    // No body: "Already shared" still says it.
+  }
+  if (mine !== latest) return
+  postUrl.value = body.url || ''
+  alreadyShared.value = true
+  text.value = ''
+  notice.value = ''
+  state.value = 'shared'
+}
 
 const propose = async () => {
   const mine = ++latest
@@ -75,6 +98,7 @@ const propose = async () => {
   try {
     const response = await post('/preview')
     if (mine !== latest) return
+    if (response.status === 409) return showEarlierPost(response, mine)
     if (!response.ok) {
       const message = await errorOf(response, 'The post could not be proposed.')
       if (mine !== latest) return
@@ -105,6 +129,7 @@ const send = async () => {
   try {
     const response = await post('', { text: text.value })
     if (mine !== latest) return
+    if (response.status === 409) return showEarlierPost(response, mine)
     if (!response.ok) {
       // The text stays for another try.
       const message = await errorOf(response, 'The post failed.')
@@ -116,10 +141,12 @@ const send = async () => {
     const body = await response.json()
     if (mine !== latest) return
     postUrl.value = body.url || ''
+    // Posted but not recorded on the Issue: said, so that nobody posts again.
+    error.value = body.warning || ''
     notice.value = ''
     state.value = 'shared'
   } catch (failure) {
-    console.error('Failed to share the article:', failure)
+    console.error('Failed to share:', failure)
     if (mine !== latest) return
     error.value = 'The post failed.'
     state.value = 'editing'
@@ -136,10 +163,10 @@ const cancel = () => {
 </script>
 
 <template>
-  <div class="article-share">
+  <div class="bluesky-share">
     <template v-if="state === 'shared'">
       <p class="share-done" role="status">
-        Shared
+        {{ alreadyShared ? 'Already shared' : 'Shared' }}
         <template v-if="postUrl">
           ·
           <a :href="postUrl" target="_blank" rel="noopener">Open the post</a>
@@ -190,7 +217,7 @@ const cancel = () => {
 </template>
 
 <style scoped>
-.article-share {
+.bluesky-share {
   margin: 0 0 8px;
 }
 
@@ -274,6 +301,13 @@ textarea {
 button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
+}
+
+.share-notice {
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border-inline-start: 3px solid var(--primary-color);
+  font-size: 0.85rem;
 }
 
 .share-done {
