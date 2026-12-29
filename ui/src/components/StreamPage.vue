@@ -682,6 +682,16 @@ const unhoverDotDetails = () => {
 const onDotsClick = (article: Article, event: Event) => {
   if (!touchTap) return
   touchTap = false
+  togglePinnedDetails(article, event)
+}
+
+// Enter on the focused dots does what a tap does: the details stay open.
+const onDotsEnter = (article: Article, event: Event) => {
+  event.preventDefault()
+  togglePinnedDetails(article, event)
+}
+
+const togglePinnedDetails = (article: Article, event: Event) => {
   if (dotDetailsPinned.value && hoveredArticle.value === article) {
     hideDotDetails()
     return
@@ -916,6 +926,7 @@ const toggleTheme = () => {
                   @focus="hoverDotDetails(article, $event)"
                   @blur="unhoverDotDetails"
                   @click="onDotsClick(article, $event)"
+                  @keydown.enter.self="onDotsEnter(article, $event)"
                 >
                   <span
                     v-if="article.annotations?.priority === 'high'"

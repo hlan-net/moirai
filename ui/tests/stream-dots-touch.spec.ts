@@ -142,3 +142,18 @@ test('with a mouse a dot still opens its trend', async ({ page }) => {
     page.getByRole('complementary').getByRole('heading', { name: 'Wild weather' })
   ).toBeVisible()
 })
+
+test('Enter on the focused dots keeps the details open, and Escape closes them', async ({
+  page,
+}) => {
+  await mockApi(page)
+  await page.goto('/#/stream')
+  await expect(page.getByRole('link', { name: 'Storm Warning' })).toBeVisible()
+
+  const popover = page.getByRole('tooltip')
+  await dotsOf(page, 'Storm Warning').focus()
+  await page.keyboard.press('Enter')
+  await expect(popover.getByRole('button', { name: 'Wild weather' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(popover).toHaveCount(0)
+})
