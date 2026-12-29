@@ -6,6 +6,12 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Stream on a phone: the dots keep their size, and a tap opens their details
+On a phone a logged-in user's Trend dot was 40 px across and the Event's numbered flag 40 px high, beside annotation dots of 16 px: both are buttons there, and `style.css` gives every button a 40 px minimum below 768 px. The details of a row's dots (priority, sentiment, Events, Trends, topics) opened on hover or keyboard focus only, which a touch screen does not have.
+
+- The dot buttons are exempt from the minimum; a wider hit area stays around them. The row's text, dots and the Discuss button sit on one middle line.
+- A tap on a row's dots, any of them, opens the details and keeps them open until a tap elsewhere, a scroll or Escape. There the Events and Trends are buttons that open them in the side column (for a logged-in user). With a mouse nothing changes: hover shows the details, a click on an Event or Trend dot opens it.
+
 ### Trends: one subject is not stored twice (#393)
 Read from the first run on real articles (production, 1.0.1: 54 Trends of 210 Events): one subject was stored as two Trends of the same fifteen Events, and another as Trends of 25 and 24 Events with 21 in common. Two Trends can begin in one run from different pairs of Events and then grow into the same Events.
 
