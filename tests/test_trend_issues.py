@@ -227,6 +227,150 @@ def test_a_trend_whose_latest_event_is_old_takes_no_more() -> None:
     assert _ids(db.docs[trend_id("e1", "e2")]) == ["e1", "e2"]
 
 
+# --- a Trend that is another Trend again --------------------------------------------
+
+
+def _stored_trend(
+    name: str, *events: dict, title: str | None = None, degrees: float = 5
+) -> dict:
+    """A Trend as the linking stored it, of these Events."""
+    listed = [
+        {
+            "id": e["_id"],
+            "title": e["title"],
+            "first_published": e["event"]["first_published"],
+            "last_published": e["event"]["last_published"],
+        }
+        for e in events
+    ]
+    return {
+        "_id": f"trend-{name}",
+        "_rev": "1-a",
+        "type": "issue",
+        "origin": TREND_LINK_ORIGIN,
+        "kind": "trend",
+        "status": "active",
+        "public": False,
+        "description": "",
+        "title": title or listed[0]["title"],
+        "members": [{"type": "issue", "id": e["_id"]} for e in events],
+        "history": [],
+        "trend": {
+            "title": listed[0]["title"],
+            "events": listed,
+            "centroid": pack_embedding(_at(degrees)),
+            "embedding_model": EMBEDDING_MODEL,
+            "first_published": listed[0]["first_published"],
+            "last_published": listed[-1]["last_published"],
+            "languages": ["en"],
+        },
+    }
+
+
+def test_two_stored_trends_of_the_same_events_become_one(history_entries) -> None:
+    """Production, 1.0.1: one subject stored twice, with the same Events."""
+    events = [_event(f"e{n}", n) for n in range(1, 6)]
+    one = _stored_trend("one", *events)
+    two = _stored_trend("two", *events[1:], events[0])
+    db = FakeDb(one, two)
+
+    outcome = _run(db, events)
+
+    (left,) = db.trends()
+    assert outcome.folded == 1
+    assert sorted(_ids(left)) == ["e1", "e2", "e3", "e4", "e5"]
+    (gone,) = [e for e in history_entries if e["what"] == "deleted"]
+    assert gone["reason"] == "folded"
+    assert gone["into"] == left["_id"]
+    assert gone["by"] == {"source": "trend_linking"}
+
+
+def test_a_trend_mostly_inside_a_larger_one_is_folded_and_nothing_is_lost() -> None:
+    events = [_event(f"e{n}", n) for n in range(1, 8)]
+    own = _event("own", 9)
+    large = _stored_trend("large", *events[:6])
+    # Four of its five are in the large one.
+    small = _stored_trend("small", *events[:4], own)
+    db = FakeDb(large, small)
+
+    _run(db, events + [own])
+
+    (left,) = db.trends()
+    assert sorted(_ids(left)) == sorted([e["_id"] for e in events] + ["own"])
+
+
+def test_a_small_trend_inside_a_large_one_stays() -> None:
+    """The missile that reached Finland, inside what Russia does to Europe."""
+    events = [_event(f"e{n}", n, days_ago=9) for n in range(1, 11)]
+    large = _stored_trend("large", *events)
+    part = _stored_trend("part", *events[:4])
+    db = FakeDb(large, part)
+
+    assert _run(db, events).folded == 0
+    assert len(db.trends()) == 2
+
+
+def test_trends_that_share_less_stay_apart() -> None:
+    """The missile in Finland and Russia against Europe: two viewpoints."""
+    events = [_event(f"e{n}", n) for n in range(1, 9)]
+    large = _stored_trend("large", *events)
+    apart = [_event("x1", 60, days_ago=9), _event("x2", 62, days_ago=9)]
+    other = _stored_trend("other", *events[:3], *apart, degrees=50)
+    db = FakeDb(large, other)
+
+    assert _run(db, events + apart).folded == 0
+    assert len(db.trends()) == 2
+
+
+def test_a_trend_a_person_changed_is_not_folded() -> None:
+    # Old Events: none of them joins anything in this run.
+    events = [_event(f"e{n}", n, days_ago=9) for n in range(1, 8)]
+    large = _stored_trend("large", *events)
+    mine = _stored_trend("mine", *events[:5], title="As I see it")
+    db = FakeDb(large, mine)
+
+    assert _run(db, events).folded == 0
+    assert len(db.trends()) == 2
+
+
+def test_the_linkings_own_copy_of_a_persons_trend_goes() -> None:
+    events = [_event(f"e{n}", n) for n in range(1, 6)]
+    copy = _stored_trend("copy", *events)
+    mine = _stored_trend("mine", *events[1:], events[0], title="As I see it")
+    db = FakeDb(copy, mine)
+
+    assert _run(db, events).folded == 1
+    (left,) = db.trends()
+    assert left["title"] == "As I see it"
+
+
+def test_a_folded_trend_stays_when_the_other_could_not_be_written() -> None:
+    events = [_event(f"e{n}", n) for n in range(1, 6)]
+    own = _event("own", 7)
+    large = _stored_trend("large", *events, _event("e9", 3))
+    small = _stored_trend("small", *events[:4], own)
+    db = FakeDb(large, small)
+    update = db.update
+    db.update = lambda issue_id, change: False
+
+    outcome = _run(db, events + [own])
+    db.update = update
+
+    assert outcome.folded == 0
+    assert len(db.trends()) == 2
+
+
+def test_trends_that_begin_alike_in_one_run_are_stored_once() -> None:
+    db = FakeDb()
+    issues = [_event(f"e{n}", n * 2) for n in range(8)]
+
+    _run(db, issues)
+
+    assert len(db.trends()) == 1
+    assert len(_ids(db.trends()[0])) == 8
+    assert _run(db, issues) == Outcome()
+
+
 # --- what a person changed ----------------------------------------------------------
 
 
