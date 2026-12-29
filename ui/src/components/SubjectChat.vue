@@ -181,7 +181,7 @@ const ensureSession = async (firstMessage: string, context: object, mine: number
 }
 
 const sessionModel = () => {
-  const llm = messages.value.findLast((m) => m.llm)?.llm
+  const llm = [...messages.value].reverse().find((m) => m.llm)?.llm
   return llm ? { model: llm.served_model || llm.model, llm_endpoint: llm.provider } : {}
 }
 
