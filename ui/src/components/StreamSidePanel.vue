@@ -516,7 +516,6 @@ button.ref-btn:hover {
   display: block;
   min-height: 0;
   padding: 0;
-  line-height: inherit;
   border: 0;
   background: transparent;
   color: var(--text-color);
