@@ -47,8 +47,8 @@ def _workloads_with(docs: list[dict], variable: str) -> dict[str, str]:
 
 
 def test_the_event_archive_reaches_every_workload_that_cleans_up() -> None:
-    # The API, the worker and the scheduler call tasks.init.run, which starts
-    # the cleanup. Zero is a value of its own (no archive), not "unset".
+    # The worker runs the cleanup (#545); the API and the scheduler get the
+    # same value. Zero is a value of its own (no archive), not "unset".
     assert _workloads_with(_render(), "EVENT_ARCHIVE_DAYS") == {
         "moirai-api": "365",
         "moirai-worker": "365",
@@ -59,8 +59,8 @@ def test_the_event_archive_reaches_every_workload_that_cleans_up() -> None:
 
 
 def test_article_expiration_reaches_every_workload_that_ingests_or_cleans_up() -> None:
-    # The API, the worker and the scheduler call tasks.init.run, which starts
-    # the cleanup; the MCP server builds an ArticleProcessor in read_feed.
+    # The worker runs the cleanup (#545) and ingests, as the API and the
+    # scheduler may; the MCP server builds an ArticleProcessor in read_feed.
     docs = _render("--set", "api.articleExpirationDays=45")
 
     found = _workloads_with(docs, "ARTICLE_EXPIRATION_DAYS")
@@ -122,6 +122,24 @@ def test_event_groups_are_off_by_default() -> None:
     assert not [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
     container = _pod_spec(worker)["containers"][0]
     assert container["resources"]["limits"]["memory"] == "512Mi"
+
+
+def test_trends_are_off_until_asked_for_and_need_the_event_groups() -> None:
+    assert _workloads_with(_render(), "EVENT_TRENDS_ENABLED") == {}
+    assert (
+        _workloads_with(
+            _render("--set", "eventGroups.enabled=true"), "EVENT_TRENDS_ENABLED"
+        )
+        == {}
+    )
+    assert (
+        _workloads_with(
+            _render("--set", "eventGroups.trends=true"), "EVENT_TRENDS_ENABLED"
+        )
+        == {}
+    )
+    docs = _render("--set", "eventGroups.enabled=true,eventGroups.trends=true")
+    assert _workloads_with(docs, "EVENT_TRENDS_ENABLED") == {"moirai-worker": "true"}
 
 
 def test_event_groups_give_the_worker_the_model_redis_and_memory() -> None:

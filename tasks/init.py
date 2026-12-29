@@ -3,7 +3,13 @@ import requests
 import datetime
 import logging
 from api.db_config import get_couchdb_uri
-from api.db import _request, get_user_by_email, create_user
+from api.auth_utils import ADMIN_EMAIL_DOMAIN, admin_email_of
+from api.db import (
+    _request,
+    create_user,
+    get_user_by_email,
+    update_couchdb_doc_safe,
+)
 from api.db_constants import (
     ARTICLE_SEARCH_BACKFILL_FIELDS,
     ARTICLE_SEARCH_GAPS_INDEX,
@@ -392,6 +398,15 @@ def init_db():
     )
     backfill_search_text()
     create_index("users", ["email"], "users-email-index")
+    # The grouping and the linking of Events read the Issues of their
+    # window on every run (#378, #393); without these each read goes
+    # through every Issue, archived Events of a year among them.
+    create_index(
+        "issues", ["origin", "event.last_published"], "origin-event-last-published"
+    )
+    create_index(
+        "issues", ["origin", "trend.last_published"], "origin-trend-last-published"
+    )
 
     ensure_design_doc(
         "articles",
@@ -436,6 +451,39 @@ def init_db():
     return
 
 
+def _is_admin_user(user: dict | None) -> bool:
+    return bool(user) and user.get("role") == "admin"
+
+
+def _rename_doubled_admin(admin_username: str, admin_email: str) -> bool:
+    """Give the admin of an ``ADMIN_USERNAME`` that is an address that address.
+
+    Releases up to 1.0.0 added ``@localhost.local`` to it as to any other
+    name, so the admin was made as ``<address>@localhost.local``. That
+    document is renamed in place: the user id, and with it the conversations
+    and agents of the user, stay. Returns whether there was such an admin; a
+    rename that fails is logged and tried again at the next start.
+    """
+    if admin_email != admin_username:
+        return False
+    doubled = get_user_by_email(f"{admin_username}@{ADMIN_EMAIL_DOMAIN}")
+    if not _is_admin_user(doubled):
+        return False
+    if update_couchdb_doc_safe("users", doubled["_id"], {"email": admin_email}):
+        logger.info(
+            "Default admin user '%s' renamed to '%s': sign in with that address.",
+            doubled["email"],
+            admin_email,
+        )
+    else:
+        logger.error(
+            "Could not rename the default admin user '%s' to '%s'.",
+            doubled["email"],
+            admin_email,
+        )
+    return True
+
+
 def ensure_default_user():
     admin_username = os.environ.get("ADMIN_USERNAME")
     admin_password = os.environ.get("ADMIN_PASSWORD")
@@ -447,10 +495,11 @@ def ensure_default_user():
         return
 
     try:
-        admin_email = f"{admin_username}@localhost.local"
-        existing = get_user_by_email(admin_email)
-        if existing:
+        admin_email = admin_email_of(admin_username)
+        if get_user_by_email(admin_email):
             logger.info(f"Default admin user '{admin_email}' already exists.")
+            return
+        if _rename_doubled_admin(admin_username, admin_email):
             return
 
         logger.info(f"Creating default admin user '{admin_email}'...")
@@ -474,10 +523,22 @@ def ensure_default_user():
 
 
 def run():
+    """Create the databases, indexes and design documents, and the admin user.
+
+    It starts nothing that keeps running: the worker starts the cleanup with
+    ``start_cleanup()`` (#545).
+    """
     logger.info("Initialising database...")
     init_db()
     ensure_default_user()
 
+
+def start_cleanup() -> CleanupTask:
+    """Start the daily cleanup in this process. Only the worker calls it, of
+    which there is one: a scheduler run ends long before a cleanup does, and
+    two cleanups at once could each write an Issue's deletion to the History
+    (#545)."""
     logger.info("Starting cleanup task...")
     cleanup = CleanupTask()
     cleanup.start()
+    return cleanup

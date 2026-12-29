@@ -23,6 +23,7 @@ The core abstraction is the **Hourglass**: articles are grains of sand (raw sign
 ### 2.2 Enrichment Worker (`run_worker.py`)
 - **Role:** Long-running CouchDB changes-feed listener. Polls `feed_content/_changes`, parses raw feed bodies into structured articles, and stores them in the `articles` database.
 - **Concurrency:** Single instance only (hardcoded `replicas: 1` in Kubernetes). Runs as a dedicated `Deployment` separate from the API.
+- **Cleanup:** The one process that runs the cleanup (`tasks/cleanup_task.py`): when it starts and then once a day (#545).
 
 ### 2.3 Scheduler (`run_scheduler.py`)
 - **Role:** Periodic feed fetcher. Iterates over all registered feeds, triggers a `FetchFeedTask` per feed (writes raw content to `feed_content`), then exits.

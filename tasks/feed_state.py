@@ -509,26 +509,74 @@ def _docs_of(res: requests.Response) -> list[dict] | None:
     return docs
 
 
-def _newest_article_time(url: str) -> tuple[bool, datetime | None]:
+# The backfill's article query runs through an index that the same start-up
+# has just created. On a database with articles in it CouchDB answers only
+# once the index is built, and during an upgrade its nodes may be restarting
+# (#543). The backfill waits this long, in all, for an answer, so that
+# start-up is not held for one timeout per feed.
+ARTICLE_QUERY_TIMEOUT = 10
+INDEX_WAIT_SECONDS = 60.0
+INDEX_RETRY_PAUSE = 2.0
+
+
+class _Patience:
+    """How long one backfill still waits for CouchDB to answer."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+        self.deadline = time.monotonic() + seconds
+        self.waited = False
+        self.spent = False
+
+    def wait(self) -> bool:
+        """Pause before another try; False when the time is used up."""
+        if time.monotonic() + INDEX_RETRY_PAUSE >= self.deadline:
+            self.spent = True
+            return False
+        if not self.waited:
+            self.waited = True
+            logger.info(
+                "Feed health backfill: no answer from articles/_find yet (its "
+                "index may still be being built); waiting up to %d s",
+                self.seconds,
+            )
+        time.sleep(INDEX_RETRY_PAUSE)
+        return True
+
+
+def _newest_article_time(
+    url: str, patience: _Patience | None = None
+) -> tuple[bool, datetime | None]:
     """The publication time of the newest stored article of a feed address.
 
     Returns (answered, time): answered is False when CouchDB did not answer,
-    or answered with something that is not a list of documents.
+    or answered with something that is not a list of documents. A query that
+    times out or finds no connection is tried again while ``patience`` lasts.
     """
-    try:
-        res = requests.post(
-            f"{get_couchdb_uri()}articles/_find",
-            json={
-                "selector": {"feed_url": url},
-                "sort": [{"feed_url": "desc"}, {"published": "desc"}],
-                "fields": ["published"],
-                "limit": 1,
-            },
-            timeout=10,
-        )
-    except requests.exceptions.RequestException:
-        logger.exception("Feed health backfill: article query failed")
-        return False, None
+    patience = patience or _Patience(0)
+    while True:
+        try:
+            res = requests.post(
+                f"{get_couchdb_uri()}articles/_find",
+                json={
+                    "selector": {"feed_url": url},
+                    "sort": [{"feed_url": "desc"}, {"published": "desc"}],
+                    "fields": ["published"],
+                    "limit": 1,
+                },
+                timeout=ARTICLE_QUERY_TIMEOUT,
+            )
+            break
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError,
+        ):
+            # A timeout while the body is read arrives as a ConnectionError.
+            if not patience.wait():
+                return False, None
+        except requests.exceptions.RequestException:
+            logger.exception("Feed health backfill: article query failed")
+            return False, None
     docs = _docs_of(res)
     if docs is None:
         logger.error(
@@ -538,24 +586,28 @@ def _newest_article_time(url: str) -> tuple[bool, datetime | None]:
     return True, parse_time(docs[0].get("published")) if docs else None
 
 
-def _backfill_feed(feed: dict) -> bool:
-    """Give one feed its ``last_article_at``; whether it was written."""
+def _backfill_feed(feed: dict, patience: _Patience | None = None) -> bool:
+    """Give one feed its ``last_article_at``; whether this call wrote it."""
     urls = [feed.get("url"), feed.get("original_url")]
     newest: datetime | None = None
     for url in dict.fromkeys(u for u in urls if isinstance(u, str) and u):
-        answered, found = _newest_article_time(url)
+        answered, found = _newest_article_time(url, patience)
         if not answered:
             return False
         if found and (newest is None or found > newest):
             newest = found
 
-    def change(doc: dict) -> bool:
-        if "last_article_at" in doc:
-            return False
-        doc["last_article_at"] = _iso(newest) if newest else None
-        return True
+    wrote = False
 
-    return modify_registry(feed["_id"], change)
+    def change(doc: dict) -> bool:
+        # Another process that starts at the same time may have written it.
+        nonlocal wrote
+        wrote = "last_article_at" not in doc
+        if wrote:
+            doc["last_article_at"] = _iso(newest) if newest else None
+        return wrote
+
+    return modify_registry(feed["_id"], change) and wrote
 
 
 def backfill_last_article_at() -> int:
@@ -566,8 +618,11 @@ def backfill_last_article_at() -> int:
     with no stored article gets ``None``: none within the time articles are
     kept. Only feeds without the field are read, so a later start does
     nothing. Never raises: a feed whose query fails or answers something
-    unexpected is left for the next start. Returns the number of feeds
-    written.
+    unexpected is left for the next start. While CouchDB does not answer the
+    article query (the index it needs is being built, a node is restarting)
+    the backfill waits, INDEX_WAIT_SECONDS in all, and then leaves the feeds
+    that remain for the next start (#543). Returns the number of feeds
+    written by this call.
     """
     try:
         res = requests.post(
@@ -588,14 +643,23 @@ def backfill_last_article_at() -> int:
         return 0
 
     written = 0
-    for feed in feeds:
+    patience = _Patience(INDEX_WAIT_SECONDS)
+    for position, feed in enumerate(feeds):
         if not isinstance(feed.get("_id"), str):
             continue
         try:
-            if _backfill_feed(feed):
+            if _backfill_feed(feed, patience):
                 written += 1
         except Exception:  # noqa: BLE001 - start-up must go on
             logger.exception("Feed health backfill failed for %s", feed.get("_id"))
+        if patience.spent:
+            logger.warning(
+                "Feed health backfill: articles/_find did not answer within "
+                "%d s; %d feeds are left for the next start",
+                patience.seconds,
+                len(feeds) - position,
+            )
+            break
     if written:
         logger.info("Feed health backfill: last_article_at for %d feeds", written)
     return written

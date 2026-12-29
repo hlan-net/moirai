@@ -406,7 +406,8 @@ def list_issues(
         kind: Filter by kind - "event", "trend", or "epic"
         status: Filter by status - "active" or "closed"
         include_automatic: Also list the Events that the event grouping made
-            from articles on one event (tens a day); left out by default
+            from articles on one event (tens a day) and the Trends that
+            link them; left out by default
 
     Returns:
         Standardized MCPResponse as dict with:

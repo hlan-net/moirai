@@ -29,7 +29,7 @@ api:
   # Event stays as the record of what was reported, with the title and link of
   # each article. A value no larger than articleExpirationDays (0 included)
   # deletes the Event with its articles. Set on the API, the worker and the
-  # scheduler, which run the cleanup.
+  # scheduler; the worker runs the cleanup.
   eventArchiveDays: 365
   resources:
     requests:
@@ -85,6 +85,9 @@ worker:
 # Needs redis.enabled: the articles of the last days are compared from Redis.
 eventGroups:
   enabled: false
+  # Link the Events into Trends that may overlap (#393). Of no effect unless
+  # enabled is true as well.
+  trends: false
   # Threads of the embedding model. Two were as fast as four on a Raspberry Pi 4.
   threads: 2
   # Where the embedding model is downloaded at first use (about 500 MB; it is

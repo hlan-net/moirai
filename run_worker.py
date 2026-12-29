@@ -2,8 +2,9 @@
 
 This script is the dedicated entrypoint for the continuous enrichment worker,
 the AI annotation worker and, when switched on, the event group worker.  It
-initialises the database (creates DBs, indexes, design docs, default user)
-and then starts the long-running CouchDB changes-feed listeners.
+initialises the database (creates DBs, indexes, design docs, default user),
+starts the daily cleanup and then the long-running CouchDB changes-feed
+listeners.
 
 Usage:
     python run_worker.py
@@ -52,6 +53,9 @@ if __name__ == "__main__":
     logger.info("Initialising database...")
     init.run()
     logger.info("Database initialised. Starting workers...")
+
+    # The one place the cleanup runs (#545): daily, the first time now.
+    init.start_cleanup()
 
     worker.start()
     logger.info("Enrichment worker started.")

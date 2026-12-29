@@ -4,12 +4,56 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## [Unreleased / In Development]
+## Unreleased
+
+### Trends: one subject is not stored twice (#393)
+Read from the first run on real articles (production, 1.0.1: 54 Trends of 210 Events): one subject was stored as two Trends of the same fifteen Events, and another as Trends of 25 and 24 Events with 21 in common. Two Trends can begin in one run from different pairs of Events and then grow into the same Events.
+
+- A Trend of the linking is folded into another when at least 80 % of its Events are in the other and it has at least 80 % of the other's size. The other takes the Events it lacked, so nothing is lost; the folded Trend is deleted, with an entry in the History (`deleted`, reason `folded`, `into`). The first run after the upgrade folds the stored ones.
+- A small Trend inside a large one stays: it is a part of the subject seen by itself, which is what overlapping Trends are for.
+- A Trend that a person changed (title, description, kind, status, `public`, members) is never folded; a copy of it that the linking made is.
+- The log line of a run also says how many Trends were folded.
+
+---
+
+## [v1.0.1] — 2026-12-29
+
+### Upgrading to v1.0.1
+A patch release: fixes for what the first days of 1.0.0 in production showed. No Helm value is added or removed, and the upgrade command of `docs/releasing.md` (step 6) works as it is.
+
+- **The admin's sign-in address may change.** Where `ADMIN_USERNAME` is itself an address (`me@localhost.local`), 1.0.0 and earlier made the admin as `me@localhost.local@localhost.local`. The first start of 1.0.1 renames that user to the address of `ADMIN_USERNAME` and logs `Default admin user '...' renamed to '...': sign in with that address.` The password, the user id and what belongs to the user stay. A deployment whose `ADMIN_USERNAME` has no `@` is not touched.
+- **After the deploy:** the scheduler's log no longer has `Starting cleanup task...` or `Cleanup:` lines, and the worker's has them once at its start. With event groups and Trends on, the worker logs `Linked the Events: N Trend(s) made` after a grouping (#393).
+- **Rolling back** to 1.0.0 needs nothing: a renamed admin is not renamed back, and 1.0.0 then makes a second admin under the doubled address with the password of `ADMIN_PASSWORD`.
+
+### The cleanup runs in the worker only (#545)
+`tasks.init.run()` started the cleanup thread in every process that initialises the database: the worker, and the scheduler at each run, so every 10 minutes with the Helm CronJob, where it was cut off when the job ended some 50 seconds later. Two cleanups could run at once, and since 1.0.0 each could write the same archived or deleted Issue to the History. The cleanup is now started by the worker alone (`init.start_cleanup()` in `run_worker.py`), when it starts and then once a day; the scheduler, the API and `python main.py` only initialise the database. A deployment that runs the scheduler without a worker gets no cleanup; neither the chart nor `docker-compose.yml` is such a deployment. An entry that two cleanups wrote twice stays in the History, which only grows.
+
+### An `ADMIN_USERNAME` that is an address is the admin's email
+Start-up made the admin user as `<ADMIN_USERNAME>@localhost.local` whatever the name was, so `ADMIN_USERNAME=me@localhost.local` gave the user `me@localhost.local@localhost.local`. A name that contains `@` is now the email as it is. **Where the admin was made with the domain twice, the next start renames that user** (the same document, so the user id, conversations and agents stay) and says so in the log: sign in with the address of `ADMIN_USERNAME` from then on; the password does not change. A user of that address that already exists is left alone, and so is the doubled one beside it. A name without `@` is unchanged.
+
+### A feed address that serves no feed no longer has its title rewritten at every fetch
+A body with no feed title (a web page, for instance) parses to the placeholder "Unknown Feed", and the enrichment worker wrote it over the same placeholder at each fetch, with a log line `Updated registry title ... -> Unknown Feed` and a new revision of the feed's document every time. A placeholder is no longer written. Such a feed shows its problem on the Feeds tab of Settings as before (`last_fetch_problem`).
+
+### Start-up waits for the index of the feed health backfill (#543)
+On the first start after the upgrade to 1.0.0, start-up asked for each feed's newest article through an index it had just created (`feed-url-published-index`). While CouchDB built that index the queries timed out after 10 seconds each, every one logged as an `ERROR` with a traceback, and a feed whose query timed out was left without `last_article_at` until the next start. The backfill now tries a query that times out or finds no connection again, for 60 seconds in all, and says so on one `INFO` line. When CouchDB still has not answered by then, it stops with one `WARNING` that counts the feeds left for the next start (with Helm, the scheduler's next run) instead of spending a timeout on each of them. The number it logs counts only the feeds that process wrote: a feed another process had written at the same time was counted by both.
+
+### Trends: Events grouped before 1.0.0 are linked too (#393)
+An Event last written before 1.0.0 names no embedding model (`event.embedding_model` came with #532), and the linking left out every Event that did not name the current one. A deployment that already had event groups therefore got no Trends from its stored Events: only Events written after the upgrade could link, and only with each other. Such an Event is now read as of the one model there has been since the grouping began.
+
+### Settings: no scrollbar beside the tabs (#544)
+Browsers with classic scrollbars drew a vertical scrollbar at the end of the row of tabs on the Settings page. The row now wraps instead of scrolling.
+
+### Dependency updates (#536–#542)
+Python: mcp 2.4.1, httpx2 2.18.2, openai 3.76.1 and atproto 0.0.76. UI: vue-router 5.7.7, axios 1.23, dompurify 3.5.2, marked 18.4.4 and, for development, vite 8.4.6, vue-tsc 3.4.4 and lint-staged 17.7.1. The MCP inspector image in `docker-compose.yml` is 2.21.0.
+
+---
+
+## [v1.0.0] — 2026-12-27
 
 ### Upgrading to v1.0.0
-This release carries the work on `main` since v0.13.0: the userspace is removed (#438), the old Issue names go (#408), registration is closed by default (#452), the Google and Entra sign-in is removed (#453), feeds back off (#414–#416), the Helm values nothing read are removed (#450) and the deploy is hardened (#480). A deployment on 0.13.1 or 0.13.2 comes to it directly; 0.13.2 differs from 0.13.1 only by the chart and deploy changes of #480, which 1.0 also has. Several interfaces change without a transition period; the entries below have the details.
+This release carries the work on `main` since v0.13.0: the userspace is removed (#438), the old Issue names go (#408), registration is closed by default (#452), the Google and Entra sign-in is removed (#453), feeds back off (#414–#416), the Helm values nothing read are removed (#450) and the deploy is hardened (#480). Two additions come with it and change nothing for a deployment that leaves event groups off: an automatic Event is archived instead of deleted and every Issue gets a history (#532), and Events can be linked into Trends (#393, off by default). A deployment on 0.13.1 or 0.13.2 comes to it directly; 0.13.2 differs from 0.13.1 only by the chart and deploy changes of #480, which 1.0 also has. Several interfaces change without a transition period; the entries below have the details.
 
-Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its start and the scheduler at each run) changes no stored document in a way that loses data. It creates two new indexes on `articles` (`link-index`, `feed-url-published-index`), gives `last_article_at` to the feeds that lack it, rewrites the annotation view of `articles` and the members view of `issues` (CouchDB rebuilds each once), no longer creates the `userspaces` database or a userspace document per user, and still renames an Issue with an old field name (on a 0.13 deployment there is none left). Each step is idempotent. The worker deletes the per-userspace event windows in Redis (`events:window:<userspace>`) when it starts, also with event groups off.
+Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its start and the scheduler at each run) changes no stored document in a way that loses data. It creates the `history` database (#532), two new indexes on `articles` (`link-index`, `feed-url-published-index`) and two on `issues` (`origin-event-last-published`, `origin-trend-last-published`), gives `last_article_at` to the feeds that lack it, rewrites the annotation view of `articles` and the members view of `issues` (CouchDB rebuilds each once), no longer creates the `userspaces` database or a userspace document per user, and still renames an Issue with an old field name (on a 0.13 deployment there is none left). Each step is idempotent. The worker deletes the per-userspace event windows in Redis (`events:window:<userspace>`) when it starts, also with event groups off.
 
 **Before the deploy**
 - **Back up CouchDB** (the volume, as in `docs/tutorial-admin.md`, "Backup and restore"), and the `userspaces` database at least: nothing reads it after this release, and it holds the Bluesky account. Do not delete it until a return to 0.13 is no longer wanted (see "Rolling back" below).
@@ -27,6 +71,7 @@ Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its sta
 - **Registration.** It is closed unless `api.allowRegistration: true` (`ALLOW_REGISTRATION=true`). Existing accounts sign in as before; an admin adds users with the MCP tool `add_user`. `docker-compose.yml` keeps it open.
 - **Helm values.** The upgrade command of `docs/releasing.md` (step 6, with `--reuse-values`) works from 0.13 without extra flags (#504): the templates give each value added since 0.13 its default (no Bluesky account, public read and registration off, a feed backoff of 6 hours, one MCP server replica). Add `--set bluesky.existingSecret=<secret>` to turn sharing on. `api.allowPublicRead` is new as a value (the chart hard-coded `ALLOW_PUBLIC_READ=false`); public read set in Settings still overrides it. Run the command once with `--dry-run=server` first. `helm/README.md` says what `--reuse-values` carries and what it does not.
 - **Values that no longer exist.** `defaultUserspace` (`DEFAULT_USERSPACE`), `environment`, `openWebui.endpoint` and the top-level `replicaCount` (now `mcpServer.replicaCount`) are not read by any template or by the code, nor are `GOOGLE_CLIENT_ID`, `ENTRA_CLIENT_ID` and `ENTRA_TENANT_ID` (#453). `couchdb.couchdbConfig.databaseConfig` is still passed to the CouchDB subchart from the stored values, which is harmless. A value set earlier with `--set defaultUserspace=...` stays in the release's stored values under `--reuse-values` and does nothing. Leave it until 1.0 has settled: `helm rollback` to the 0.13 revision restores that revision's values, and 0.13 needs it where there is more than one userspace document. Afterwards it can be dropped with `--set defaultUserspace=null` (check with `helm get values`).
+- **Event groups.** Only where `eventGroups.enabled` is on: an automatic Event is no longer deleted with its articles but kept for `api.eventArchiveDays` (default 365) after its last article, without the articles (#532). Set it to `0` to keep the behaviour of 0.13. Linking Events into Trends is off unless `eventGroups.trends: true` (#393). Under `--reuse-values` both take their defaults.
 - **Images.** `python3 scripts/check_release_images.py 1.0.0` must exit 0 (`docs/releasing.md`, step 5).
 - On a deployment still on the 0.13.1 chart: a scheduler job started before the upgrade has no deadline; delete one that is stuck (#480).
 
@@ -38,11 +83,24 @@ Start-up (`tasks/init.py`, run by the API, the MCP server, the worker at its sta
 - Follow "Verify" in `docs/releasing.md`: the revision is `deployed`, every Deployment runs `:1.0.0`, the worker has reached "Starting workers", a scheduler job with `:1.0.0` completes, and the About page shows v1.0.0.
 - The first stream request after the deploy, and the first annotation statistics, wait for CouchDB to rebuild a view. While a 0.13 pod still starts (a scheduler job of the old image), it writes its own views back and 1.0 writes them again; this ends with the rollout.
 - The feed list in Settings shows each feed's last article and last successful fetch; the scheduler log counts the feeds left alone as `not_due`.
+- CouchDB has a `history` database (Fauxton, or `GET /_all_dbs`). It only grows and nothing cleans it: add it to the backup (#532). It stays empty until an Issue is made or changed.
 - With a Bluesky Secret: the API and MCP server pods have `BLUESKY_HANDLE` in their environment.
 - When a return to 0.13 is no longer wanted: delete the `userspaces` database (it is backed up) and drop `defaultUserspace` from the values.
 
 **Rolling back to 0.13.x**
-Possible, with `helm rollback` to the 0.13 revision, as long as the `userspaces` database is still there and `defaultUserspace` comes back with the revision's values. Check first that the old images can still be pulled: `python3 scripts/check_release_images.py 0.13.2` (the GHCR housekeeping keeps the two latest releases of each major, #485). 0.13 reads the documents 1.0 writes, and its start-up puts back its own views. But what was made under 1.0 has no userspace, and 0.13 narrows by one in places: its REST API shows such Issues, but its MCP `list_issues`, `search_issues` and `list_feeds` do not list them, its orchestrator skips an `on_new_article` agent configuration without a userspace and marks a scheduled one `ERROR`, and sharing uses the account on the userspace document again. Nothing is lost: on the way back to 1.0 they are seen again. The deleted event windows in Redis are not restored; with event groups on, the grouping starts from an empty window.
+Possible, with `helm rollback` to the 0.13 revision, as long as the `userspaces` database is still there and `defaultUserspace` comes back with the revision's values. Check first that the old images can still be pulled: `python3 scripts/check_release_images.py 0.13.2` (the GHCR housekeeping keeps the two latest releases of each major, #485). 0.13 reads the documents 1.0 writes, and its start-up puts back its own views. But what was made under 1.0 has no userspace, and 0.13 narrows by one in places: its REST API shows such Issues, but its MCP `list_issues`, `search_issues` and `list_feeds` do not list them, its orchestrator skips an `on_new_article` agent configuration without a userspace and marks a scheduled one `ERROR`, and sharing uses the account on the userspace document again. Nothing is lost: on the way back to 1.0 they are seen again. The deleted event windows in Redis are not restored; with event groups on, the grouping starts from an empty window. The cleanup of 0.13 does not know an archived Event: it deletes an automatic Event that nobody has touched once its last article has passed the article limit, so the Events 1.0 archived go at its first run, unless a Trend refers to them. 0.13 neither reads nor writes the `history` database; it stays as it was left.
+
+### Events are linked into Trends that may overlap (#393)
+A subject that lasts is reported as a series of Events, each of at most three days, and nothing connected them. Off by default.
+
+- **A Trend of linked Events.** With `EVENT_TRENDS_ENABLED=true` (Helm `eventGroups.trends`; of no effect without the event groups) the worker links Events whose centroids are close (0.75, the value read from a month of data in #393) and keeps linked Events as an Issue of `kind: trend`, marked `origin: "trend_link"`, whose members are the Events. No article is in a Trend except through its Event.
+- **Trends overlap.** An Event joins every open Trend it is close to, and two linked Events that no Trend holds together begin one of their own even when each is in others. Moirai is one collector and its readers have viewpoints: an Event can belong to the war it is part of and to a subject of its own. Trends are never joined, and a run only adds.
+- **A single link is not enough to join.** An Event joins a Trend when it is close to the Trend as a whole (its centroid) and linked to one of its Events; chained single links gathered a whole topic and unrelated Events with it in the trial of #393. The single link is kept as a Trend of the two.
+- **A Trend follows its Events when they merge**: it names the Event that stays, once.
+- **What a person changes stays**: the title, description, kind, status and `public` of a Trend are written once, and a member that was taken away is not put back. A Trend that a person closed takes no more Events.
+- **A Trend of the linking keeps nothing alive.** Its Events are archived and deleted as other automatic Events are (`EVENT_ARCHIVE_DAYS`), and their articles expire; the Trend remembers what each Event was called and when. This changes what #393 first decided (a Trend keeps its Events and their articles), which was written before an Event outlived its articles (#532) and would keep a third of all articles for good. A Trend that somebody made keeps its Events as before.
+- The lists of Issues (API and MCP tools) leave these Trends out, as they do automatic Events, unless asked with `include_automatic`.
+- Not in this change: nothing in the UI shows a Trend yet; the thresholds have not been measured against a labelled sample or tried on real articles since #393; a Trend of the linking is never closed or deleted; Events older than three days when the feature is switched on are linked only as partners of newer ones.
 
 ### Stream: share an article to Bluesky, reviewed before posting (#379)
 An admin can share an article from the Stream page's side column. **Share to Bluesky** asks the server for a proposed post (the model writes it in the article's language, with the article's link), shows it in a text field with a count of the characters left, and posts only when the reader presses **Post**; **Cancel** sends nothing. What is posted is exactly the text in the field: the server posts the text it is given, never one the reader has not seen. The post is at most 300 characters including the link, which the server appends if the text lacks it, and the link is posted as a clickable link. The count is of what the server will post: a text without the link is counted with the link and the line break the server adds. The dialog names the account the post goes out under. The action shows only to a signed-in admin and only when the deployment has its Bluesky account, which the UI reads from `bluesky_handle` of `GET /api/auth/config` (told to a signed-in caller only, #483); an anonymous caller still learns nothing about the account. Nothing is stored on the article.
@@ -224,6 +282,9 @@ With `--reuse-values` Helm renders the new templates with the values of the prev
 
 **Upgrade notes**
 - A 0.13.x release upgrades to 1.0 with the command of `docs/releasing.md` and no extra `--set`; pass a new value only to choose something other than its default (for example `bluesky.existingSecret`). `helm/README.md` says what `--reuse-values` carries and what it does not.
+
+### Dependency updates (#484, #487–#492, #508–#516, #518, #520–#529)
+Since v0.13.1. Python: mcp 2.4, starlette 1.11.2, uvicorn 0.58, openai 3.74.1, google-genai 3.12, google-auth 2.63.7, httpx2 2.18.1, redis 8.2.1, prometheus_client 0.27, fastembed 0.10 and the OpenTelemetry packages 1.46.2 (instrumentation 0.67b2). UI: vue 3.5.48, vue-router 5.7.6, pinia 4.1.1, marked 18.4.2 and, for development, vite 8.4.4, `@vitejs/plugin-vue` 6.1.2, vue-tsc 3.4.3, Playwright 1.66.1, prettier 3.10.3 and lint-staged 17.7. In `docker-compose.yml`: CouchDB 3.5.4, nginx 1.30.9 and the MCP inspector 2.20.0. `cryptography` stays at 50.0.2, and Dependabot leaves 51 alone until atproto allows it (#484).
 
 ## [v0.13.2] — 2026-12-11
 

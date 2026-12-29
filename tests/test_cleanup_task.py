@@ -303,6 +303,30 @@ def test_an_automatic_event_in_a_trend_keeps_its_articles(mock_delete) -> None:
     mock_delete.assert_not_called()
 
 
+def test_a_trend_of_the_linking_does_not_keep_its_events_or_their_articles() -> None:
+    """A third of the Events are in such a Trend (#393)."""
+    event = _event_issue("e", 40)
+    trend = {
+        "_id": "t",
+        "type": "issue",
+        "kind": "trend",
+        "origin": "trend_link",
+        "members": [{"type": "issue", "id": "e"}],
+    }
+    issues = [event, trend]
+    linked = cleanup_task._collect_linked_issue_ids(issues)
+
+    with patch("tasks.cleanup_task._archive_event", return_value=True) as archive:
+        deleted, kept, links = cleanup_task._process_issues(
+            issues, linked, NOW, 30, 365
+        )
+
+    assert linked == set()
+    assert (deleted, kept) == (0, 2)  # the Event is archived, the Trend stays
+    assert links == set()
+    archive.assert_called_once()
+
+
 @patch("tasks.cleanup_task.delete_doc", return_value=True)
 def test_an_event_made_by_a_person_is_kept_for_a_year_as_before(mock_delete) -> None:
     by_hand = _event_issue("e", 40, origin=None)

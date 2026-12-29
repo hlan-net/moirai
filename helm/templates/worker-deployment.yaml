@@ -170,6 +170,11 @@ spec:
             value: {{ .Values.eventGroups.modelDir | quote }}
           - name: EMBEDDING_THREADS
             value: {{ .Values.eventGroups.threads | quote }}
+          {{- /* dig: a release upgraded with --reuse-values has no such value yet. */}}
+          {{- if dig "trends" false .Values.eventGroups }}
+          - name: EVENT_TRENDS_ENABLED
+            value: "true"
+          {{- end }}
           {{- end }}
           {{- $llmMounts := include "moirai.llmVolumeMounts" . }}
           {{- if or $llmMounts .Values.eventGroups.enabled }}
