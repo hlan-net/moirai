@@ -23,7 +23,15 @@ the Events into groups:
   topic, and unrelated Events with it, in the trial of #393.
 - Two linked Events that no Trend holds together begin a Trend of their
   own, even when each is in other Trends.
-- Trends are never joined, and an Event never leaves one. A run only adds.
+- A Trend most of whose Events (``FOLD_SHARE``) are in another Trend of
+  about its size is that Trend again and not a viewpoint of its own: it is
+  folded into the other, which takes the Events it lacked. A small Trend
+  inside a large one stays: the missile that reached Finland is a subject
+  by itself and a part of what Russia does to Europe. Two Trends can begin in one
+  run from different pairs and grow into the same Events; in production
+  the first run left one subject as two Trends of the same fifteen Events.
+  A Trend that a person has changed is not folded.
+- Otherwise Trends are not joined, and an Event never leaves one.
 - A Trend that a person closed (``status: closed``) takes no more Events.
   Two Events it holds still count as held together, so the pair does not
   begin a Trend again; a new Event linked to one of them may begin one.
@@ -72,6 +80,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Iterable, Mapping, Optional
 
+from api import history
 from api.db import query_couchdb
 from api.db_constants import TREND_LINK_ORIGIN
 from api.extensions import get_redis_client
@@ -93,7 +102,7 @@ from api.issue_fields import (
 from tasks import event_issues
 from tasks.event_embedding import EMBEDDING_MODEL
 from tasks.event_groups import GROUP_MAX_SPAN, embedding_similarity, normalise
-from tasks.event_issues import IssueDb
+from tasks.event_issues import Change, IssueDb
 from tasks.event_store import pack_embedding, unpack_embedding
 
 logger = logging.getLogger(__name__)
@@ -107,6 +116,10 @@ LINK_SIMILARITY = 0.75
 # An Event joins a Trend whose centroid is this close, if it is also linked
 # to one of the Trend's Events.
 TREND_SIMILARITY = 0.75
+# A Trend is folded into one that holds this share of its Events and is
+# not much larger: it has at least this share of the other's size. A small
+# Trend inside a large one is a part of it seen by itself, and stays.
+FOLD_SHARE = 0.8
 # Events are compared with those of this many days, and a Trend takes new
 # Events while its latest one is no older.
 LINK_WINDOW = timedelta(days=30)
@@ -162,6 +175,10 @@ class _Trend:
     # Closed by a person: it is still followed through merges and kept up
     # to date, but takes no more Events.
     closed: bool = False
+    # Changed by a person (or closed): it is not folded into another.
+    touched: bool = False
+    # The Trend this one was folded into, when most of its Events are there.
+    folded_into: Optional[str] = None
 
     @property
     def last_published(self) -> str:
@@ -179,10 +196,36 @@ class Outcome:
     made: int = 0
     changed: int = 0
     joined: int = 0  # Events that joined a Trend, new Trends included
+    folded: int = 0  # stored Trends removed as another Trend again
 
 
 def is_trend_issue(issue: Mapping) -> bool:
     return issue.get("origin") == ORIGIN and isinstance(issue.get("trend"), dict)
+
+
+def is_untouched(issue: Mapping) -> bool:
+    """Is the Trend still as the linking made it, and so its to remove?
+
+    A person who renames a Trend, describes it, closes it, publishes it,
+    changes its kind or gives or takes a member has taken it over.
+    """
+    if not is_trend_issue(issue):
+        return False
+    trend = issue["trend"]
+    listed = trend.get("events")
+    held = issue.get(MEMBERS)
+    if not isinstance(listed, list) or not isinstance(held, list):
+        return False
+    ids = [e.get("id") for e in listed if isinstance(e, dict)]
+    return (
+        issue.get(KIND) == KIND_TREND
+        and issue.get("status") == "active"
+        and not issue.get("public")
+        and not issue.get("description")
+        and issue.get(TITLE) == trend.get(TITLE)
+        and all(isinstance(m, dict) and m == issue_member(m.get("id")) for m in held)
+        and sorted(str(m.get("id")) for m in held) == sorted(map(str, ids))
+    )
 
 
 def trend_id(first: str, second: str) -> str:
@@ -312,6 +355,7 @@ def _load(issue: Mapping) -> Optional[_Trend]:
         languages=set(languages if isinstance(languages, list) else []),
         stored=issue,
         closed=issue.get("status") == STATUS_CLOSED,
+        touched=not is_untouched(issue),
     )
 
 
@@ -419,7 +463,77 @@ def link(
         if event.last_published >= recent_since:
             _join_open_trends(event, work, links, open_since)
             _begin_trends(event, events, work, links, open_since)
+    _fold(work, by_id)
     return [trend for trend in work.values() if trend.changed]
+
+
+def _fold(work: Mapping[str, _Trend], by_id: Mapping[str, Event]) -> None:
+    """Fold each Trend that is another Trend again into that one.
+
+    The smallest first, each into the largest Trend that holds
+    ``FOLD_SHARE`` of its Events; that one takes the Events it lacked, so
+    nothing a Trend held is lost. A Trend a person changed stays, and a
+    closed one takes nothing.
+    """
+    order = sorted(work.values(), key=_rank)
+    for small in order:
+        if small.touched:
+            continue
+        into = _larger_twin(small, order)
+        if into is None:
+            continue
+        _take(into, small, by_id)
+        small.folded_into = into.id
+        small.changed = True
+    # A Trend folded into one that was folded in turn went, with its Events,
+    # into the last of them: that is the one to name, and the one whose
+    # write its removal waits for.
+    for trend in order:
+        while trend.folded_into and work[trend.folded_into].folded_into:
+            trend.folded_into = work[trend.folded_into].folded_into
+
+
+def _take(into: _Trend, small: _Trend, by_id: Mapping[str, Event]) -> None:
+    """Give ``into`` the Events of ``small`` that it lacks."""
+    for event_id, summary in small.events.items():
+        if event_id in into.events:
+            continue
+        event = by_id.get(event_id)
+        if event is not None:
+            _join(into, event)
+            continue
+        # An Event out of the window: listed as the folded Trend knew it.
+        into.events[event_id] = summary
+        into.added.append(event_id)
+        into.changed = True
+
+
+def _rank(trend: _Trend) -> tuple:
+    """The order in which Trends give way: the lowest is folded first.
+
+    The smaller into the larger. Of two of one size, the one nobody changed
+    into the one a person changed, whatever their ids; else the earlier id
+    into the later.
+    """
+    return (len(trend.events), trend.touched, trend.id)
+
+
+def _larger_twin(small: _Trend, trends: Iterable[_Trend]) -> Optional[_Trend]:
+    """The largest Trend of about its size that holds most Events of ``small``."""
+    best = None
+    for other in trends:
+        if other is small or other.closed or other.folded_into:
+            continue
+        if _rank(other) < _rank(small):
+            continue
+        if len(small.events) < FOLD_SHARE * len(other.events):
+            continue  # a part of the other, not the other again
+        shared = sum(1 for event_id in small.events if event_id in other.events)
+        if shared < FOLD_SHARE * len(small.events):
+            continue
+        if best is None or _rank(other) > _rank(best):
+            best = other
+    return best
 
 
 def _join_open_trends(
@@ -542,27 +656,58 @@ def _members(held: object, trend: _Trend) -> list:
 
 def write(trends: Iterable[_Trend], db: IssueDb, now: datetime) -> Outcome:
     """Store the Trends of a run."""
+    trends = list(trends)
     made = changed = joined = 0
+    written: set[str] = set()
     for trend in trends:
-        if trend.stored is None:
-            if db.create(_new_issue(trend, now)):
-                made += 1
-                joined += len(trend.added)
+        if trend.folded_into:
             continue
-
-        def change(latest: dict, trend: _Trend = trend) -> Optional[dict]:
-            if not is_trend_issue(latest):
-                return None  # no longer a Trend of the linking
-            members = _members(latest.get(MEMBERS), trend)
-            updates: dict = {"trend": _data(trend)}
-            if members != latest.get(MEMBERS):
-                updates[MEMBERS] = members
-            return recorded_change(latest, updates, now)
-
-        if db.update(trend.id, change):
-            changed += 1
+        if trend.stored is None:
+            done = db.create(_new_issue(trend, now))
+            made += done
+        else:
+            done = db.update(trend.id, _change(trend, now))
+            changed += done
+        if done:
+            written.add(trend.id)
             joined += len(trend.added)
-    return Outcome(made=made, changed=changed, joined=joined)
+    # A folded Trend goes only when the one that took its Events is stored
+    # with them: written now, or in no need of a write because it held them
+    # all. One that was never stored is simply not made.
+    failed = {trend.id for trend in trends} - written
+    folded = sum(
+        _remove_folded(trend, db)
+        for trend in trends
+        if trend.folded_into and trend.folded_into not in failed
+    )
+    return Outcome(made=made, changed=changed, joined=joined, folded=folded)
+
+
+def _change(trend: _Trend, now: datetime) -> Change:
+    """The write of a stored Trend, made against its latest version."""
+
+    def change(latest: dict) -> Optional[dict]:
+        if not is_trend_issue(latest):
+            return None  # no longer a Trend of the linking
+        members = _members(latest.get(MEMBERS), trend)
+        updates: dict = {"trend": _data(trend)}
+        if members != latest.get(MEMBERS):
+            updates[MEMBERS] = members
+        return recorded_change(latest, updates, now)
+
+    return change
+
+
+def _remove_folded(trend: _Trend, db: IssueDb) -> bool:
+    """Delete a stored Trend that was folded into another; was it deleted?
+
+    The delete names the version this run read, so it is refused when a
+    person has changed the Trend meanwhile; it then stays as theirs.
+    """
+    if trend.stored is None or not db.delete(dict(trend.stored)):
+        return False
+    history.record_issue_deleted(trend.stored, "folded", BY, into=trend.folded_into)
+    return True
 
 
 def find_trends(since: datetime) -> list[dict]:
@@ -618,9 +763,11 @@ def run(now: Optional[datetime] = None) -> Optional[Outcome]:
     trends = link(events_of(issues), find_trends(since), merges_of(issues), now)
     outcome = write(trends, event_issues.CouchIssues(BY), now)
     logger.info(
-        "Linked the Events: %s Trend(s) made, %s changed, %s Event(s) joined",
+        "Linked the Events: %s Trend(s) made, %s changed, %s Event(s) joined, "
+        "%s Trend(s) folded into another",
         outcome.made,
         outcome.changed,
         outcome.joined,
+        outcome.folded,
     )
     return outcome
