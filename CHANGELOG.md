@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Chat: an answer says what answered it
+A conversation in the side column did not say which model it was held with.
+
+- `POST /api/chat` answers with `llm`: the `provider`, the `model` asked for, the `served_model` when the backend names another one (a proxy such as AISA may), the `endpoint` (without a name or password), the `catalog_entry` when the model catalog chose it, and the `llm_turns`, `prompt_tokens` and `completion_tokens` of the answer when the backend reports them. No key is in it.
+- In the side column an answer has a small "i" beside "Moirai" that opens these, with the time the answer took. Nothing else of the conversation changes. The details are stored with the message, so a conversation opened again still tells them; answers stored before this have no "i".
+- The stored conversation names the provider and model of its latest answer, which its export shows.
+
 ### Trends: one subject is not stored twice (#393)
 Read from the first run on real articles (production, 1.0.1: 54 Trends of 210 Events): one subject was stored as two Trends of the same fifteen Events, and another as Trends of 25 and 24 Events with 21 in common. Two Trends can begin in one run from different pairs of Events and then grow into the same Events.
 
