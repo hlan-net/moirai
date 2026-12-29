@@ -6,6 +6,15 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### The cleanup runs in the worker only (#545)
+`tasks.init.run()` started the cleanup thread in every process that initialises the database: the worker, and the scheduler at each run, so every 10 minutes with the Helm CronJob, where it was cut off when the job ended some 50 seconds later. Two cleanups could run at once, and since 1.0.0 each could write the same archived or deleted Issue to the History. The cleanup is now started by the worker alone (`init.start_cleanup()` in `run_worker.py`), when it starts and then once a day; the scheduler, the API and `python main.py` only initialise the database. A deployment that runs the scheduler without a worker gets no cleanup; neither the chart nor `docker-compose.yml` is such a deployment. An entry that two cleanups wrote twice stays in the History, which only grows.
+
+### An `ADMIN_USERNAME` that is an address is the admin's email
+Start-up made the admin user as `<ADMIN_USERNAME>@localhost.local` whatever the name was, so `ADMIN_USERNAME=me@localhost.local` gave the user `me@localhost.local@localhost.local`. A name that contains `@` is now the email as it is. **Where the admin was made with the domain twice, the next start renames that user** (the same document, so the user id, conversations and agents stay) and says so in the log: sign in with the address of `ADMIN_USERNAME` from then on; the password does not change. A user of that address that already exists is left alone, and so is the doubled one beside it. A name without `@` is unchanged.
+
+### A feed address that serves no feed no longer has its title rewritten at every fetch
+A body with no feed title (a web page, for instance) parses to the placeholder "Unknown Feed", and the enrichment worker wrote it over the same placeholder at each fetch, with a log line `Updated registry title ... -> Unknown Feed` and a new revision of the feed's document every time. A placeholder is no longer written. Such a feed shows its problem on the Feeds tab of Settings as before (`last_fetch_problem`).
+
 ### Start-up waits for the index of the feed health backfill (#543)
 On the first start after the upgrade to 1.0.0, start-up asked for each feed's newest article through an index it had just created (`feed-url-published-index`). While CouchDB built that index the queries timed out after 10 seconds each, every one logged as an `ERROR` with a traceback, and a feed whose query timed out was left without `last_article_at` until the next start. The backfill now tries a query that times out or finds no connection again, for 60 seconds in all, and says so on one `INFO` line. When CouchDB still has not answered by then, it stops with one `WARNING` that counts the feeds left for the next start (with Helm, the scheduler's next run) instead of spending a timeout on each of them. The number it logs counts only the feeds that process wrote: a feed another process had written at the same time was counted by both.
 

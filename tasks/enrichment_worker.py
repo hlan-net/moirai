@@ -202,7 +202,12 @@ class EnrichmentWorker(threading.Thread):
 
         def change(reg_doc: dict) -> bool:
             set_title.clear()
-            if reg_doc.get("title", "") not in PLACEHOLDER_TITLES:
+            # A body that names no title brings a placeholder ("Unknown
+            # Feed"): nothing to write, at every fetch.
+            if (
+                feed_title in PLACEHOLDER_TITLES
+                or reg_doc.get("title", "") not in PLACEHOLDER_TITLES
+            ):
                 return False
             reg_doc["title"] = feed_title
             set_title.append(True)

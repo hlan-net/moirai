@@ -29,7 +29,7 @@ api:
   # Event stays as the record of what was reported, with the title and link of
   # each article. A value no larger than articleExpirationDays (0 included)
   # deletes the Event with its articles. Set on the API, the worker and the
-  # scheduler, which run the cleanup.
+  # scheduler; the worker runs the cleanup.
   eventArchiveDays: 365
   resources:
     requests:

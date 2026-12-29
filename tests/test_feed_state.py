@@ -731,3 +731,19 @@ def test_the_scheduler_interval_is_read_once_per_cache_period() -> None:
         assert read.call_count == 1
         feed_state._scheduler_interval()
         assert read.call_count == 2
+
+
+@pytest.mark.parametrize("placeholder", ["Unknown Feed", ""])
+def test_a_body_without_a_title_does_not_write_a_placeholder(placeholder) -> None:
+    # An address that serves no feed (a web page) parses to "Unknown Feed":
+    # writing it over the placeholder changed nothing, at every fetch.
+    from tasks.enrichment_worker import EnrichmentWorker
+
+    read = MagicMock(status_code=200)
+    read.json.return_value = {"_id": "f", "_rev": "1-a", "title": "Unknown Feed"}
+    with (
+        patch("tasks.feed_state.requests.get", return_value=read),
+        patch("tasks.feed_state.requests.put") as put,
+    ):
+        EnrichmentWorker().update_feed_title("f", placeholder)
+    put.assert_not_called()
