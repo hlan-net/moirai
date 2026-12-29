@@ -482,16 +482,7 @@ def _fold(work: Mapping[str, _Trend], by_id: Mapping[str, Event]) -> None:
         into = _larger_twin(small, order)
         if into is None:
             continue
-        for event_id, summary in small.events.items():
-            if event_id in into.events:
-                continue
-            event = by_id.get(event_id)
-            if event is not None:
-                _join(into, event)
-            else:
-                into.events[event_id] = summary
-                into.added.append(event_id)
-                into.changed = True
+        _take(into, small, by_id)
         small.folded_into = into.id
         small.changed = True
     # A Trend folded into one that was folded in turn went, with its Events,
@@ -500,6 +491,21 @@ def _fold(work: Mapping[str, _Trend], by_id: Mapping[str, Event]) -> None:
     for trend in order:
         while trend.folded_into and work[trend.folded_into].folded_into:
             trend.folded_into = work[trend.folded_into].folded_into
+
+
+def _take(into: _Trend, small: _Trend, by_id: Mapping[str, Event]) -> None:
+    """Give ``into`` the Events of ``small`` that it lacks."""
+    for event_id, summary in small.events.items():
+        if event_id in into.events:
+            continue
+        event = by_id.get(event_id)
+        if event is not None:
+            _join(into, event)
+            continue
+        # An Event out of the window: listed as the folded Trend knew it.
+        into.events[event_id] = summary
+        into.added.append(event_id)
+        into.changed = True
 
 
 def _rank(trend: _Trend) -> tuple:
