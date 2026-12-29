@@ -12,6 +12,9 @@ On a phone a logged-in user's Trend dot was 40 px across and the Event's numbere
 - The dot buttons are exempt from the minimum; a wider hit area stays around them. The row's text, dots and the Discuss button sit on one middle line.
 - A tap on a row's dots, any of them, opens the details and keeps them open until a tap elsewhere, a scroll or Escape. There the Events and Trends are buttons that open them in the side column (for a logged-in user). With a mouse nothing changes: hover shows the details, a click on an Event or Trend dot opens it.
 
+### A place in a changes feed that CouchDB saved with 202 is no longer logged as an error
+The four listeners of a changes feed (enrichment, annotation, event groups, the agent orchestrator) took only 200 and 201 as a saved place (`config/*_last_seq`). A CouchDB cluster answers 202 when a write is stored before every node the quorum asks for has confirmed it, as can happen while its pods restart, and the listeners logged that as a failure (`EventGroupWorker: last_seq not saved: {"ok":true,...}`) though the place was saved. 202 now counts as saved (`COUCHDB_WRITE_OK` in `api/db_constants.py`), and the event group worker's message names the status. Other writes that take only 200 and 201 are unchanged.
+
 ### Trends: one subject is not stored twice (#393)
 Read from the first run on real articles (production, 1.0.1: 54 Trends of 210 Events): one subject was stored as two Trends of the same fifteen Events, and another as Trends of 25 and 24 Events with 21 in common. Two Trends can begin in one run from different pairs of Events and then grow into the same Events.
 
