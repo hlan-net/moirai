@@ -4,6 +4,18 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## Unreleased
+
+### Trends: one subject is not stored twice (#393)
+Read from the first run on real articles (production, 1.0.1: 54 Trends of 210 Events): one subject was stored as two Trends of the same fifteen Events, and another as Trends of 25 and 24 Events with 21 in common. Two Trends can begin in one run from different pairs of Events and then grow into the same Events.
+
+- A Trend of the linking is folded into another when at least 80 % of its Events are in the other and it has at least 80 % of the other's size. The other takes the Events it lacked, so nothing is lost; the folded Trend is deleted, with an entry in the History (`deleted`, reason `folded`, `into`). The first run after the upgrade folds the stored ones.
+- A small Trend inside a large one stays: it is a part of the subject seen by itself, which is what overlapping Trends are for.
+- A Trend that a person changed (title, description, kind, status, `public`, members) is never folded; a copy of it that the linking made is.
+- The log line of a run also says how many Trends were folded.
+
+---
+
 ## [v1.0.1] — 2026-12-29
 
 ### Upgrading to v1.0.1
