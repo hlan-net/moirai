@@ -25,6 +25,18 @@ def decode_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+# The domain of the admin user that start-up makes of ADMIN_USERNAME.
+ADMIN_EMAIL_DOMAIN = "localhost.local"
+
+
+def admin_email_of(username: str) -> str:
+    """The email of the admin user made of ``ADMIN_USERNAME``: the name at
+    ``localhost.local``, or the name itself when it is already an address."""
+    if "@" in username:
+        return username
+    return f"{username}@{ADMIN_EMAIL_DOMAIN}"
+
+
 def verify_basic_auth(username: str, password: str) -> Optional[Dict[str, str]]:
     if ADMIN_USERNAME and ADMIN_PASSWORD:
         # Both compared in constant time, and both always compared.
@@ -37,7 +49,7 @@ def verify_basic_auth(username: str, password: str) -> Optional[Dict[str, str]]:
         if username_ok and password_ok:
             return {
                 "sub": "system",
-                "email": f"{ADMIN_USERNAME}@localhost.local",
+                "email": admin_email_of(ADMIN_USERNAME),
                 "role": "admin",
             }
     return None

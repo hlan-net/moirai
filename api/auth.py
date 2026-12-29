@@ -18,6 +18,7 @@ from .auth_utils import (
     JWT_SECRET_KEY,
     JWT_ALGORITHM,
     ADMIN_USERNAME,
+    admin_email_of,
     verify_auth_header,
 )
 
@@ -267,7 +268,7 @@ def verify_request_auth():
 
         # Additional DB check for Basic Auth mapping if needed
         if g.user_id == "system" and g.user_role == "admin":
-            admin_email = f"{ADMIN_USERNAME}@localhost.local"
+            admin_email = admin_email_of(ADMIN_USERNAME)
             user = get_user_by_email(admin_email)
             if user:
                 g.user_id = user.get("_id")
