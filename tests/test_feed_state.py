@@ -556,6 +556,115 @@ def test_a_malformed_feed_answer_does_not_stop_start_up() -> None:
         assert feed_state.backfill_last_article_at() == 0
 
 
+# --- the backfill while CouchDB builds the index it asks through (#543) -------
+
+
+def _one_article(published: str) -> MagicMock:
+    res = MagicMock(status_code=200)
+    res.json.return_value = {"docs": [{"published": published}]}
+    return res
+
+
+def _feed_list(*ids: str) -> MagicMock:
+    res = MagicMock(status_code=200)
+    res.json.return_value = {
+        "docs": [{"_id": i, "url": f"https://{i}.example/rss"} for i in ids]
+    }
+    return res
+
+
+@pytest.mark.parametrize("error", ["ReadTimeout", "ConnectionError"])
+def test_the_backfill_tries_again_when_the_article_query_times_out(
+    error, caplog
+) -> None:
+    import logging
+
+    import requests as real_requests
+
+    from tasks import feed_state
+
+    docs: dict[str, dict] = {"a": {"_id": "a"}}
+
+    def fake_modify(feed_id, change):
+        return change(docs[feed_id]) or True
+
+    posts = [
+        _feed_list("a"),
+        getattr(real_requests.exceptions, error)("timed out"),
+        _one_article("2026-12-01T10:00:00+00:00"),
+    ]
+    with (
+        patch("tasks.feed_state.requests.post", side_effect=posts),
+        patch("tasks.feed_state.modify_registry", side_effect=fake_modify),
+        patch("tasks.feed_state.time.sleep") as sleep,
+        caplog.at_level(logging.INFO, logger="tasks.feed_state"),
+    ):
+        assert feed_state.backfill_last_article_at() == 1
+
+    assert docs["a"]["last_article_at"] == "2026-12-01T10:00:00+00:00"
+    sleep.assert_called_once_with(feed_state.INDEX_RETRY_PAUSE)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert not [r for r in caplog.records if r.exc_info]
+
+
+def test_the_backfill_stops_when_the_article_query_keeps_timing_out(caplog) -> None:
+    import logging
+
+    import requests as real_requests
+
+    from tasks import feed_state
+
+    clock = iter(range(0, 10_000, 20))
+    posts = [_feed_list("a", "b", "c")] + [
+        real_requests.exceptions.ReadTimeout("timed out")
+    ] * 50
+    with (
+        patch("tasks.feed_state.requests.post", side_effect=posts) as post,
+        patch("tasks.feed_state.modify_registry") as modify,
+        patch("tasks.feed_state.time.sleep"),
+        patch("tasks.feed_state.time.monotonic", side_effect=lambda: next(clock)),
+        caplog.at_level(logging.INFO, logger="tasks.feed_state"),
+    ):
+        assert feed_state.backfill_last_article_at() == 0
+
+    modify.assert_not_called()
+    # The feed list, then the first feed's query until the wait is used up:
+    # the other two feeds are not asked.
+    assert 2 <= post.call_count <= 1 + feed_state.INDEX_WAIT_SECONDS / 20
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert "3 feeds are left" in warnings[0].getMessage()
+    assert not [r for r in caplog.records if r.exc_info]
+
+
+def test_the_backfill_counts_only_the_feeds_it_wrote() -> None:
+    from tasks import feed_state
+
+    # Another process wrote "a" between the feed list and this write.
+    docs: dict[str, dict] = {
+        "a": {"_id": "a", "last_article_at": "2026-12-02T10:00:00+00:00"},
+        "b": {"_id": "b"},
+    }
+
+    def fake_modify(feed_id, change):
+        return change(docs[feed_id]) or True
+
+    posts = [
+        _feed_list("a", "b"),
+        _one_article("2026-12-01T10:00:00+00:00"),
+        _one_article("2026-12-01T10:00:00+00:00"),
+    ]
+    with (
+        patch("tasks.feed_state.requests.post", side_effect=posts),
+        patch("tasks.feed_state.modify_registry", side_effect=fake_modify),
+    ):
+        assert feed_state.backfill_last_article_at() == 1
+
+    assert docs["a"]["last_article_at"] == "2026-12-02T10:00:00+00:00"
+    assert docs["b"]["last_article_at"] == "2026-12-01T10:00:00+00:00"
+
+
 def test_record_fetch_outcome_with_fetched_writes_the_success_too() -> None:
     from tasks import feed_state
 
@@ -622,3 +731,19 @@ def test_the_scheduler_interval_is_read_once_per_cache_period() -> None:
         assert read.call_count == 1
         feed_state._scheduler_interval()
         assert read.call_count == 2
+
+
+@pytest.mark.parametrize("placeholder", ["Unknown Feed", ""])
+def test_a_body_without_a_title_does_not_write_a_placeholder(placeholder) -> None:
+    # An address that serves no feed (a web page) parses to "Unknown Feed":
+    # writing it over the placeholder changed nothing, at every fetch.
+    from tasks.enrichment_worker import EnrichmentWorker
+
+    read = MagicMock(status_code=200)
+    read.json.return_value = {"_id": "f", "_rev": "1-a", "title": "Unknown Feed"}
+    with (
+        patch("tasks.feed_state.requests.get", return_value=read),
+        patch("tasks.feed_state.requests.put") as put,
+    ):
+        EnrichmentWorker().update_feed_title("f", placeholder)
+    put.assert_not_called()

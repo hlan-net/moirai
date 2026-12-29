@@ -766,3 +766,12 @@ def test_a_language_that_could_not_be_told_is_not_listed(world) -> None:
 
     (issue,) = world.couch.issues()
     assert issue["event"]["languages"] == ["fi"]
+
+
+def test_a_failure_of_the_trend_linking_is_not_the_groupings() -> None:
+    with patch.object(
+        event_worker.trend_issues, "run", side_effect=RuntimeError("couch")
+    ) as run:
+        event_worker._link_trends(datetime(2026, 12, 26, tzinfo=timezone.utc))
+
+    run.assert_called_once()

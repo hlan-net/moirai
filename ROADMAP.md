@@ -20,6 +20,7 @@ Three principles flow from that vision:
 
 | Version | Highlights |
 |---|---|
+| **v1.0.0** | Stable contracts: the REST API, the MCP tools and the stored data model, each route and tool marked stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)). One shared space: the userspace is removed, access is by role (#438). Only the plain Issue names (#408). Registration closed unless the deployment opens it (#452); sign-in is the password and GitHub (#453). Feeds back off when they have nothing new or fail, and show their health (#414–#416). An automatic Event is archived instead of deleted, an Issue has a history, and the History keeps a timeline (#532). Events can be linked into Trends that may overlap, off by default (#393). `publish_to_bluesky` for admins (#475); the Bluesky account is shown and can be tested (#483). A Settings page with the Stream page's look. Deploy hardening (#480) and an upgrade from 0.13 that needs no extra values (#504). Released with two things left for after it (owner, 2026-12-27): event groups are not yet checked in production (#378), and the search time measured on 2026-12-02 is accepted as it is (#387). |
 | **v0.13.x** | The MCP tools check who may use a userspace (#399). First part of the 1.0 cleanup (#423–#426): every REST route and MCP tool is marked stable or experimental, the Event and Trend alias tools and the userspace `llm_config` are removed. Plain names for the Issue fields (#408). Event groups, switched off by default (#378). Article search from an index (#387). The cleanup stops when it cannot read the Issues. v0.13.1, from the `release/0.13` branch, carries dependency updates only. v0.13.2 (2026-12-11), from the same branch, carries the deploy hardening of #480 (#481, backported in #498). |
 | **v0.12.x** | The UI is the Stream page, Login and Settings (#375): the Dashboard, Lifespan, Chat, Agents, Sessions and Mythology views are removed from the frontend, their backend stays. Feed management moves to a Feeds tab in Settings. In v0.12.1 the first functions return to the Stream page: a side column for a conversation about an article, an event or a trend (#376), and search (#377). |
 | **v0.11.x** | Stream sections: Top stories, Sports, Culture, Business, several at once from one menu. Stream page served from the `stream.rss` cache. Python 3.12. MCP Python SDK 2.x; agents can call tools. Pooled CouchDB connections; bounded whole-database reads. Formatting enforced in CI; Python pins visible to Dependabot. |
@@ -37,36 +38,10 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the latest release and the full history.
 
 ## 🎯 Current priorities
 
-The production instance is close to what its owner uses every day, so the next goal is **v1.0.0**. Here 1.0 means that the REST API, the MCP tools and the stored data model are stable, and that the instance can be used daily without surprises. The work order:
+v1.0.0 is released: the REST API, the MCP tools and the stored data model are stable (what is stable and what experimental is in [`docs/external-api.md`](docs/external-api.md#stability-in-10)), and the upgrade from 0.13 is described under "Upgrading to v1.0.0" in [`CHANGELOG.md`](CHANGELOG.md). The work order from here:
 
-1. **v1.0.0**: stable names, event groups switched on and checked in production, reliable feeds, and documentation that matches. v0.13.0 shipped the userspace check of the MCP tools (#399) and the first part of the 1.0 cleanup (#423–#426). The rest of the table below is on `main` except event groups in production (#378) and the search time (#387); the upgrade from 0.13 is described under "Upgrading to v1.0.0" in [`CHANGELOG.md`](CHANGELOG.md).
-2. **After 1.0**: trends, more MCP tools, sharing, then visible agents and the foundation work below.
-3. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
-
----
-
-## 🚀 Next up: v1.0.0
-
-**Focus:** Stable contracts and a reader that can be relied on every day.
-
-| Issue | What | Status |
-|---|---|---|
-| #408 | **Remove the old Issue names**: `?longevity=`, `DELETE /api/issues/<id>/premises`, `name` and `longevity` when an Issue is created, and the renaming on read in `api/db.py` (the MCP tools `forge_issue`, `measure_issue` and `seal_issue` went with #425). 1.0 is the last break of compatibility before the contracts are frozen | On `main` (#445) |
-| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured. Keeping an automatic Event as one's own from the side column, the last acceptance criterion, comes after 1.0 (owner, 2026-12-07): editing an Event already protects it from the cleanup | Planned |
-| #414 | **Scheduler backs off feeds that have nothing new** (6 % of fetches bring an article) | On `main` (#447) |
-| #415 | **Feed fetch honours `Retry-After`, `max-age` and `ttl`**, and backs off failing feeds | On `main` (#448) |
-| #416 | **Feeds show their last article and last successful fetch**, and silent or broken feeds are marked | On `main` (#447) |
-| #438 | **One shared space: the userspace goes.** No MCP tool or REST route takes or filters by one; access by role; `/api/userspaces`, `DEFAULT_USERSPACE` and the startup migration removed; the Bluesky account from the environment. Replaces the backfill of #429 (data stored without a userspace) | On `main` (#439–#441) |
-| #427 | **Cleanup of what earlier experiments left behind**: dead files and unused requirements (#423), transition code (#424), the backend of the removed views sorted into stable, experimental and removed (#425), two documents that are not about the product as it is (#426) | Shipped in v0.13.0 |
-| #425 | **Which interfaces are stable**: every REST route and MCP tool is stable or experimental ([`docs/external-api.md`](docs/external-api.md#stability-in-10)); the Event and Trend alias tools are removed | Shipped in v0.13.0 |
-| #450 | **Documentation for 1.0**: README, installation (Helm and docker-compose) and the Helm values; the values nothing read removed | On `main` (#451) |
-| #453 | **Sign-in is the password and GitHub**: the Google and Microsoft Entra buttons and settings, which had no working flow, are removed; the GitHub client can be set in Settings | On `main` (#454) |
-| #452 | **Registration is closed unless the deployment opens it**: `ALLOW_REGISTRATION` (Helm `api.allowRegistration`), off by default, since a signed-in user reads everything and can use the deployment's models | On `main` (#468, merged with #454) |
-| #469 | **A ring on an Event's flag when it is reported in several languages**: the grouping keeps the languages of an Event's articles on the Issue (`event.languages`) | On `main` (#470) |
-| #475 | **`publish_to_bluesky` is served**, as an experimental tool for admins; an admin's chat can post with it without a confirmation, and an agent unless its config has `require_approval` | On `main` (#486) |
-| #480 | **A release whose image cannot be pulled no longer takes the worker and the scheduler down**: the scheduler's job has a deadline, the worker rolls, the images are checked before the deploy | On `main` (#481); shipped in v0.13.2 (backported in #498) |
-| #504 | **An upgrade from 0.13 with `--reuse-values` renders**: the templates give every value added since 0.13 its default, so the deploy command needs no extra `--set` | On `main` (#505) |
-| #387 | **The search time in production recorded**: the index is shipped (v0.13.0); the time of a search for a rare word and for one that matches nothing is measured after the rollout and written to the issue, which is then closed | Open: measured after the v0.13.0 deploy (2026-12-02: 10.4 s for a word that matches nothing, 0.9 s for one that matches, one run each) and written to the issue; not closed |
+1. **After 1.0**: event groups checked in production, trends, more MCP tools, sharing, then visible agents and the foundation work below.
+2. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
 
 ---
 
@@ -74,10 +49,11 @@ The production instance is close to what its owner uses every day, so the next g
 
 | Issue | What |
 |---|---|
+| #378 | **Event groups switched on and checked in production**: the quality of the groups on real data, across languages; the latency of the article-to-Issue index (#412) measured. Planned for 1.0 and moved after it (owner, 2026-12-27). Keeping an automatic Event as one's own from the side column, the last acceptance criterion, also comes here (owner, 2026-12-07): editing an Event already protects it from the cleanup |
 | #532 | **Keep the trace**: an automatic Event is archived when its articles expire instead of deleted, an Issue records its history (merges, changes, archiving), and the History, a timeline in a database of its own that only grows, keeps an entry for each of these after the Issue itself is gone. The ground for following Trends and Epics over months |
-| #393 | **Trends**: link event groups into long-term subjects |
+| #393 | **Trends**: link event groups into long-term subjects. The linking is in (off by default, `EVENT_TRENDS_ENABLED`): Events whose centroids are close form Trends that may overlap. Still open: a place in the Stream page, a labelled sample for the thresholds |
 | #398 | **MCP tools for exploring event groups and trends** |
-| #379 | **Share an article to Bluesky**, with the post text reviewed before sending |
+| #379, #474 | **Share an article, an Event or a Trend to Bluesky**, with the post text reviewed before sending. Built and reviewed (#471, #499), held until 1.0.0 is released (owner) |
 | #309 | **Convergence feed**: an RSS output of subjects several sources pick up, alongside `stream.rss` (idea, not scheduled) |
 
 #378 and #309 need the same answer to "are these two articles the same story"; whatever decides it should serve both.

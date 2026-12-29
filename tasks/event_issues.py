@@ -570,7 +570,14 @@ def _retire(
 
 
 class CouchIssues:
-    """The event Issues, in CouchDB."""
+    """The event Issues, in CouchDB.
+
+    ``by`` is who the History says made the writes; the Trends of
+    ``tasks.trend_issues`` are written through this too.
+    """
+
+    def __init__(self, by: Optional[Mapping] = None) -> None:
+        self._by = dict(by or BY)
 
     def find(self, since: datetime) -> list[dict]:
         """The event Issues whose latest article is no older than ``since``.
@@ -601,7 +608,7 @@ class CouchIssues:
     def create(self, doc: dict) -> bool:
         try:
             store_to_couchdb("issues", doc)
-            history.record_issue_write(None, doc, BY)
+            history.record_issue_write(None, doc, self._by)
             return True
         except Exception as exc:  # the helper aborts on any refusal, 409 included
             logger.info("Event Issue %s was not stored: %s", doc.get("_id"), exc)
@@ -625,7 +632,7 @@ class CouchIssues:
                     return False
                 written = {**latest, **updates}
                 if update_couchdb_doc("issues", issue_id, written):
-                    history.record_issue_write(latest, written, BY)
+                    history.record_issue_write(latest, written, self._by)
                     return True
         except Exception as exc:
             logger.warning("Event Issue %s was not updated: %s", issue_id, exc)

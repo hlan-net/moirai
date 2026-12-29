@@ -95,6 +95,8 @@ services:
       # grouping compares articles kept in Redis, and the embedding model is
       # downloaded into the volume at first use.
       - EVENT_EMBEDDING_ENABLED=${EVENT_EMBEDDING_ENABLED:-false}
+      # Trends of linked Events (#393); needs the event groups.
+      - EVENT_TRENDS_ENABLED=${EVENT_TRENDS_ENABLED:-false}
       - EMBEDDING_MODEL_DIR=/data/models
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -138,7 +140,7 @@ services:
       - redis # Added dependency on redis
 
   mcp-inspector:
-    image: ghcr.io/modelcontextprotocol/inspector:2.20.0
+    image: ghcr.io/modelcontextprotocol/inspector:2.21.0
     ports:
       - "6274:6274"
       - "6277:6277"

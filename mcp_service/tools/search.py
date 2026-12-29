@@ -329,7 +329,8 @@ def search_issues(
     Search Issues by keyword in their title and description.
 
     kind narrows the search to "event", "trend", or "epic". The Events that
-    the event grouping made are left out unless include_automatic is true.
+    the event grouping made, and the Trends that link them, are left out
+    unless include_automatic is true.
 
     Returns:
         Standardized MCPResponse as dict.
