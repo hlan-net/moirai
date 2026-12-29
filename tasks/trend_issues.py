@@ -475,7 +475,7 @@ def _fold(work: Mapping[str, _Trend], by_id: Mapping[str, Event]) -> None:
     nothing a Trend held is lost. A Trend a person changed stays, and a
     closed one takes nothing.
     """
-    order = sorted(work.values(), key=lambda t: (len(t.events), t.id))
+    order = sorted(work.values(), key=_rank)
     for small in order:
         if small.touched:
             continue
@@ -494,6 +494,22 @@ def _fold(work: Mapping[str, _Trend], by_id: Mapping[str, Event]) -> None:
                 into.changed = True
         small.folded_into = into.id
         small.changed = True
+    # A Trend folded into one that was folded in turn went, with its Events,
+    # into the last of them: that is the one to name, and the one whose
+    # write its removal waits for.
+    for trend in order:
+        while trend.folded_into and work[trend.folded_into].folded_into:
+            trend.folded_into = work[trend.folded_into].folded_into
+
+
+def _rank(trend: _Trend) -> tuple:
+    """The order in which Trends give way: the lowest is folded first.
+
+    The smaller into the larger. Of two of one size, the one nobody changed
+    into the one a person changed, whatever their ids; else the earlier id
+    into the later.
+    """
+    return (len(trend.events), trend.touched, trend.id)
 
 
 def _larger_twin(small: _Trend, trends: Iterable[_Trend]) -> Optional[_Trend]:
@@ -502,15 +518,14 @@ def _larger_twin(small: _Trend, trends: Iterable[_Trend]) -> Optional[_Trend]:
     for other in trends:
         if other is small or other.closed or other.folded_into:
             continue
-        # Of two Trends of one size, the one with the later id goes.
-        if (len(other.events), other.id) < (len(small.events), small.id):
+        if _rank(other) < _rank(small):
             continue
         if len(small.events) < FOLD_SHARE * len(other.events):
             continue  # a part of the other, not the other again
         shared = sum(1 for event_id in small.events if event_id in other.events)
         if shared < FOLD_SHARE * len(small.events):
             continue
-        if best is None or (len(other.events), other.id) > (len(best.events), best.id):
+        if best is None or _rank(other) > _rank(best):
             best = other
     return best
 

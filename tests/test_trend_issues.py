@@ -333,15 +333,32 @@ def test_a_trend_a_person_changed_is_not_folded() -> None:
     assert len(db.trends()) == 2
 
 
-def test_the_linkings_own_copy_of_a_persons_trend_goes() -> None:
+@pytest.mark.parametrize("copy_id, my_id", [("copy", "mine"), ("zzz", "aaa")])
+def test_the_linkings_own_copy_of_a_persons_trend_goes(copy_id, my_id) -> None:
+    """Whichever of the two ids comes first."""
     events = [_event(f"e{n}", n) for n in range(1, 6)]
-    copy = _stored_trend("copy", *events)
-    mine = _stored_trend("mine", *events[1:], events[0], title="As I see it")
+    copy = _stored_trend(copy_id, *events)
+    mine = _stored_trend(my_id, *events[1:], events[0], title="As I see it")
     db = FakeDb(copy, mine)
 
     assert _run(db, events).folded == 1
     (left,) = db.trends()
     assert left["title"] == "As I see it"
+
+
+def test_a_chain_of_folds_ends_in_the_last_trend(history_entries) -> None:
+    # Old Events: none of them joins anything in this run.
+    events = [_event(f"e{n}", n, days_ago=9) for n in range(1, 8)]
+    first = _stored_trend("a", *events[:5])
+    second = _stored_trend("b", *events[:6])
+    third = _stored_trend("c", *events)
+    db = FakeDb(first, second, third)
+
+    assert _run(db, events).folded == 2
+    (left,) = db.trends()
+    assert left["_id"] == "trend-c"
+    gone = {e["subject"]["id"]: e["into"] for e in history_entries}
+    assert gone == {"trend-a": "trend-c", "trend-b": "trend-c"}
 
 
 def test_a_folded_trend_stays_when_the_other_could_not_be_written() -> None:
