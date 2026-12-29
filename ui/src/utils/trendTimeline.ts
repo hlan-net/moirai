@@ -64,8 +64,9 @@ const timeOf = (date: Date | null): number => date?.getTime() ?? Number.MIN_SAFE
 export const timelineOf = (children: NestedIssue[]): TimelineEntry[] => {
   const dated = children.map((child) => ({ child, first: dateOf(child.first_published) }))
   if (!dated.some((entry) => entry.first)) return []
-  return dated
-    .toSorted((a, b) => timeOf(b.first) - timeOf(a.first))
+  // A copy is sorted: the build's library has no toSorted().
+  return [...dated]
+    .sort((a, b) => timeOf(b.first) - timeOf(a.first))
     .map(({ child, first }) => ({
       id: child.id,
       title: child.title || 'Untitled',
@@ -81,7 +82,7 @@ export const spanText = (children: NestedIssue[]): string => {
   const times = children
     .flatMap((child) => [dateOf(child.first_published), dateOf(child.last_published)])
     .filter((date): date is Date => date !== null)
-    .toSorted((a, b) => a.getTime() - b.getTime())
+    .sort((a, b) => a.getTime() - b.getTime())
   const first = times.at(0)
   const last = times.at(-1)
   if (!first || !last) return ''
