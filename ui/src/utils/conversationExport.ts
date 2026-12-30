@@ -100,7 +100,7 @@ const issueRows = (conversation: ExportedConversation): Row[] => {
     ['Subject', line(data.kind) || 'issue'],
     ['Id', `\`${conversation.entityId}\``],
     ['Status', line(data.status)],
-    ['Made', origin ? `automatically (\`${origin}\`)` : ''],
+    ['Origin', origin ? `\`${origin}\`` : ''],
     ['Created', isoTime(data.created_at)],
     ['Members', counts.filter(Boolean).join(', ')],
     ['Part of', named(records(data.parent_issues))],
