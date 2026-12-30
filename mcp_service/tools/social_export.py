@@ -11,7 +11,19 @@ from api.bluesky_ops import (
     BLUESKY_MAX_CHARS,
     bluesky_credentials,
     bluesky_uri_to_url,
+    SHARE_CLAIM_FAILED_MESSAGE,
+    SHARE_CLAIMED,
+    SHARE_FAILED,
+    SHARE_IN_PROGRESS,
+    SHARE_IN_PROGRESS_MESSAGE,
+    SHARE_MISSING,
+    SHARE_SHARED,
+    SHARE_UNFINISHED_MESSAGE,
+    claim_issue_share,
     existing_bluesky_post,
+    post_was_refused,
+    recorded_social_posts,
+    release_issue_share,
     post_to_bluesky,
     propose_issue_post_text,
 )
@@ -49,7 +61,9 @@ def publish_to_bluesky(issue_id: str) -> dict:
     from the side column, where the text is seen first.
 
     An Issue is posted once: one whose ``social_posts.bluesky`` is set is
-    refused, and nothing is written or posted. When the model fails or
+    refused, and nothing is written or posted. So is one that another share
+    is posting right now, and one whose earlier share did not finish (its
+    post may be out; a person looks at the account). When the model fails or
     answers with nothing, nothing is posted either: the Issue's title and
     description are never published in place of the model's text.
 
@@ -73,7 +87,24 @@ def publish_to_bluesky(issue_id: str) -> dict:
             "Bluesky credentials not configured (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD)."
         ).to_dict()
 
-    posted = existing_bluesky_post(issue)
+    # One share at a time (#506): the Issue is claimed before the model is
+    # asked. This path posts unseen, so it never takes over a share that
+    # did not finish: its post may be out.
+    claim = claim_issue_share(issue, reviewed=False)
+    if claim.state == SHARE_MISSING:
+        return not_found_error("issue", issue_id).to_dict()
+    if claim.state not in (SHARE_CLAIMED, SHARE_SHARED):
+        if claim.state == SHARE_IN_PROGRESS:
+            message = SHARE_IN_PROGRESS_MESSAGE
+        elif claim.state == SHARE_FAILED:
+            message = SHARE_CLAIM_FAILED_MESSAGE
+        else:
+            message = SHARE_UNFINISHED_MESSAGE
+        refusal = validation_error(message)
+        refusal.data = {"issue_id": issue_id, "reason": claim.state}
+        return refusal.to_dict()
+
+    posted = existing_bluesky_post(claim.issue or issue)
     if posted:
         # Once only (#494): a second post would leave the first one public
         # and unknown to Moirai. No override has been decided.
@@ -93,6 +124,7 @@ def publish_to_bluesky(issue_id: str) -> dict:
     proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
     if not proposal.generated:
         logger.error("The model could not write the post of issue %s", issue_id)
+        release_issue_share(claim)
         # Not retryable by itself (#495), as a failed post (#486): the agent
         # runtime would repeat the call without a new approval. Nothing was
         # posted; the title and description are not published in its place.
@@ -109,6 +141,10 @@ def publish_to_bluesky(issue_id: str) -> dict:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
     except Exception as exc:
         logger.error("Bluesky post failed for issue %s: %s", issue_id, exc)
+        # The claim is given back only when Bluesky refused the request;
+        # otherwise the post may be out and the claim keeps the Issue (#506).
+        if post_was_refused(exc):
+            release_issue_share(claim)
         # Not retryable: a post whose answer was lost may be public already,
         # and the agent runtime repeats a retryable call by itself, without a
         # new approval. A human looks at the account before anyone posts again.
@@ -120,11 +156,9 @@ def publish_to_bluesky(issue_id: str) -> dict:
             next_action=NextAction.ESCALATE,
         ).to_dict()
 
-    # Store post URI on the issue document
-    social_posts = issue.get("social_posts") or {}
-    social_posts["bluesky"] = post_uri
+    # The post is out: the record replaces the claim.
     recorded = update_couchdb_doc_safe(
-        "issues", issue_id, {"social_posts": social_posts}
+        "issues", issue_id, {"social_posts": recorded_social_posts(issue, post_uri)}
     )
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri

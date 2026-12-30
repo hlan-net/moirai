@@ -343,6 +343,7 @@ def test_an_issue_already_shared_is_409_with_the_existing_post(
     assert res.status_code == 409
     assert res.get_json() == {
         "error": "This Issue was already shared to Bluesky",
+        "reason": "shared",
         "uri": EARLIER,
         "url": "https://bsky.app/profile/moirai.bsky.social/post/3kold",
     }

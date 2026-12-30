@@ -94,15 +94,22 @@ const post = async (path: string, extra: Record<string, string> = {}) =>
     body: JSON.stringify({ platform: 'bluesky', ...props.subject, ...extra }),
   })
 
-// 409: shared before. The earlier post is shown instead of a new one.
-const showEarlierPost = async (response: Response, mine: number) => {
-  let body: { url?: string } = {}
+// 409: shared before, and the earlier post is shown instead of a new one.
+// Or another share of the Issue is under way, or one did not finish (#506):
+// that is said, and the reader stays where they were (`back`).
+const showEarlierPost = async (response: Response, mine: number, back: 'idle' | 'editing') => {
+  let body: { url?: string; reason?: string; error?: string } = {}
   try {
     body = await response.json()
   } catch {
     // No body: "Already shared" still says it.
   }
   if (mine !== latest) return
+  if (body.reason === 'in_progress' || body.reason === 'unfinished') {
+    error.value = body.error || 'This is being shared right now.'
+    state.value = back
+    return
+  }
   postUrl.value = body.url || ''
   alreadyShared.value = true
   text.value = ''
@@ -118,7 +125,7 @@ const propose = async () => {
   try {
     const response = await post('/preview')
     if (mine !== latest) return
-    if (response.status === 409) return showEarlierPost(response, mine)
+    if (response.status === 409) return showEarlierPost(response, mine, 'idle')
     if (!response.ok) {
       const message = await errorOf(response, 'The post could not be proposed.')
       if (mine !== latest) return
@@ -130,8 +137,10 @@ const propose = async () => {
     if (mine !== latest) return
     text.value = body.text || ''
     maxChars.value = body.max_chars || 300
+    // The model did not write the text (#495), or an earlier share did not
+    // finish and its post may be out (#506): the server says which.
     notice.value =
-      body.generated === false ? body.warning || 'The model did not write this text.' : ''
+      body.warning || (body.generated === false ? 'The model did not write this text.' : '')
     state.value = 'editing'
   } catch (failure) {
     console.error('Failed to propose a post:', failure)
@@ -149,7 +158,7 @@ const send = async () => {
   try {
     const response = await post('', { text: text.value })
     if (mine !== latest) return
-    if (response.status === 409) return showEarlierPost(response, mine)
+    if (response.status === 409) return showEarlierPost(response, mine, 'editing')
     if (!response.ok) {
       // The text stays for another try.
       const message = await errorOf(response, 'The post failed.')

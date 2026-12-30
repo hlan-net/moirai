@@ -9,7 +9,11 @@ Used by the two Issue routes (POST /api/issues/<id>/share/preview and
 
 import logging
 import os
+import re
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple, Optional
+
+from api.db import fetch_from_couchdb, put_couchdb_doc_if_current
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +229,182 @@ def existing_bluesky_post(issue: dict) -> Optional[str]:
     return None
 
 
+# --- One share of an Issue at a time (#506) ---
+
+# The key in an Issue's ``social_posts`` that says a share is under way.
+SHARE_PENDING = "bluesky_pending"
+# A share ends within the API's request limit (GUNICORN_TIMEOUT, 300 s). A
+# claim older than this was left by a share that did not finish.
+SHARE_CLAIM_MINUTES = 10
+
+SHARE_FREE = "free"
+SHARE_SHARED = "shared"
+SHARE_IN_PROGRESS = "in_progress"
+SHARE_UNFINISHED = "unfinished"
+SHARE_CLAIMED = "claimed"
+SHARE_MISSING = "missing"
+SHARE_FAILED = "failed"
+
+SHARE_IN_PROGRESS_MESSAGE = (
+    "This Issue is being shared to Bluesky right now. It is not posted twice."
+)
+SHARE_UNFINISHED_MESSAGE = (
+    "An earlier share of this Issue did not finish, and its post may have "
+    "been published. Check the account; if the post is not there, share the "
+    "Issue with a text a person has reviewed."
+)
+SHARE_UNFINISHED_WARNING = (
+    "An earlier share of this Issue did not finish, and its post may have "
+    "been published. Check the account before you post."
+)
+SHARE_CLAIM_FAILED_MESSAGE = (
+    "The Issue could not be marked as being shared; nothing was posted."
+)
+
+
+def _pending_share(issue: dict) -> Optional[dict]:
+    posts = issue.get("social_posts")
+    if isinstance(posts, dict) and isinstance(posts.get(SHARE_PENDING), dict):
+        return posts[SHARE_PENDING]
+    return None
+
+
+def issue_share_state(issue: dict, now: Optional[datetime] = None) -> str:
+    """Where an Issue stands with Bluesky (#494, #506).
+
+    ``shared``: its post is recorded (``existing_bluesky_post()``).
+    ``in_progress``: a share claimed it less than ``SHARE_CLAIM_MINUTES``
+    ago. ``unfinished``: a claim older than that is still there, left by a
+    share that crashed, or whose post failed in a way that does not say
+    whether it went out, or whose post could not be recorded; the post may
+    be public. ``free`` otherwise.
+    """
+    if existing_bluesky_post(issue):
+        return SHARE_SHARED
+    pending = _pending_share(issue)
+    if pending is None:
+        return SHARE_FREE
+    now = now or datetime.now(timezone.utc)
+    try:
+        claimed = datetime.fromisoformat(str(pending.get("at")))
+        if claimed.tzinfo is None:
+            claimed = claimed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        # A claim that does not say when: nobody can still be working on it.
+        return SHARE_UNFINISHED
+    if now - claimed < timedelta(minutes=SHARE_CLAIM_MINUTES):
+        return SHARE_IN_PROGRESS
+    return SHARE_UNFINISHED
+
+
+class ShareClaim(NamedTuple):
+    """The answer to a claim on an Issue's share. ``state`` is ``claimed``
+    (go on and post; ``doc`` is the Issue as stored with the claim, to give
+    to ``release_issue_share()`` if nothing is posted after all), or why
+    not: ``shared`` (``issue`` then has the post), ``in_progress``,
+    ``unfinished``, ``missing`` or ``failed``."""
+
+    state: str
+    issue: Optional[dict] = None
+    doc: Optional[dict] = None
+
+
+def claim_issue_share(issue: dict, reviewed: bool) -> ShareClaim:
+    """Claim an Issue for one share, before the model is asked (#506).
+
+    The check of ``social_posts.bluesky`` and the record of the post are
+    seconds to tens of seconds apart; two shares that overlapped both
+    passed the check and both posted. The claim is a marker in
+    ``social_posts`` written with the ``_rev`` the Issue was read at, so of
+    two shares only one writes it: the other finds the Issue changed, reads
+    it again and sees the claim.
+
+    An unfinished share (see ``issue_share_state()``) is taken over only
+    when ``reviewed``: a person saw the warning and the text. A share that
+    posts unseen is refused, since the post may be out already.
+    """
+    for _ in range(3):
+        state = issue_share_state(issue)
+        if state in (SHARE_SHARED, SHARE_IN_PROGRESS):
+            return ShareClaim(state, issue)
+        if state == SHARE_UNFINISHED and not reviewed:
+            return ShareClaim(state, issue)
+        stored = issue.get("social_posts")
+        posts = dict(stored) if isinstance(stored, dict) else {}
+        posts[SHARE_PENDING] = {"at": datetime.now(timezone.utc).isoformat()}
+        doc = {**issue, "social_posts": posts}
+        written, rev = put_couchdb_doc_if_current("issues", doc)
+        if written == "ok":
+            if rev:
+                doc["_rev"] = rev
+            return ShareClaim(SHARE_CLAIMED, issue, doc)
+        if written != "conflict":
+            return ShareClaim(SHARE_FAILED, issue)
+        # Written by someone since it was read: by another share, or by
+        # something else (the grouping writes Events). Read and look again.
+        latest = fetch_from_couchdb("issues", issue["_id"])
+        if not isinstance(latest, dict):
+            return ShareClaim(SHARE_MISSING)
+        issue = latest
+    return ShareClaim(SHARE_FAILED, issue)
+
+
+def release_issue_share(claim: ShareClaim) -> None:
+    """Take a claim back when it is certain that nothing was posted (#506):
+    the model wrote no text, or Bluesky refused the request. The Issue can
+    then be shared again at once. Never after a post that may be out."""
+    doc = claim.doc
+    for _ in range(3):
+        if not isinstance(doc, dict) or _pending_share(doc) is None:
+            return
+        posts = {k: v for k, v in doc["social_posts"].items() if k != SHARE_PENDING}
+        written, _ = put_couchdb_doc_if_current(
+            "issues", {**doc, "social_posts": posts}
+        )
+        if written != "conflict":
+            if written != "ok":
+                # The claim stays and reads as unfinished after a while.
+                logger.error("The share claim of an Issue could not be released")
+            return
+        doc = fetch_from_couchdb("issues", doc["_id"])
+
+
+def recorded_social_posts(issue: dict, post_uri: str) -> dict:
+    """An Issue's ``social_posts`` with its Bluesky post recorded.
+
+    The other entries are kept and the claim is dropped: the record ends
+    the share. A stored value that is not an object (which
+    ``existing_bluesky_post()`` reads as "not shared") does not fail it.
+    """
+    stored = issue.get("social_posts")
+    posts = dict(stored) if isinstance(stored, dict) else {}
+    posts.pop(SHARE_PENDING, None)
+    posts["bluesky"] = post_uri
+    return posts
+
+
+def post_was_refused(exc: Exception) -> bool:
+    """Whether a failed post is certain not to be out (#506).
+
+    By the exception's type: Bluesky answered that it refuses the request (a
+    failed sign-in, a bad request, a rate limit). A timeout, a lost
+    connection or an error of the server does not say; the post may have
+    been published before the answer was lost.
+    """
+    from atproto import exceptions
+
+    if isinstance(exc, exceptions.NetworkError):
+        return False
+    return isinstance(
+        exc,
+        (
+            exceptions.UnauthorizedError,
+            exceptions.BadRequestError,
+            exceptions.RateLimitExceededError,
+        ),
+    )
+
+
 class ArticlePostProposal(NamedTuple):
     """The text proposed for the post about an article, without its link,
     and whether the model wrote it. ``generated`` is False when the model
@@ -302,6 +482,11 @@ def fit_post_text(text: str) -> str:
 # Bluesky shows a card's title and description cut; these keep the record small.
 _CARD_TITLE_CHARS = 300
 _CARD_DESCRIPTION_CHARS = 300
+# Tags that end a line of text: the words on their two sides are not one word.
+_BLOCK_TAG = re.compile(
+    r"<(?=/?(?:p|br|div|li|ul|ol|h[1-6]|blockquote|tr|td|th|hr|figcaption)\b)",
+    re.IGNORECASE,
+)
 
 
 def _link_card(link: str, title: str, description: str) -> object:
@@ -313,7 +498,9 @@ def _link_card(link: str, title: str, description: str) -> object:
     from atproto import models
 
     # A feed's summary may be HTML; the card shows plain text.
-    description = html.unescape(bleach.clean(description or "", tags=[], strip=True))
+    # bleach takes the tags away and puts nothing in their place.
+    description = _BLOCK_TAG.sub(" <", description or "")
+    description = html.unescape(bleach.clean(description, tags=[], strip=True))
     description = " ".join(description.split())
     return models.AppBskyEmbedExternal.Main(
         external=models.AppBskyEmbedExternal.External(

@@ -44,12 +44,18 @@ const ISSUES: Record<string, Record<string, unknown>> = {
 
 const PROPOSED = 'The derby ends two-one after a late goal.'
 const POST_URL = 'https://bsky.app/profile/me/post/1'
+const BUSY = 'This Issue is being shared to Bluesky right now. It is not posted twice.'
+const UNFINISHED =
+  'An earlier share of this Issue did not finish, and its post may have been published. Check the account before you post.'
 
 interface Options {
   role?: 'admin' | 'user' | null
   blueskyEnabled?: boolean
   // What the preview answers: the model's text, a fallback, or "shared before".
-  preview?: 'written' | 'fallback' | 'shared'
+  // Or another share of the Issue is under way, or one did not finish (#506).
+  preview?: 'written' | 'fallback' | 'shared' | 'busy' | 'unfinished'
+  // The share route refuses because another share took the Issue meanwhile.
+  shareBusy?: boolean
   // What the share route answers; a refusal keeps the text.
   shareStatus?: number
   // Said by a share that went out but could not be recorded on the Issue.
@@ -94,6 +100,20 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
           json: { error: 'This Issue was already shared to Bluesky', uri: 'at://x', url: POST_URL },
         })
       }
+      if (preview === 'busy') {
+        return route.fulfill({ status: 409, json: { error: BUSY, reason: 'in_progress' } })
+      }
+      if (preview === 'unfinished') {
+        return route.fulfill({
+          json: {
+            text: PROPOSED,
+            generated: true,
+            max_chars: 300,
+            unfinished: true,
+            warning: UNFINISHED,
+          },
+        })
+      }
       return route.fulfill({
         json:
           preview === 'fallback'
@@ -109,6 +129,9 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
     }
     if (/^\/api\/issues\/[^/]+\/share$/.test(path)) {
       calls.share.push({ path, body: request.postDataJSON() })
+      if (options.shareBusy) {
+        return route.fulfill({ status: 409, json: { error: BUSY, reason: 'in_progress' } })
+      }
       return shareStatus === 200
         ? route.fulfill({
             json: {
@@ -248,6 +271,45 @@ test('a post that went out but was not recorded is shown as shared, with the war
   await expect(textbox(page)).toHaveCount(0)
   await expect(shareButton(page)).toHaveCount(0)
   expect(calls.share).toHaveLength(1)
+})
+
+test('a share that is under way is said, and is not shown as an earlier post', async ({ page }) => {
+  const calls = await mockApi(page, { preview: 'busy' })
+  await open(page)
+
+  await shareButton(page).click()
+
+  await expect(panel(page).getByRole('alert')).toHaveText(BUSY)
+  await expect(panel(page).getByText('Already shared')).toHaveCount(0)
+  await expect(textbox(page)).toHaveCount(0)
+  // The reader can ask again when the other share has ended.
+  await expect(shareButton(page)).toBeVisible()
+  expect(calls.share).toHaveLength(0)
+})
+
+test('a share that another one overtook keeps the text and says why', async ({ page }) => {
+  const calls = await mockApi(page, { shareBusy: true })
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill('Mine')
+
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('alert')).toHaveText(BUSY)
+  await expect(panel(page).getByText('Already shared')).toHaveCount(0)
+  await expect(textbox(page)).toHaveValue('Mine')
+  expect(calls.share).toHaveLength(1)
+})
+
+test('a share that did not finish is said before the reader posts', async ({ page }) => {
+  await mockApi(page, { preview: 'unfinished' })
+  await open(page)
+
+  await shareButton(page).click()
+
+  await expect(textbox(page)).toHaveValue(PROPOSED)
+  await expect(panel(page).getByText(UNFINISHED)).toBeVisible()
+  await expect(postButton(page)).toBeEnabled()
 })
 
 test('an error keeps the text for another try', async ({ page }) => {
