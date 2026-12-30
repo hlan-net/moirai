@@ -56,7 +56,8 @@ function (doc) {
   if (doc.origin === 'event_group' && doc.event &&
       Array.isArray(doc.event.articles)) {
     doc.event.articles.forEach(function (article) {
-      if (article && typeof article.publisher === 'string' && article.publisher) {
+      if (article && typeof article.publisher === 'string' && article.publisher &&
+          typeof article.copy_of !== 'string') {
         publishers[article.publisher] = true;
       }
     });
@@ -92,6 +93,31 @@ function (doc) {
 """.strip()
     }
 }
+
+
+# An article of an Event that repeats another publisher's text names the
+# original here, in `event.articles`; it is not counted as a source.
+EVENT_ARTICLE_COPY_OF = "copy_of"
+
+
+def event_source_count(articles: object) -> int:
+    """How many publishers report an Event with a text of their own.
+
+    The count of the members view (``ISSUE_MEMBERS_VIEWS``): the distinct
+    non-empty publishers of ``event.articles``, without the copies.
+    """
+    if not isinstance(articles, list):
+        return 0
+    return len(
+        {
+            article["publisher"]
+            for article in articles
+            if isinstance(article, dict)
+            and isinstance(article.get("publisher"), str)
+            and article["publisher"]
+            and not isinstance(article.get(EVENT_ARTICLE_COPY_OF), str)
+        }
+    )
 
 
 # An Issue that the event grouping made (issue #378) carries this in `origin`.

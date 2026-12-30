@@ -82,6 +82,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 from api.db import create_couchdb_doc, fetch_from_couchdb, query_couchdb
+from api.db_constants import EVENT_ARTICLE_COPY_OF
 from api.issue_fields import (
     ARTICLE,
     HISTORY,
@@ -161,7 +162,11 @@ def time_key(at: Any) -> str:
 
 
 def _coverage(issue: Mapping) -> tuple[list, list]:
-    """The languages and the publishers of an automatic Event's articles."""
+    """The languages and the publishers of an automatic Event's articles.
+
+    The publishers that report with a text of their own, as the count of
+    sources everywhere else (``event_source_count``).
+    """
     event = issue.get("event")
     if not isinstance(event, Mapping):
         return [], []
@@ -172,6 +177,8 @@ def _coverage(issue: Mapping) -> tuple[list, list]:
             a["publisher"]
             for a in event.get("articles") or []
             if isinstance(a, Mapping) and isinstance(a.get("publisher"), str)
+            # One that repeats another publisher's text is no source.
+            and not isinstance(a.get(EVENT_ARTICLE_COPY_OF), str)
         }
         - {""}
     )

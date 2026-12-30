@@ -98,6 +98,8 @@ const ISSUES: Record<string, object> = {
         { id: 'a3', publisher: 'news.example' },
         { id: 'a4', publisher: 'uutiset.example' },
         // Damaged entries are not publishers, as in the members view.
+        // Another publisher's text again is not a source (copy_of).
+        { id: 'a7', publisher: 'copy.example', copy_of: 'a1' },
         { id: 'a5', publisher: '' },
         { id: 'a6', publisher: ['news.example'] },
         null,
