@@ -189,6 +189,7 @@ def test_issue_detail_expands_its_nested_issues_on_request():
         patch("api.routes.get_public_read_setting", return_value=True),
         patch("api.routes.fetch_from_couchdb", side_effect=lambda db, i: docs.get(i)),
         patch("api.routes.query_couchdb", side_effect=find) as query,
+        patch("api.enrichment.query_view_keys", return_value=None),
     ):
         plain = app.test_client().get("/api/issues/tr-1")
         query.assert_not_called()
@@ -208,6 +209,111 @@ def test_issue_detail_expands_its_nested_issues_on_request():
             "kind": "event",
             "article_links": ["https://example.com/a"],
         }
+    ]
+    # The members view did not answer: none named, and the read succeeds.
+    assert expanded.get_json()["parent_issues"] == []
+
+
+def _expanded(docs: dict, issue_id: str, rows: list | None = None) -> dict:
+    def find(db, selector, limit=None):
+        return [docs[i] for i in selector["_id"]["$in"] if i in docs]
+
+    with (
+        patch("api.routes.get_public_read_setting", return_value=True),
+        patch("api.routes.fetch_from_couchdb", side_effect=lambda db, i: docs.get(i)),
+        patch("api.routes.query_couchdb", side_effect=find),
+        patch("api.enrichment.query_view_keys", return_value=rows) as view,
+    ):
+        answer = app.test_client().get(f"/api/issues/{issue_id}?expand=issues")
+    assert answer.status_code == 200
+    if rows is not None:
+        assert view.call_args.args[3] == [["issue", issue_id]]
+    return answer.get_json()
+
+
+def test_a_trends_events_come_with_what_its_timeline_shows() -> None:
+    docs = {
+        "tr": {
+            "_id": "tr",
+            "kind": "trend",
+            "origin": "trend_link",
+            "members": [
+                {"type": "issue", "id": "ev-a"},
+                {"type": "issue", "id": "ev-old"},
+                {"type": "issue", "id": "ev-unknown"},
+            ],
+            "trend": {
+                "events": [
+                    {"id": "ev-a", "title": "Stale title"},
+                    {
+                        "id": "ev-old",
+                        "title": "The first strike",
+                        "first_published": "2026-11-01T08:00:00+00:00",
+                        "last_published": "2026-11-02T09:00:00+00:00",
+                    },
+                    "not an entry",
+                ]
+            },
+        },
+        "ev-a": {
+            "_id": "ev-a",
+            "title": "The second strike",
+            "kind": "event",
+            "origin": "event_group",
+            "members": [{"type": "article", "id": "https://example.com/a"}],
+            "event": {
+                "first_published": "2026-12-01T08:00:00+00:00",
+                "last_published": "2026-12-02T09:00:00+00:00",
+                "languages": ["fi", "en", "fi"],
+                "articles": [
+                    {"publisher": "one"},
+                    {"publisher": "two"},
+                    {"publisher": "one"},
+                ],
+                "archived_at": "2027-01-01T00:00:00+00:00",
+            },
+        },
+    }
+
+    nested = _expanded(docs, "tr")["nested_issues"]
+
+    assert nested == [
+        {
+            "id": "ev-a",
+            "title": "The second strike",
+            "kind": "event",
+            "article_links": ["https://example.com/a"],
+            "first_published": "2026-12-01T08:00:00+00:00",
+            "last_published": "2026-12-02T09:00:00+00:00",
+            "sources": 2,
+            "languages": 2,
+            "archived": True,
+        },
+        # Deleted since: as the Trend remembers it. One it never listed is
+        # left out.
+        {
+            "id": "ev-old",
+            "title": "The first strike",
+            "kind": "event",
+            "article_links": [],
+            "first_published": "2026-11-01T08:00:00+00:00",
+            "last_published": "2026-11-02T09:00:00+00:00",
+            "gone": True,
+        },
+    ]
+
+
+def test_an_event_names_the_trends_that_hold_it() -> None:
+    docs = {"ev": {"_id": "ev", "title": "A strike", "kind": "event", "members": []}}
+
+    def row(issue_id: str, title: str | None) -> dict:
+        value = {"title": title, "kind": "trend", "origin": "trend_link"}
+        return {"id": issue_id, "key": ["issue", "ev"], "value": value}
+
+    rows = [row("tr-1", "The war"), row("tr-2", None), row("tr-1", "The war")]
+
+    assert _expanded(docs, "ev", rows)["parent_issues"] == [
+        {"id": "tr-1", "title": "The war", "kind": "trend", "origin": "trend_link"}
     ]
 
 

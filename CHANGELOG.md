@@ -6,6 +6,14 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Stream: a Trend's timeline in the side column (#393)
+The linking has made Trends since 1.0.1, and the side column named a Trend's Events as a row of buttons, in no order and with no dates.
+
+- A Trend whose Events say when they were reported shows them as a timeline, newest first: the day, the title, and by how many publishers and in how many languages each was reported. An Event whose articles have expired says so; one that no longer exists is listed as the Trend remembers it, and does not open.
+- A Trend of the linking says that it was linked automatically, with the number of its Events and the days they span.
+- An Event names the Trends that hold it ("In"), and each opens in the same column.
+- `GET /api/issues/<id>?expand=issues` carries what this needs: `first_published`, `last_published`, `sources`, `languages` and `archived` on a nested Event of the grouping, `gone` entries for Events that only the Trend remembers, and `parent_issues`, the Issues that hold this one (from the members view; empty when it cannot answer).
+
 ### Stream on a phone: the dots keep their size, and a tap opens their details
 On a phone a logged-in user's Trend dot was 40 px across and the Event's numbered flag 40 px high, beside annotation dots of 16 px: both are buttons there, and `style.css` gives every button a 40 px minimum below 768 px. The details of a row's dots (priority, sentiment, Events, Trends, topics) opened on hover or keyboard focus only, which a touch screen does not have.
 
