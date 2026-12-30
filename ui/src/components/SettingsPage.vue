@@ -135,7 +135,8 @@ const buildComponentVersions = (config?: {
 const componentVersions = ref<ComponentVersion[]>(buildComponentVersions())
 const copyStatus = ref('')
 const aboutCopyText = computed(() => {
-  const lines: string[] = ['About Moirai']
+  // The address says which deployment the versions are of.
+  const lines: string[] = ['About Moirai', window.location.origin]
   for (const component of componentVersions.value) {
     lines.push(component.name)
     lines.push(component.version)

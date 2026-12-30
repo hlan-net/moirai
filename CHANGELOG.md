@@ -6,6 +6,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### About: the copied details name the deployment
+"Copy details" on the About tab of Settings copied the versions without saying where they were read. The copied text now has the address of the deployment (the origin of the page, such as `https://moirai.example.org`) on its second line. The page itself shows what it did.
+
 ### One article is stored once
 An article's document was named by its title, its link and the address of its feed together, so a change in any of them made a second article. In production (1.0.1) 8 668 of 35 033 articles (24.7 %) repeated a link already stored, and nearly all of them had been annotated again: 5 668 after an edited headline, the rest because The Guardian's feeds carry the same articles.
 

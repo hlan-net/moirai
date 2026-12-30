@@ -30,4 +30,37 @@ test.describe('Settings Page Version Display', () => {
     await expect(apiRow).toBeVisible()
     await expect(apiRow.locator('.version-value')).toContainText('Moirai v')
   })
+
+  test('the copied details name the address of the deployment', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            ;(window as unknown as { copiedAbout: string }).copiedAbout = text
+          },
+        },
+      })
+    })
+    // Needs no backend: the copied text is made in the page.
+    await page.addInitScript(() => window.localStorage.setItem('token', 'test-token'))
+    await page.route('**/api/**', async (route) => {
+      if (new URL(route.request().url()).pathname === '/api/auth/me') {
+        return route.fulfill({ json: { id: 'u1', email: 'admin@localhost.local', role: 'admin' } })
+      }
+      return route.fulfill({ json: [] })
+    })
+    await page.goto('/#/settings')
+    await page.getByRole('button', { name: 'About', exact: true }).click()
+    await page.getByRole('button', { name: 'Copy details' }).click()
+    await expect(page.getByText('Copied')).toBeVisible()
+
+    const copied = await page.evaluate(
+      () => (window as unknown as { copiedAbout: string }).copiedAbout
+    )
+    const lines = copied.split('\n')
+    expect(lines[0]).toBe('About Moirai')
+    expect(lines[1]).toBe(new URL(page.url()).origin)
+    expect(lines[2]).toBe('UI')
+  })
 })
