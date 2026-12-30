@@ -942,3 +942,25 @@ def test_the_issue_that_goes_in_a_merge_is_told_under_its_own_id(
     assert gone["reason"] == "merged"
     assert gone["into"] == issue_id("a")
     assert gone["by"] == {"source": "event_grouping"}
+
+
+# --- one text on several sites ------------------------------------------------
+
+
+def test_a_copy_is_marked_in_the_issue_and_one_text_alone_makes_none() -> None:
+    from dataclasses import replace
+
+    text = {f"word{i}": 1 / 3 for i in range(9)}
+    a = replace(_article("a", "hs.fi", 3), words=text)
+    b = replace(_article("b", "aamulehti.fi", 2), words=text)
+    c = _article("c", "yle.fi", 1)
+
+    db = FakeDb()
+    _merged(db, [a], [b])
+    assert db.issues() == []  # one text on two sites is one source
+
+    _merged(db, [a, b], [c])
+    (issue,) = db.issues()
+    by_id = {m["id"]: m for m in issue["event"]["articles"]}
+    assert by_id["b"]["copy_of"] == "a"
+    assert "copy_of" not in by_id["a"] and "copy_of" not in by_id["c"]

@@ -48,8 +48,31 @@ LINK_WINDOW = timedelta(hours=72)
 GROUP_AVERAGE_SIMILARITY = 0.55
 GROUP_LEAST_SIMILARITY = 0.45
 GROUP_MAX_SPAN = timedelta(days=3)
-# A group is shown (flagged) when this many publishers report the event.
+# A group is shown (flagged) when this many publishers report the event, each
+# with a text of its own (see ``copies``).
 FLAG_MIN_PUBLISHERS = 2
+
+# --- one text on several sites ----------------------------------------------
+# Papers of one owner publish each other's articles, and many papers publish
+# a news agency's article as it is. Such a copy is not a second report of
+# the event. Two articles of different publishers are the same text when the
+# weighted words of their title and summary are this alike: 1.0 is the same
+# words, and two articles written separately about one event are far from
+# it (``LINK_WORDS`` is 0.20). The words, not the embedding, so that the
+# rule does not belong to the embedding model.
+SAME_TEXT_WORDS = 0.80
+# A text of fewer weighted words than this is not judged: two papers can
+# write the same short headline by themselves.
+SAME_TEXT_MIN_WORDS = 8
+
+
+def same_text(a: Mapping[str, float], b: Mapping[str, float]) -> bool:
+    """Are two word vectors (``WordWeights.vector``) one text?"""
+    return (
+        min(len(a), len(b)) >= SAME_TEXT_MIN_WORDS
+        and word_similarity(a, b) >= SAME_TEXT_WORDS
+    )
+
 
 # --- word weights -----------------------------------------------------------
 # A word in more than this share of the articles says nothing about an event.
@@ -204,6 +227,34 @@ def _earliest(articles: Iterable[Article]) -> Article:
     return min(articles, key=lambda article: (article.published, article.id))
 
 
+def copies(members: Iterable[Article]) -> dict[str, str]:
+    """The articles that repeat another publisher's text: ``{copy: original}``.
+
+    The original is the earliest article with that text; a copy of a copy
+    names the same original. An article of the original's own publisher is
+    not a copy here: one publisher is one source however often it writes.
+    """
+    originals: list[Article] = []
+    found: dict[str, str] = {}
+    for article in sorted(members, key=lambda a: (a.published, a.id)):
+        for original in originals:
+            if original.publisher != article.publisher and same_text(
+                article.words, original.words
+            ):
+                found[article.id] = original.id
+                break
+        else:
+            originals.append(article)
+    return found
+
+
+def sources(members: Iterable[Article]) -> set[str]:
+    """The publishers that report with a text of their own."""
+    members = list(members)
+    copied = copies(members)
+    return {a.publisher for a in members if a.publisher and a.id not in copied}
+
+
 class EventGroups:
     """Event groups that only grow.
 
@@ -231,12 +282,18 @@ class EventGroups:
     def publishers(self, group_id: str) -> set[str]:
         return {a.publisher for a in self._members.get(group_id, ()) if a.publisher}
 
+    def sources(self, group_id: str) -> set[str]:
+        """The publishers of the group that report with a text of their own."""
+        return sources(self._members.get(group_id, ()))
+
     def is_flagged(self, article_id: str) -> bool:
-        """Is the article's event reported by enough publishers to be shown?"""
+        """Is the article's event reported by enough publishers to be shown?
+
+        A publisher that only repeats another's text is not counted.
+        """
         group_id = self._group_of.get(article_id)
         return (
-            group_id is not None
-            and len(self.publishers(group_id)) >= FLAG_MIN_PUBLISHERS
+            group_id is not None and len(self.sources(group_id)) >= FLAG_MIN_PUBLISHERS
         )
 
     def groups(self) -> dict[str, list[Article]]:

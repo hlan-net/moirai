@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Event groups: one text on several sites is one source
+Papers of one owner publish each other's articles (Helsingin Sanomat and Aamulehti, for one), and many papers publish a news agency's article as it is. The grouping counted publishers by the domain of the link, so one article on two sites became an Event "reported by 2 sources", as weighty as an event two newsrooms wrote about. In production (1.0.1) at least 7 of 2 079 automatic Events rested on one text alone, and 11 showed more sources than they had texts.
+
+- An article that repeats an earlier article of another publisher in its group is a copy: the weighted words of title and summary are at least 0.80 alike (`SAME_TEXT_WORDS` in `tasks/event_groups.py`; a text of fewer than eight weighted words is not judged). A copy stays in the group and in the Event, but its publisher is not counted for it: a group needs two publishers that each wrote a text of their own to become an Event.
+- The Event marks a copy in `event.articles` with `copy_of`, the id of the article it repeats, and the count of sources (the Stream's flag, the side column, the chat) leaves copies out. The `members` view of `issues` changed, so CouchDB builds its index again at the first start.
+- Events stored before this keep their count until the grouping next writes them. The threshold was set on examples, not measured on the production articles.
+
 ### Stream on a phone: the dots keep their size, and a tap opens their details
 On a phone a logged-in user's Trend dot was 40 px across and the Event's numbered flag 40 px high, beside annotation dots of 16 px: both are buttons there, and `style.css` gives every button a 40 px minimum below 768 px. The details of a row's dots (priority, sentiment, Events, Trends, topics) opened on hover or keyboard focus only, which a touch screen does not have.
 

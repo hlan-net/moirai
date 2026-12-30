@@ -6,6 +6,7 @@ from api.db_constants import (
     EVENT_GROUP_ORIGIN,
     ISSUE_MEMBERS_DESIGN_DOC,
     ISSUE_MEMBERS_VIEW,
+    event_source_count,
     MONGO_ELEM_MATCH,
     MONGO_IN,
 )
@@ -252,15 +253,7 @@ def _source_count(issue):
     event = issue.get("event")
     if not isinstance(event, dict) or not isinstance(event.get("articles"), list):
         return None
-    return len(
-        {
-            article["publisher"]
-            for article in event["articles"]
-            if isinstance(article, dict)
-            and isinstance(article.get("publisher"), str)
-            and article["publisher"]
-        }
-    )
+    return event_source_count(event["articles"])
 
 
 def _article_links_by_issue(issues):

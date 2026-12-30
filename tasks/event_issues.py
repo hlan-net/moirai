@@ -55,7 +55,7 @@ from api.db import (
     store_to_couchdb,
     update_couchdb_doc,
 )
-from api.db_constants import EVENT_GROUP_ORIGIN
+from api.db_constants import EVENT_ARTICLE_COPY_OF as COPY_OF, EVENT_GROUP_ORIGIN
 from api.issue_fields import (
     CLOSED_AT,
     CREATED_AT,
@@ -72,7 +72,13 @@ from api.issue_fields import (
     with_history,
 )
 from tasks.event_embedding import EMBEDDING_MODEL
-from tasks.event_groups import Article, EventGroups, language_code, normalise
+from tasks.event_groups import (
+    Article,
+    EventGroups,
+    copies,
+    language_code,
+    normalise,
+)
 from tasks.event_store import pack_embedding
 
 logger = logging.getLogger(__name__)
@@ -266,6 +272,7 @@ def _event(
     before = list(before)
     members = sorted(members, key=lambda a: (a.published, a.id))
     named = _article_titles(titles or {}, before)
+    copied = copies(members)
     return {
         # The name the grouping gave; a different ``title`` is a person's.
         TITLE: title,
@@ -278,6 +285,8 @@ def _event(
                 **({"title": named[a.id]} if a.id in named else {}),
                 "published": _iso(a.published),
                 "publisher": a.publisher,
+                # Another publisher's text again: not a source of its own.
+                **({COPY_OF: copied[a.id]} if a.id in copied else {}),
             }
             for a in members
         ],

@@ -9,10 +9,13 @@ from tasks.event_groups import (
     Article,
     EventGroups,
     WordWeights,
+    copies,
     embedding_similarity,
     is_linked,
     normalise,
     publisher,
+    same_text,
+    sources,
     tokenize,
     word_similarity,
 )
@@ -394,3 +397,83 @@ def test_adding_the_same_article_twice_changes_nothing() -> None:
     groups.add([article])
 
     assert [a.id for a in groups.members("a")] == ["a"]
+
+
+# --- one text on several sites ------------------------------------------------
+_WEIGHTS = WordWeights(0, {})
+_STORY = _WEIGHTS.vector(
+    "Tartuntataudit | Suomessa jyllää nyt influenssaepidemia. Suomessa on "
+    "todettu poikkeuksellisen paljon influenssatapauksia joulukuun aikana."
+)
+_STORY_OTHER_KICKER = _WEIGHTS.vector(
+    "Suomessa jyllää nyt influenssaepidemia. Suomessa on todettu "
+    "poikkeuksellisen paljon influenssatapauksia joulukuun aikana."
+)
+_OWN_STORY = _WEIGHTS.vector(
+    "THL: Influenssaepidemia on alkanut. Tartuntojen määrä on kasvanut nopeasti, "
+    "ja sairaalahoitoon on joutunut erityisesti ikääntyneitä."
+)
+
+
+def test_the_same_words_are_one_text_and_an_own_article_is_not() -> None:
+    assert same_text(_STORY, _STORY)
+    assert same_text(_STORY, _STORY_OTHER_KICKER)
+    assert not same_text(_STORY, _OWN_STORY)
+
+
+def test_a_short_text_is_not_judged() -> None:
+    headline = _WEIGHTS.vector("Myrsky katkoi sähköt")
+
+    assert not same_text(headline, headline)
+    assert not same_text({}, {})
+
+
+def test_one_text_on_two_sites_of_one_owner_does_not_make_a_flag() -> None:
+    groups = EventGroups()
+    groups.add(
+        [
+            _article("a", 0, "hs.fi", words=_STORY),
+            _article("b", 2, "aamulehti.fi", hours=1, words=_STORY_OTHER_KICKER),
+        ]
+    )
+
+    assert groups.group_of("a") == groups.group_of("b")
+    assert groups.publishers("a") == {"hs.fi", "aamulehti.fi"}
+    assert groups.sources("a") == {"hs.fi"}
+    assert not groups.is_flagged("a")
+
+
+def test_a_copy_beside_an_own_article_leaves_two_sources() -> None:
+    members = [
+        _article("a", 0, "hs.fi", words=_STORY),
+        _article("b", 2, "aamulehti.fi", hours=1, words=_STORY),
+        _article("c", 4, "is.fi", hours=2, words=_STORY),
+        _article("d", 6, "yle.fi", hours=3, words=_OWN_STORY),
+    ]
+    groups = EventGroups()
+    groups.add(members)
+
+    # A copy of a copy names the first one with the text.
+    assert copies(members) == {"b": "a", "c": "a"}
+    assert sources(members) == {"hs.fi", "yle.fi"}
+    assert groups.is_flagged("a")
+
+
+def test_a_publisher_that_copies_and_also_writes_is_a_source() -> None:
+    members = [
+        _article("a", 0, "hs.fi", words=_STORY),
+        _article("b", 2, "aamulehti.fi", hours=1, words=_STORY),
+        _article("c", 4, "aamulehti.fi", hours=2, words=_OWN_STORY),
+    ]
+
+    assert copies(members) == {"b": "a"}
+    assert sources(members) == {"hs.fi", "aamulehti.fi"}
+
+
+def test_one_publisher_repeating_itself_is_not_a_copy() -> None:
+    members = [
+        _article("a", 0, "hs.fi", words=_STORY),
+        _article("b", 2, "hs.fi", hours=1, words=_STORY),
+    ]
+
+    assert copies(members) == {}
