@@ -121,7 +121,7 @@ const showEarlierPost = async (
     // No body: "Already shared" still says it.
   }
   if (mine !== latest) return
-  if (body.reason === 'in_progress' || body.reason === 'unfinished') {
+  if (body.reason && body.reason !== 'shared') {
     error.value = body.error || 'This is being shared right now.'
     state.value = back
     return

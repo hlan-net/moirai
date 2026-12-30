@@ -33,6 +33,8 @@ from .bluesky_ops import (
     SHARE_IN_PROGRESS,
     SHARE_IN_PROGRESS_MESSAGE,
     SHARE_MISSING,
+    SHARE_NOT_SHARED,
+    SHARE_NOT_SHARED_MESSAGE,
     SHARE_SHARED,
     SHARE_UNFINISHED,
     SHARE_UNFINISHED_MESSAGE,
@@ -1167,6 +1169,9 @@ def _share_refusal(state: str, issue: dict | None, handle: str):
             "uri": posted,
             "url": bluesky_uri_to_url(posted, handle) or posted,
         }
+        return jsonify(error), 409
+    if state == SHARE_NOT_SHARED:
+        error = {"error": SHARE_NOT_SHARED_MESSAGE, "reason": SHARE_NOT_SHARED}
         return jsonify(error), 409
     if state == SHARE_IN_PROGRESS:
         error = {"error": SHARE_IN_PROGRESS_MESSAGE, "reason": SHARE_IN_PROGRESS}

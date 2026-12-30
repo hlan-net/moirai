@@ -258,6 +258,7 @@ SHARE_CLAIM_MINUTES = _share_claim_minutes()
 
 SHARE_FREE = "free"
 SHARE_SHARED = "shared"
+SHARE_NOT_SHARED = "not_shared"
 SHARE_IN_PROGRESS = "in_progress"
 SHARE_UNFINISHED = "unfinished"
 SHARE_CLAIMED = "claimed"
@@ -266,6 +267,9 @@ SHARE_FAILED = "failed"
 
 SHARE_IN_PROGRESS_MESSAGE = (
     "This Issue is being shared to Bluesky right now. It is not posted twice."
+)
+SHARE_NOT_SHARED_MESSAGE = (
+    "The post to follow is not recorded on this Issue. Nothing was posted."
 )
 SHARE_UNFINISHED_MESSAGE = (
     "An earlier share of this Issue did not finish, and its post may have "
@@ -304,9 +308,12 @@ def issue_share_state(
     wants another post after (#494). While it is the Issue's latest post,
     that post does not make the Issue ``shared``. Naming the post, and not
     only saying "again", means that a request sent twice posts once: the
-    second one names a post that is no longer the latest.
+    second one names a post that is no longer the latest. An Issue with no
+    post is then ``not_shared``: there is nothing to post again.
     """
     posted = existing_bluesky_post(issue)
+    if repost_of and not posted:
+        return SHARE_NOT_SHARED
     if posted and posted != repost_of:
         return SHARE_SHARED
     pending = _pending_share(issue)
@@ -329,7 +336,7 @@ class ShareClaim(NamedTuple):
     """The answer to a claim on an Issue's share. ``state`` is ``claimed``
     (go on and post; ``doc`` is the Issue as stored with the claim, to give
     to ``release_issue_share()`` if nothing is posted after all), or why
-    not: ``shared`` (``issue`` then has the post), ``in_progress``,
+    not: ``shared`` (``issue`` then has the post), ``not_shared``, ``in_progress``,
     ``unfinished``, ``missing`` or ``failed``. ``repost_of`` is the earlier
     post that this share is a deliberate repeat of (#494)."""
 

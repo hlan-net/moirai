@@ -658,6 +658,14 @@ def test_a_repost_that_names_another_post_is_refused(world) -> None:
     world.post.assert_not_called()
 
 
+def test_a_repost_of_an_issue_that_was_never_shared_is_refused(world) -> None:
+    for res in (_preview(repost_of=EARLIER), _share("Again", repost_of=EARLIER)):
+        assert (res.status_code, res.get_json()["reason"]) == (409, "not_shared")
+    world.provider.create_chat_completion.assert_not_called()
+    world.post.assert_not_called()
+    assert world.posts == {}
+
+
 def test_the_preview_of_a_repost_proposes_and_posts_nothing(world) -> None:
     world.doc["social_posts"] = {"bluesky": EARLIER}
 

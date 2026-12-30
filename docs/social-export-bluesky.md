@@ -53,7 +53,7 @@ The same two steps for an Issue, in the same side column and with the same compo
 ### Posting an Issue again (#494)
 An Issue may change much after it was shared, so a person may post about it again, by a choice of its own (owner's decision of 2026-12-30). Where the side column says "Already shared", **Post again…** opens the same review; it says that this will be another post and links to the earlier one, and the button is then **Post again**.
 
-- The requests carry `repost_of`, the `uri` of the earlier post from the 409. It is accepted only while that is the Issue's latest post, so a request that is sent twice, or two admins who choose the same, make one post; the other gets 409 with the new one.
+- The requests carry `repost_of`, the `uri` of the earlier post from the 409. It is accepted only while that is the Issue's latest post, so a request that is sent twice, or two admins who choose the same, make one post; the other gets 409 with the new one. For an Issue with no recorded post it is refused too (409, `reason: "not_shared"`).
 - It needs a reviewed `text`: `repost_of` without it answers 400. `publish_to_bluesky` has no such argument, so an agent on a schedule cannot repeat a post.
 - Both posts are kept on the Issue: `social_posts.bluesky` is the latest, and `social_posts.bluesky_earlier` lists the URIs before it, oldest first. Nothing is deleted from Bluesky.
 - The rest is as for a first post: one at a time, and an unfinished one is warned about.
