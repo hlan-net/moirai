@@ -435,3 +435,22 @@ def test_the_front_proxy_keeps_the_limits_of_the_ui_image() -> None:
     assert len(limits) == 4
     for limit in limits:
         assert limit in chart
+
+
+def test_a_changed_proxy_config_replaces_the_nginx_pod() -> None:
+    # nginx reads its config at start only, and the cluster may have nothing
+    # that restarts a pod when a ConfigMap changes (#550).
+    def checksum(*args: str) -> str:
+        nginx = next(
+            doc
+            for doc in _render(*args)
+            if doc.get("kind") == "Deployment"
+            and doc["metadata"]["name"] == "moirai-nginx"
+        )
+        return nginx["spec"]["template"]["metadata"]["annotations"][
+            "checksum/nginx-config"
+        ]
+
+    assert re.fullmatch(r"[0-9a-f]{64}", checksum())
+    assert checksum() == checksum()
+    assert checksum() != checksum("--set", "api.service.port=8089")
