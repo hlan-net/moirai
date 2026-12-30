@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Helm: a chat turn longer than a minute is no longer cut off (#550)
+A chat answer that calls tools is sent only when it is done, and in production one took 62 seconds: the chart's front proxy answered `504 Gateway Time-out` at 60, two seconds before the API finished. `ui/nginx.conf` (docker-compose) had been given longer limits; the chart's nginx had not, and ran on nginx's default.
+
+- `location /api` in `helm/templates/nginx-configmap.yaml` has the same limits as `ui/nginx.conf`: 300 s to read and to send, 30 s to connect, within the API's `GUNICORN_TIMEOUT` (300 s). `tests/test_helm_chart.py` holds the two files together.
+- The nginx pod is replaced when its config changes (a checksum of the ConfigMap on the pod), so the upgrade takes effect without a restart by hand; nginx reads the file only when it starts.
+- The 33 seconds that `search_articles` took of that turn are #387, not changed here.
+
 ### Bluesky: a post worked out in the chat goes to the share field
 A reader who refined a post in the side column's conversation had to copy it by hand, and the share field wrote a proposal of its own, knowing nothing of the conversation.
 
