@@ -5,6 +5,7 @@ import requests
 import logging
 from typing import Optional
 from api.db_config import get_couchdb_uri
+from api.db_constants import COUCHDB_WRITE_OK
 from .article_processor import ArticleProcessor
 from .feed_state import modify_registry, parse_time, record_fetch_outcome
 
@@ -70,7 +71,7 @@ class EnrichmentWorker(threading.Thread):
             res = requests.put(
                 f"{self.couchdb_url}config/enrichment_last_seq", json=doc, timeout=10
             )
-            if res.status_code not in (200, 201):
+            if res.status_code not in COUCHDB_WRITE_OK:
                 logger.error(
                     f"EnrichmentWorker: failed to save last_seq: {res.status_code} {res.text}"
                 )

@@ -25,7 +25,7 @@ from typing import Iterable, Mapping, Optional
 import requests
 
 from api.db import fetch_docs_by_ids, query_couchdb
-from api.db_constants import ARTICLE_SEARCH_INDEX
+from api.db_constants import ARTICLE_SEARCH_INDEX, COUCHDB_WRITE_OK
 from api.db_config import get_couchdb_uri
 from api.extensions import get_redis_client
 from tasks import event_issues, event_store, trend_issues
@@ -399,8 +399,12 @@ class EventGroupWorker(threading.Thread):
             if res.status_code == 200:
                 doc["_rev"] = res.json()["_rev"]
             res = requests.put(self._seq_url, json=doc, timeout=10)
-            if res.status_code not in (200, 201):
-                logger.error("EventGroupWorker: last_seq not saved: %s", res.text)
+            if res.status_code not in COUCHDB_WRITE_OK:
+                logger.error(
+                    "EventGroupWorker: last_seq not saved: HTTP %s %s",
+                    res.status_code,
+                    res.text,
+                )
         except (requests.exceptions.RequestException, ValueError):
             logger.exception("EventGroupWorker: could not save last_seq")
 
