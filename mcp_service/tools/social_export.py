@@ -18,7 +18,9 @@ from api.bluesky_ops import (
     SHARE_IN_PROGRESS_MESSAGE,
     SHARE_MISSING,
     SHARE_SHARED,
+    SHARE_UNFINISHED,
     SHARE_UNFINISHED_MESSAGE,
+    ShareClaim,
     claim_issue_share,
     existing_bluesky_post,
     post_was_refused,
@@ -44,6 +46,34 @@ from ..responses import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# Why a share is refused, where no earlier post is to be named (#506).
+_REFUSALS = {
+    SHARE_IN_PROGRESS: SHARE_IN_PROGRESS_MESSAGE,
+    SHARE_UNFINISHED: SHARE_UNFINISHED_MESSAGE,
+    SHARE_FAILED: SHARE_CLAIM_FAILED_MESSAGE,
+}
+
+
+def _claim_refusal(claim: ShareClaim, issue_id: str, handle: str) -> dict:
+    """The answer to a share that could not claim its Issue."""
+    if claim.state == SHARE_MISSING:
+        return not_found_error("issue", issue_id).to_dict()
+    if claim.state != SHARE_SHARED:
+        refusal = validation_error(_REFUSALS[claim.state])
+        refusal.data = {"issue_id": issue_id, "reason": claim.state}
+        return refusal.to_dict()
+    # Once only (#494): a second post would leave the first one public and
+    # unknown to Moirai. No override has been decided.
+    posted = existing_bluesky_post(claim.issue or {}) or ""
+    posted_url = bluesky_uri_to_url(posted, handle) or posted
+    refusal = validation_error(
+        f"This Issue was already shared to Bluesky: {posted_url}. "
+        "It is not posted again."
+    )
+    refusal.data = {"post_url": posted_url, "post_uri": posted, "issue_id": issue_id}
+    return refusal.to_dict()
 
 
 @experimental_tool()
@@ -91,34 +121,8 @@ def publish_to_bluesky(issue_id: str) -> dict:
     # asked. This path posts unseen, so it never takes over a share that
     # did not finish: its post may be out.
     claim = claim_issue_share(issue, reviewed=False)
-    if claim.state == SHARE_MISSING:
-        return not_found_error("issue", issue_id).to_dict()
-    if claim.state not in (SHARE_CLAIMED, SHARE_SHARED):
-        if claim.state == SHARE_IN_PROGRESS:
-            message = SHARE_IN_PROGRESS_MESSAGE
-        elif claim.state == SHARE_FAILED:
-            message = SHARE_CLAIM_FAILED_MESSAGE
-        else:
-            message = SHARE_UNFINISHED_MESSAGE
-        refusal = validation_error(message)
-        refusal.data = {"issue_id": issue_id, "reason": claim.state}
-        return refusal.to_dict()
-
-    posted = existing_bluesky_post(claim.issue or issue)
-    if posted:
-        # Once only (#494): a second post would leave the first one public
-        # and unknown to Moirai. No override has been decided.
-        posted_url = bluesky_uri_to_url(posted, bluesky_handle) or posted
-        refusal = validation_error(
-            f"This Issue was already shared to Bluesky: {posted_url}. "
-            "It is not posted again."
-        )
-        refusal.data = {
-            "post_url": posted_url,
-            "post_uri": posted,
-            "issue_id": issue_id,
-        }
-        return refusal.to_dict()
+    if claim.state != SHARE_CLAIMED:
+        return _claim_refusal(claim, issue_id, bluesky_handle)
 
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)

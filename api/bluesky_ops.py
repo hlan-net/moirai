@@ -309,6 +309,14 @@ class ShareClaim(NamedTuple):
     doc: Optional[dict] = None
 
 
+def _with_share_claim(issue: dict) -> dict:
+    """The Issue with a claim made now; its other posts are kept."""
+    stored = issue.get("social_posts")
+    posts = dict(stored) if isinstance(stored, dict) else {}
+    posts[SHARE_PENDING] = {"at": datetime.now(timezone.utc).isoformat()}
+    return {**issue, "social_posts": posts}
+
+
 def claim_issue_share(issue: dict, reviewed: bool) -> ShareClaim:
     """Claim an Issue for one share, before the model is asked (#506).
 
@@ -323,20 +331,15 @@ def claim_issue_share(issue: dict, reviewed: bool) -> ShareClaim:
     when ``reviewed``: a person saw the warning and the text. A share that
     posts unseen is refused, since the post may be out already.
     """
+    may_claim = (SHARE_FREE, SHARE_UNFINISHED) if reviewed else (SHARE_FREE,)
     for _ in range(3):
         state = issue_share_state(issue)
-        if state in (SHARE_SHARED, SHARE_IN_PROGRESS):
+        if state not in may_claim:
             return ShareClaim(state, issue)
-        if state == SHARE_UNFINISHED and not reviewed:
-            return ShareClaim(state, issue)
-        stored = issue.get("social_posts")
-        posts = dict(stored) if isinstance(stored, dict) else {}
-        posts[SHARE_PENDING] = {"at": datetime.now(timezone.utc).isoformat()}
-        doc = {**issue, "social_posts": posts}
+        doc = _with_share_claim(issue)
         written, rev = put_couchdb_doc_if_current("issues", doc)
         if written == "ok":
-            if rev:
-                doc["_rev"] = rev
+            doc["_rev"] = rev or doc.get("_rev")
             return ShareClaim(SHARE_CLAIMED, issue, doc)
         if written != "conflict":
             return ShareClaim(SHARE_FAILED, issue)

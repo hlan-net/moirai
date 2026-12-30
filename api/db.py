@@ -292,7 +292,7 @@ def put_couchdb_doc_if_current(db_name: str, doc: dict) -> tuple[str, str | None
             "PUT", f"{get_couchdb_uri()}{safe_db_name}/{safe_doc_id}", json=doc
         )
     except requests.exceptions.RequestException:
-        logger.error("put_couchdb_doc_if_current: request error", exc_info=True)
+        logger.exception("put_couchdb_doc_if_current: request error")
         return "failed", None
     if response.status_code in (200, 201):
         try:

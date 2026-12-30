@@ -37,6 +37,7 @@ from .bluesky_ops import (
     SHARE_UNFINISHED,
     SHARE_UNFINISHED_MESSAGE,
     SHARE_UNFINISHED_WARNING,
+    ShareClaim,
     claim_issue_share,
     existing_bluesky_post,
     issue_share_state,
@@ -1170,6 +1171,28 @@ def _share_refusal(state: str, issue: dict | None, handle: str):
     return None
 
 
+def _claim_refusal(claim: ShareClaim, handle: str):
+    """The answer to a share that could not claim its Issue (#506), or None
+    when it did."""
+    if claim.state == SHARE_CLAIMED:
+        return None
+    if claim.state == SHARE_MISSING:
+        abort(404, description=ERROR_ISSUE_NOT_FOUND)
+    if claim.state == SHARE_UNFINISHED:
+        error = {"error": SHARE_UNFINISHED_MESSAGE, "reason": SHARE_UNFINISHED}
+        return jsonify(error), 409
+    refusal = _share_refusal(claim.state, claim.issue, handle)
+    return refusal or (jsonify({"error": SHARE_CLAIM_FAILED_MESSAGE}), 503)
+
+
+def _unseen_post_text(issue: dict) -> str | None:
+    """The model's post of an Issue, to send without a review; None when the
+    model did not write it (#495)."""
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
+    proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+    return proposal.text[:BLUESKY_MAX_CHARS] if proposal.generated else None
+
+
 @api_blueprint.route("/issues/<issue_id>/share/preview", methods=["POST"])
 @admin_required
 @limiter.limit("10/minute")
@@ -1228,26 +1251,17 @@ def share_issue(issue_id: str):
         return error
 
     claim = claim_issue_share(issue, reviewed=validated.text is not None)
-    if claim.state != SHARE_CLAIMED:
-        refusal = _share_refusal(claim.state, claim.issue, credentials[0])
-        if refusal:
-            return refusal
-        if claim.state == SHARE_UNFINISHED:
-            error = {"error": SHARE_UNFINISHED_MESSAGE, "reason": SHARE_UNFINISHED}
-            return jsonify(error), 409
-        if claim.state == SHARE_MISSING:
-            abort(404, description=ERROR_ISSUE_NOT_FOUND)
-        return jsonify({"error": SHARE_CLAIM_FAILED_MESSAGE}), 503
+    refusal = _claim_refusal(claim, credentials[0])
+    if refusal:
+        return refusal
 
     post_text = validated.text
     if post_text is None:
-        llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-        proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
-        if not proposal.generated:
-            release_issue_share(claim)
-            error = {"error": "The model could not write the post; nothing was posted"}
-            return jsonify(error), 502
-        post_text = proposal.text[:BLUESKY_MAX_CHARS]
+        post_text = _unseen_post_text(issue)
+    if post_text is None:
+        release_issue_share(claim)
+        error = {"error": "The model could not write the post; nothing was posted"}
+        return jsonify(error), 502
 
     try:
         post_uri = post_to_bluesky(*credentials, post_text)
