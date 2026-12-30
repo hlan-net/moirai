@@ -10,6 +10,7 @@ from langdetect.lang_detect_exception import LangDetectException
 from api.db_config import get_article_expiration_days, get_couchdb_uri
 from api.db_constants import ARTICLE_SEARCH_BACKFILL_FIELDS
 from api.extensions import get_redis_client
+from tasks.event_groups import publisher
 from tasks.sections import STREAM_CACHE_KEYS, resolve_section
 
 # Ensure consistent results for language detection
@@ -27,6 +28,55 @@ def _ensure_text_fields(article: dict) -> None:
     for field in ARTICLE_SEARCH_BACKFILL_FIELDS:
         if not isinstance(article.get(field), str):
             article[field] = ""
+
+
+def entry_guid(entry: Any) -> str:
+    """The id the feed gives the entry (RSS ``<guid>``, Atom ``<id>``), or ""."""
+    guid = entry.get("id", "")
+    return guid.strip() if isinstance(guid, str) else ""
+
+
+def _sha256(payload: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def legacy_article_id(article: dict) -> str:
+    """The id an article had before feeds' own ids were used: title, link and feed.
+
+    Still the id of an entry whose feed gives it none, and the id under which
+    articles stored by earlier releases are found.
+    """
+    return _sha256(
+        {
+            "title": article["title"],
+            "link": article["link"],
+            "feed_url": article["feed_url"],
+        }
+    )
+
+
+def article_id(article: dict) -> str:
+    """The id of an article's document: what makes two feed entries one article.
+
+    The feed's own id for the entry, within its publisher. A publisher keeps
+    the id when it edits the headline and gives it in each of its feeds that
+    carry the article, so neither makes a second article; entries that share
+    a link but are separate (a live report's updates, releases that all link
+    to a front page) have ids of their own and stay apart. The publisher is
+    part of it because an id need only be unique within one site. An entry
+    without an id is told apart as before (``legacy_article_id``).
+    """
+    guid = article.get("guid")
+    if isinstance(guid, str) and guid:
+        return _sha256(
+            {
+                "guid": guid,
+                "publisher": publisher(article.get("link"), article.get("feed_url")),
+            }
+        )
+    return legacy_article_id(article)
 
 
 class ArticleProcessor:
@@ -84,6 +134,8 @@ class ArticleProcessor:
             "feed_title": feed_title,
             "title": entry.get("title", "No Title"),
             "link": link,
+            # The feed's own name for the entry (RSS <guid>, Atom <id>).
+            "guid": entry_guid(entry),
             "section": section,
             "section_source": section_source,
             "published": (
@@ -127,19 +179,16 @@ class ArticleProcessor:
             logger.error(f"Error parsing feed {feed_url}: {err}")
             return "Unknown Feed", []
 
+    def _is_stored(self, doc_id: str) -> bool:
+        response = requests.head(f"{self.couchdb_url}/{doc_id}", timeout=10)
+        return response.status_code == 200
+
     def store_article(self, article: dict) -> bool:
         """Stores the article in CouchDB if it doesn't already exist.
 
         Returns whether the article was new and was stored.
         """
-        hash_payload = {
-            "title": article["title"],
-            "link": article["link"],
-            "feed_url": article["feed_url"],
-        }
-        article_hash = hashlib.sha256(
-            json.dumps(hash_payload, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+        article_hash = article_id(article)
         article["_id"] = article_hash
 
         _ensure_text_fields(article)
@@ -150,11 +199,16 @@ class ArticleProcessor:
             )
 
         try:
-            response = requests.head(f"{self.couchdb_url}/{article_hash}", timeout=10)
-            if response.status_code == 200:
+            if self._is_stored(article_hash):
+                return False
+            # An article stored by an earlier release is under its old id.
+            legacy = legacy_article_id(article)
+            if legacy != article_hash and self._is_stored(legacy):
                 return False
 
             response = requests.post(self.couchdb_url, json=article, timeout=10)
+            if response.status_code == 409:
+                return False  # stored meanwhile: not new
             if response.status_code not in (200, 201):
                 logger.error(
                     f"Failed to store article {article_hash}: {response.status_code} {response.text}"

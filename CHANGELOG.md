@@ -6,6 +6,14 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### One article is stored once
+An article's document was named by its title, its link and the address of its feed together, so a change in any of them made a second article. In production (1.0.1) 8 668 of 35 033 articles (24.7 %) repeated a link already stored, and nearly all of them had been annotated again: 5 668 after an edited headline, the rest because The Guardian's feeds carry the same articles.
+
+- An article is now named by the id its feed gives the entry (RSS `<guid>`, Atom `<id>`), within its publisher (`article_id()` in `tasks/article_processor.py`; the article keeps it as `guid`). A publisher keeps that id when it edits a headline and gives the same one in each of its feeds, so neither makes a second article. Entries that share a link but are separate keep ids of their own and stay apart: in the feeds of the deployment, kernel.org's releases (nine entries, one link) and six entries of the BBC's.
+- 69 of the 70 feeds give every entry an id, and none repeats one within a feed. An entry without an id is named as before.
+- The first version of an article is the one kept: a later headline does not replace it. An article carried by several feeds belongs to the feed it was first read from (`feed_url`, and the section a feed's category gives).
+- An article stored by an earlier release is found under its old name, so the upgrade stores nothing again. The copies already stored are not removed; they leave with the article limit (`ARTICLE_EXPIRATION_DAYS`).
+
 ### Chat: an answer says what answered it
 A conversation in the side column did not say which model it was held with.
 
