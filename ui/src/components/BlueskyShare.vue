@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Share a subject of the side column to Bluesky, reviewed before posting: an
 // article (#379) or an Event or a Trend (#474). The server proposes a text
-// (nothing is posted); the reader edits it; Post sends exactly that text.
-// Cancel discards it and calls nothing.
-import { computed, ref, watch } from 'vue'
+// (nothing is posted), or the reader brings one from the conversation; the
+// reader edits it; Post sends exactly that text. Cancel discards it and
+// calls nothing.
+import { computed, nextTick, ref, watch } from 'vue'
 import { authFetch } from '../utils/authFetch'
 
 const props = defineProps<{
@@ -13,6 +14,9 @@ const props = defineProps<{
   subject?: Record<string, string>
   // The handle of the account the post goes out under.
   account: string
+  // A text the reader chose in the conversation; `n` tells one choice from
+  // the next, so the same text can be brought again.
+  draft?: { text: string; n: number }
 }>()
 
 const state = ref<'idle' | 'loading' | 'editing' | 'sending' | 'shared'>('idle')
@@ -26,16 +30,11 @@ const postUrl = ref('')
 const alreadyShared = ref(false)
 
 // Counted as the server counts: in characters, not UTF-16 units, of the text
-// without the blanks around it, and with the link the server appends when
-// the text does not hold it.
+// without the blanks around it. An article's link is not in the count: it
+// goes out as a link card beside the text.
 const chars = (value: string) => Array.from(value).length
-const remaining = computed(() => {
-  const body = text.value.trim()
-  // An article's post carries its link; an Issue's is text only.
-  const link = props.subject?.link ?? ''
-  const appended = link && !body.includes(link) ? chars(link) + 1 : 0
-  return maxChars.value - chars(body) - appended
-})
+const remaining = computed(() => maxChars.value - chars(text.value.trim()))
+const hasCard = computed(() => Boolean(props.subject?.link))
 const canPost = computed(
   () => state.value === 'editing' && text.value.trim().length > 0 && remaining.value >= 0
 )
@@ -57,6 +56,27 @@ watch(subjectKey, () => {
   postUrl.value = ''
   alreadyShared.value = false
 })
+
+// A text from the conversation goes into the field as it is: no proposal is
+// asked for, and nothing is posted until the reader presses Post. It
+// replaces a text being edited (the reader asked for it), not a post that
+// is on its way or out.
+const field = ref<HTMLTextAreaElement | null>(null)
+watch(
+  () => props.draft?.n,
+  async () => {
+    const brought = props.draft?.text.trim()
+    if (!brought || state.value === 'sending' || state.value === 'shared') return
+    latest += 1
+    text.value = brought
+    error.value = ''
+    notice.value = 'From the conversation. Nothing is posted until you press Post.'
+    state.value = 'editing'
+    await nextTick()
+    field.value?.scrollIntoView({ block: 'center' })
+    field.value?.focus({ preventScroll: true })
+  }
+)
 
 const errorOf = async (response: Response, fallback: string) => {
   try {
@@ -180,11 +200,15 @@ const cancel = () => {
       <p v-if="notice" class="share-notice" role="status">{{ notice }}</p>
       <textarea
         id="share-text"
+        ref="field"
         v-model="text"
         rows="6"
         :disabled="state === 'sending'"
         aria-describedby="share-count"
       ></textarea>
+      <p v-if="hasCard" class="share-card-note">
+        The article's link is attached as a card and does not count.
+      </p>
       <div class="share-row">
         <span
           id="share-count"
@@ -250,8 +274,14 @@ textarea {
   font-size: 0.8rem;
 }
 
-.share-account {
+.share-account,
+.share-card-note {
   opacity: 0.8;
+}
+
+.share-card-note {
+  margin: 4px 0 0;
+  font-size: 0.8rem;
 }
 
 .share-notice {

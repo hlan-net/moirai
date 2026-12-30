@@ -251,16 +251,13 @@ def _cut_to_fit(text: str, room: int) -> str:
 def propose_article_post_text(article: dict, llm_config: dict) -> ArticlePostProposal:
     """Propose the text of a post about one article, without its link.
 
-    The text is in the article's own language and leaves room for the link
-    (``fit_post_text`` appends it). When the model fails, or answers with
-    nothing, the title, cut to fit, is returned with ``generated=False``,
-    so that the reader can be told (as for an Issue, #495). A link that
-    leaves no room for a text gives an empty one, and the model is not asked.
+    The text is in the article's own language and may fill the whole limit:
+    the link goes out as a link card beside it (``post_to_bluesky``). When
+    the model fails, or answers with nothing, the title, cut to fit, is
+    returned with ``generated=False``, so that the reader can be told (as
+    for an Issue, #495).
     """
-    link = article.get("link", "")
-    room = max(BLUESKY_MAX_CHARS - len(link) - 1, 0)
-    if room == 0:
-        return ArticlePostProposal("", False)
+    room = BLUESKY_MAX_CHARS
     title = (article.get("title") or "").strip()
     # The article's language is a code ("fi"), or "xx" when ingestion could
     # not tell: the title shows the model the language either way.
@@ -287,14 +284,14 @@ def propose_article_post_text(article: dict, llm_config: dict) -> ArticlePostPro
     return ArticlePostProposal(_cut_to_fit(title, room), False)
 
 
-def fit_post_text(text: str, link: str) -> str:
-    """The text to post: stripped, with the link appended unless it holds it.
+def fit_post_text(text: str) -> str:
+    """The text to post: stripped, and checked against the limit.
 
-    Raises ValueError when the result is empty or over 300 characters.
+    The link is not part of the text: an article's link goes out as a link
+    card beside it (``post_to_bluesky``), so the whole limit is the text's.
+    Raises ValueError when the text is empty or over 300 characters.
     """
     text = (text or "").strip()
-    if link and link not in text:
-        text = f"{text}\n{link}".strip()
     if not text:
         raise ValueError("The post is empty")
     if len(text) > BLUESKY_MAX_CHARS:
@@ -302,25 +299,61 @@ def fit_post_text(text: str, link: str) -> str:
     return text
 
 
+# Bluesky shows a card's title and description cut; these keep the record small.
+_CARD_TITLE_CHARS = 300
+_CARD_DESCRIPTION_CHARS = 300
+
+
+def _link_card(link: str, title: str, description: str) -> object:
+    """A link card (``app.bsky.embed.external``) of an article, without a
+    picture: the address, the title and the start of the summary."""
+    import html
+
+    import bleach
+    from atproto import models
+
+    # A feed's summary may be HTML; the card shows plain text.
+    description = html.unescape(bleach.clean(description or "", tags=[], strip=True))
+    description = " ".join(description.split())
+    return models.AppBskyEmbedExternal.Main(
+        external=models.AppBskyEmbedExternal.External(
+            uri=link,
+            title=(title or link).strip()[:_CARD_TITLE_CHARS],
+            description=description[:_CARD_DESCRIPTION_CHARS],
+        )
+    )
+
+
 def post_to_bluesky(
-    handle: str, app_password: str, text: str, link: Optional[str] = None
+    handle: str,
+    app_password: str,
+    text: str,
+    link: Optional[str] = None,
+    link_title: str = "",
+    link_description: str = "",
 ) -> str:
     """Post text to Bluesky and return the URI of the created post.
 
-    With `link`, its place in the text is posted as a clickable link (a
-    facet); the text is posted as it is. Raises on authentication or API
-    failure.
+    The text is posted as it is. With `link`, the post carries a link card
+    of that address (with `link_title` and `link_description`), which does
+    not count against the 300 characters; a text that itself holds the link
+    has it clickable there as well. Raises on authentication or API failure.
     """
     from atproto import Client, client_utils
 
     content: object = text
-    if link and link in text:
-        before, _, after = text.partition(link)
-        content = client_utils.TextBuilder().text(before).link(link, link).text(after)
+    embed = None
+    if link:
+        embed = _link_card(link, link_title, link_description)
+        if link in text:
+            before, _, after = text.partition(link)
+            content = (
+                client_utils.TextBuilder().text(before).link(link, link).text(after)
+            )
 
     client = Client(base_url=bluesky_service(handle))
     client.login(handle, app_password)
-    response = client.send_post(content)
+    response = client.send_post(content, embed=embed)
     return response.uri
 
 

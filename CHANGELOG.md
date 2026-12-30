@@ -6,6 +6,19 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Bluesky: a post worked out in the chat goes to the share field
+A reader who refined a post in the side column's conversation had to copy it by hand, and the share field wrote a proposal of its own, knowing nothing of the conversation.
+
+- A draft in an answer has a small Bluesky button, "Use as the Bluesky post", for a reader who may share (an admin, when the deployment has its account). It puts the draft in the share field as it is; nothing is posted until **Post**. A draft is a code block with no language: the chat is now told to write each draft alone in one, without the link.
+- **The chat can no longer post.** Its model is not given the MCP tool `publish_to_bluesky`, and a call of that name is refused before it reaches the MCP server. The tool posts at once, in public, a text nobody has seen, and the chat has no approval step; until now an admin's chat could call it (accepted by the owner on 2026-12-11, changed on 2026-12-30). The tool itself is unchanged for MCP clients and agents.
+- The chat no longer states how many characters a draft has (in the conversation that prompted this its counts were off by up to 12); the share field counts. It is also told to state as fact only what the article or the Issue says and to mark the rest as interpretation.
+
+### Bluesky: an article's link is a card, and the text has all 300 characters
+The link was appended to the text and counted: beside a link of 109 characters the text had 190. The link now goes out as a link card beside the text (the address, the article's title and the start of its summary; no picture), and `POST /api/articles/share` adds nothing to the text it is given. The preview's `text` no longer ends with the link, and a long link no longer leaves the proposal empty. A client that relied on the link being appended to the text should stop doing so; the routes are experimental.
+
+### Bluesky: an account on a self-hosted PDS can sign in and post (#562)
+The sign-in went to bsky.social whatever the account, so an account hosted elsewhere was refused. It now goes to the account's own server: `BLUESKY_PDS_URL` when set (Helm `bluesky.pdsUrl`, or the optional key of that name in the Secret of `bluesky.existingSecret`; Docker Compose passes the variable), otherwise the PDS that the handle's DID document names (looked up at each sign-in, 5 seconds at most, https only), and bsky.social for an account that Bluesky hosts or whose server is not found. Set the address when the PDS is reached by one of its own, such as a Service in the same cluster. "Test sign-in" in Settings says which server it signed in at when that is not bsky.social (`service` in the answer of `POST /api/bluesky/account/test`).
+
 ### Chat: a conversation can be copied, with what it was about
 A conversation of the side column could only be taken elsewhere by selecting the page's text, which loses what it was about and what answered.
 

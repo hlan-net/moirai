@@ -34,7 +34,8 @@ const STREAM = `<?xml version="1.0" encoding="UTF-8"?>
   </channel>
 </rss>`
 
-const PROPOSED = `Derby ends two-one\n${LINK}`
+// The text only: the link goes out as a card beside it.
+const PROPOSED = 'Derby ends two-one'
 
 interface Options {
   role?: 'admin' | 'user' | null
@@ -47,6 +48,8 @@ interface Options {
   shareStatus?: number
   // How many times the auth config answers 500 before it works.
   configFailures?: number
+  // What the chat answers.
+  chatAnswer?: string
 }
 
 interface Calls {
@@ -97,6 +100,9 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
           })
         : route.fulfill({ status: shareStatus, json: { error: 'Bluesky post failed' } })
     }
+    if (path === '/api/chat' && request.method() === 'POST') {
+      return route.fulfill({ json: { response: options.chatAnswer ?? 'An answer.' } })
+    }
     if (path === '/api/chat/history' && request.method() === 'POST') {
       return route.fulfill({ json: { _id: 'session-1', messages: [] } })
     }
@@ -146,19 +152,19 @@ test('the reader is told when the model did not write the proposed text', async 
   await expect(panel(page).getByRole('status')).toHaveText(warning)
 })
 
-test('a text without the link is counted with the link the server adds', async ({ page }) => {
+test('the link is a card and takes none of the 300 characters', async ({ page }) => {
   await mockApi(page)
   await open(page)
   await shareButton(page).click()
   const post = panel(page).getByRole('button', { name: 'Post', exact: true })
-  // The link and the line break before it take their share of the 300.
-  const room = 300 - LINK.length - 1
 
-  await textbox(page).fill('x'.repeat(room))
+  await expect(panel(page).getByText('attached as a card')).toBeVisible()
+
+  await textbox(page).fill('x'.repeat(300))
   await expect(panel(page).getByText('0', { exact: true })).toBeVisible()
   await expect(post).toBeEnabled()
 
-  await textbox(page).fill('x'.repeat(room + 1))
+  await textbox(page).fill('x'.repeat(301))
   await expect(panel(page).getByText('-1', { exact: true })).toBeVisible()
   await expect(post).toBeDisabled()
 })
@@ -221,7 +227,7 @@ test('Post is disabled over the limit', async ({ page }) => {
   await open(page)
   await shareButton(page).click()
 
-  await textbox(page).fill(`${'x'.repeat(301 - LINK.length)}${LINK}`)
+  await textbox(page).fill('x'.repeat(301))
 
   await expect(panel(page).getByRole('button', { name: 'Post', exact: true })).toBeDisabled()
   await expect(panel(page).getByText('-1', { exact: true })).toBeVisible()
@@ -274,4 +280,79 @@ test('an auth config that failed is asked again when the column opens next', asy
 
   await expect(shareButton(page)).toBeVisible()
   expect(calls.config).toBe(2)
+})
+
+// A post worked out in the conversation: each draft of an answer (a code
+// block with no language) can be taken to the share field.
+const DRAFT = "With Derby over, the risk isn't the score.\n\nIt may be the fixtures."
+const ANSWER = [
+  'Two drafts:',
+  '```',
+  'A first draft.',
+  '```',
+  'and',
+  '```text',
+  DRAFT,
+  '```',
+  'The second goes beyond the article.',
+  '```js',
+  'const notADraft = 1',
+  '```',
+].join('\n')
+const useDraft = (page: Page) =>
+  panel(page).getByRole('button', { name: 'Use as the Bluesky post' })
+
+const ask = async (page: Page) => {
+  await panel(page).getByRole('textbox', { name: 'Message' }).fill('Draft a post')
+  await panel(page).getByRole('button', { name: 'Send' }).click()
+  await expect(panel(page).getByText('A first draft.')).toBeVisible()
+}
+
+test('a draft of the conversation goes to the share field, and only Post posts it', async ({
+  page,
+}) => {
+  const calls = await mockApi(page, { chatAnswer: ANSWER })
+  await open(page)
+  await ask(page)
+
+  // Two drafts; the block that names a language is code.
+  await expect(useDraft(page)).toHaveCount(2)
+  await useDraft(page).nth(1).click()
+
+  await expect(textbox(page)).toHaveValue(DRAFT)
+  await expect(panel(page).getByRole('status')).toContainText('From the conversation')
+  await expect(panel(page).getByText(String(300 - DRAFT.length), { exact: true })).toBeVisible()
+  // No proposal was asked for, and nothing is out yet.
+  expect(calls.preview).toHaveLength(0)
+  expect(calls.share).toHaveLength(0)
+
+  await panel(page).getByRole('button', { name: 'Post', exact: true }).click()
+
+  await expect(panel(page).getByText('Shared')).toBeVisible()
+  expect(calls.share).toEqual([{ platform: 'bluesky', link: LINK, text: DRAFT }])
+})
+
+test('a draft replaces a proposal being edited, and another draft replaces it', async ({
+  page,
+}) => {
+  await mockApi(page, { chatAnswer: ANSWER })
+  await open(page)
+  await shareButton(page).click()
+  await expect(textbox(page)).toHaveValue(PROPOSED)
+  await ask(page)
+
+  await useDraft(page).nth(1).click()
+  await expect(textbox(page)).toHaveValue(DRAFT)
+
+  await useDraft(page).nth(0).click()
+  await expect(textbox(page)).toHaveValue('A first draft.')
+})
+
+test('a reader who cannot share sees the drafts without the button', async ({ page }) => {
+  await mockApi(page, { chatAnswer: ANSWER, blueskyEnabled: false })
+  await open(page)
+  await ask(page)
+
+  await expect(panel(page).getByText('It may be the fixtures.')).toBeVisible()
+  await expect(useDraft(page)).toHaveCount(0)
 })

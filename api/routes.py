@@ -1267,7 +1267,7 @@ def share_article_preview():
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     proposal = propose_article_post_text(article, llm_config)
     try:
-        text = fit_post_text(proposal.text, link) if proposal.text else ""
+        text = fit_post_text(proposal.text) if proposal.text else ""
     except ValueError:
         text = ""
     body = {
@@ -1277,10 +1277,8 @@ def share_article_preview():
         "generated": proposal.generated,
     }
     if not text:
-        # A link too long to leave room for any text: the reader writes it.
-        body["warning"] = (
-            "The article's link leaves no room for a text: write the post yourself."
-        )
+        # Neither the model nor the title gave a text: the reader writes it.
+        body["warning"] = "No text could be proposed: write the post yourself."
     elif not proposal.generated:
         body["warning"] = (
             "The model could not write the post: this is the article's title."
@@ -1292,20 +1290,26 @@ def share_article_preview():
 @admin_required
 @limiter.limit("10/minute")
 def share_article():
-    """Post exactly the text the reader reviewed (the link is added if the
-    text does not hold it). Nothing is stored on the article."""
+    """Post exactly the text the reader reviewed, with the article's link
+    as a link card beside it. Nothing is stored on the article."""
     validated, article, credentials, error = _article_to_share(ShareArticleRequest)
     if error:
         return error
 
     link = article.get("link", validated.link)
     try:
-        text = fit_post_text(validated.text, link)
+        text = fit_post_text(validated.text)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
     try:
-        post_uri = post_to_bluesky(*credentials, text, link=link)
+        post_uri = post_to_bluesky(
+            *credentials,
+            text,
+            link=link,
+            link_title=article.get("title") or "",
+            link_description=article.get("summary") or "",
+        )
     except Exception:
         logger.error("Bluesky post failed", exc_info=True)
         return jsonify({"error": BLUESKY_POST_FAILED}), 502
