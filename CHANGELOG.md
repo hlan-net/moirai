@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Bluesky: an Issue can be posted again on purpose (#494)
+An Issue that was shared could not be shared again, also when it had changed much since. The side column's "Already shared" now has **Post again…**: the same review, which says that this is another post and links to the earlier one.
+
+- The preview and share routes take `repost_of`, the URI of the Issue's latest post. A request that names an older one is refused with 409, so the same request sent twice posts once. The share needs a reviewed `text` with it.
+- Both posts are kept: the latest in `social_posts.bluesky`, as before, and those before it in `social_posts.bluesky_earlier`.
+- `publish_to_bluesky`, a share without `text` and a plain **Share to Bluesky** still post an Issue once.
+
 ### Helm: a chat turn longer than a minute is no longer cut off (#550)
 A chat answer that calls tools is sent only when it is done, and in production one took 62 seconds: the chart's front proxy answered `504 Gateway Time-out` at 60, two seconds before the API finished. `ui/nginx.conf` (docker-compose) had been given longer limits; the chart's nginx had not, and ran on nginx's default.
 

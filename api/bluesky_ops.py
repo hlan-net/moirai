@@ -218,10 +218,11 @@ def generate_bluesky_post_text(
 
 
 def existing_bluesky_post(issue: dict) -> Optional[str]:
-    """The URI of the post an Issue was already shared by, or None (#494).
+    """The URI of the post an Issue was last shared by, or None (#494).
 
-    The one check of whether an Issue was posted: a second post about the
-    same Issue is refused, and the refusal names this post.
+    The one check of whether an Issue was posted: another post about the
+    same Issue is refused, and the refusal names this post, unless a person
+    asks for it (``repost_of`` in ``issue_share_state()``).
     """
     posts = issue.get("social_posts")
     if isinstance(posts, dict):
@@ -235,6 +236,8 @@ def existing_bluesky_post(issue: dict) -> Optional[str]:
 
 # The key in an Issue's ``social_posts`` that says a share is under way.
 SHARE_PENDING = "bluesky_pending"
+# The URIs of the posts before the one in ``bluesky``, oldest first (#494).
+SHARE_EARLIER = "bluesky_earlier"
 
 
 def _share_claim_minutes() -> float:
@@ -285,7 +288,9 @@ def _pending_share(issue: dict) -> Optional[dict]:
     return None
 
 
-def issue_share_state(issue: dict, now: Optional[datetime] = None) -> str:
+def issue_share_state(
+    issue: dict, now: Optional[datetime] = None, repost_of: Optional[str] = None
+) -> str:
     """Where an Issue stands with Bluesky (#494, #506).
 
     ``shared``: its post is recorded (``existing_bluesky_post()``).
@@ -294,8 +299,15 @@ def issue_share_state(issue: dict, now: Optional[datetime] = None) -> str:
     share that crashed, or whose post failed in a way that does not say
     whether it went out, or whose post could not be recorded; the post may
     be public. ``free`` otherwise.
+
+    ``repost_of`` is the URI of the earlier post that a person has seen and
+    wants another post after (#494). While it is the Issue's latest post,
+    that post does not make the Issue ``shared``. Naming the post, and not
+    only saying "again", means that a request sent twice posts once: the
+    second one names a post that is no longer the latest.
     """
-    if existing_bluesky_post(issue):
+    posted = existing_bluesky_post(issue)
+    if posted and posted != repost_of:
         return SHARE_SHARED
     pending = _pending_share(issue)
     if pending is None:
@@ -318,11 +330,13 @@ class ShareClaim(NamedTuple):
     (go on and post; ``doc`` is the Issue as stored with the claim, to give
     to ``release_issue_share()`` if nothing is posted after all), or why
     not: ``shared`` (``issue`` then has the post), ``in_progress``,
-    ``unfinished``, ``missing`` or ``failed``."""
+    ``unfinished``, ``missing`` or ``failed``. ``repost_of`` is the earlier
+    post that this share is a deliberate repeat of (#494)."""
 
     state: str
     issue: Optional[dict] = None
     doc: Optional[dict] = None
+    repost_of: Optional[str] = None
 
 
 def _with_share_claim(issue: dict, claim_id: Optional[str] = None) -> dict:
@@ -337,7 +351,9 @@ def _with_share_claim(issue: dict, claim_id: Optional[str] = None) -> dict:
     return {**issue, "social_posts": posts}
 
 
-def claim_issue_share(issue: dict, reviewed: bool) -> ShareClaim:
+def claim_issue_share(
+    issue: dict, reviewed: bool, repost_of: Optional[str] = None
+) -> ShareClaim:
     """Claim an Issue for one share, before the model is asked (#506).
 
     The check of ``social_posts.bluesky`` and the record of the post are
@@ -349,18 +365,19 @@ def claim_issue_share(issue: dict, reviewed: bool) -> ShareClaim:
 
     An unfinished share (see ``issue_share_state()``) is taken over only
     when ``reviewed``: a person saw the warning and the text. A share that
-    posts unseen is refused, since the post may be out already.
+    posts unseen is refused, since the post may be out already. An Issue
+    that was shared is claimed only with ``repost_of``, its latest post.
     """
     may_claim = (SHARE_FREE, SHARE_UNFINISHED) if reviewed else (SHARE_FREE,)
     for _ in range(3):
-        state = issue_share_state(issue)
+        state = issue_share_state(issue, repost_of=repost_of)
         if state not in may_claim:
             return ShareClaim(state, issue)
         doc = _with_share_claim(issue)
         written, rev = put_couchdb_doc_if_current("issues", doc)
         if written == "ok":
             doc["_rev"] = rev or doc.get("_rev")
-            return ShareClaim(SHARE_CLAIMED, issue, doc)
+            return ShareClaim(SHARE_CLAIMED, issue, doc, repost_of)
         if written != "conflict":
             return ShareClaim(SHARE_FAILED, issue)
         # Written by someone since it was read: by another share, or by
@@ -419,9 +436,9 @@ def renew_issue_share(claim: ShareClaim) -> ShareClaim:
         claim, lambda issue: _with_share_claim(issue, pending.get("id"))
     )
     if written == "ok":
-        return ShareClaim(SHARE_CLAIMED, claim.issue, doc)
+        return claim._replace(doc=doc)
     if written == "lost" and doc:
-        state = issue_share_state(doc)
+        state = issue_share_state(doc, repost_of=claim.repost_of)
         return ShareClaim(SHARE_FAILED if state == SHARE_FREE else state, doc)
     release_issue_share(claim)
     return ShareClaim(SHARE_FAILED, claim.issue)
@@ -450,9 +467,18 @@ def record_issue_share(claim: ShareClaim, post_uri: str) -> bool:
 
 def _with_post_recorded(issue: dict, post_uri: str) -> dict:
     """A claimed Issue with its Bluesky post recorded: the other posts are
-    kept and the claim is dropped, since the record ends the share."""
+    kept, the post it follows joins the earlier ones (#494), and the claim is
+    dropped, since the record ends the share."""
     freed = _without_share_claim(issue)
-    return {**freed, "social_posts": {**freed["social_posts"], "bluesky": post_uri}}
+    posts = {**freed["social_posts"], "bluesky": post_uri}
+    previous = existing_bluesky_post(issue)
+    if previous:
+        earlier = posts.get(SHARE_EARLIER)
+        posts[SHARE_EARLIER] = [
+            *(earlier if isinstance(earlier, list) else []),
+            previous,
+        ]
+    return {**freed, "social_posts": posts}
 
 
 def post_was_refused(exc: Exception) -> bool:

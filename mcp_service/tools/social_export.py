@@ -65,8 +65,8 @@ def _claim_refusal(claim: ShareClaim, issue_id: str, handle: str) -> dict:
         refusal = validation_error(_REFUSALS[claim.state])
         refusal.data = {"issue_id": issue_id, "reason": claim.state}
         return refusal.to_dict()
-    # Once only (#494): a second post would leave the first one public and
-    # unknown to Moirai. No override has been decided.
+    # Once only (#494). Another post is a person's choice, made in the side
+    # column with the text in view; this path posts unseen and offers none.
     posted = existing_bluesky_post(claim.issue or {}) or ""
     posted_url = bluesky_uri_to_url(posted, handle) or posted
     refusal = validation_error(
@@ -92,7 +92,8 @@ def publish_to_bluesky(issue_id: str) -> dict:
     from the side column, where the text is seen first.
 
     An Issue is posted once: one whose ``social_posts.bluesky`` is set is
-    refused, and nothing is written or posted. So is one that another share
+    refused, and nothing is written or posted (a person can post it again
+    from the side column). So is one that another share
     is posting right now, and one whose earlier share did not finish (its
     post may be out; a person looks at the account). When the model fails or
     answers with nothing, nothing is posted either: the Issue's title and

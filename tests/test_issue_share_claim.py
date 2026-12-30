@@ -152,20 +152,22 @@ def world(monkeypatch, store):
         yield store
 
 
-def _share(text: str | None = None):
+def _share(text: str | None = None, repost_of: str | None = None):
     from main import app
 
     body = {"platform": "bluesky"}
+    if repost_of is not None:
+        body["repost_of"] = repost_of
     if text is not None:
         body["text"] = text
     return app.test_client().post("/api/issues/i1/share", json=body)
 
 
-def _preview():
+def _preview(**body):
     from main import app
 
     return app.test_client().post(
-        "/api/issues/i1/share/preview", json={"platform": "bluesky"}
+        "/api/issues/i1/share/preview", json={"platform": "bluesky", **body}
     )
 
 
@@ -584,3 +586,115 @@ def test_a_claim_that_cannot_be_written_posts_nothing(world) -> None:
     assert _share(REVIEWED).status_code == 503
     assert _publish()["status"] == "error"
     world.post.assert_not_called()
+
+
+# --- A deliberate second post (#494) ---
+
+
+def test_a_repost_is_made_and_both_posts_are_kept(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER, "mastodon": "m"}
+
+    res = _share("Once more", repost_of=EARLIER)
+
+    assert res.status_code == 200
+    assert world.post.call_args.args[2] == "Once more"
+    assert world.posts == {
+        "bluesky": URI,
+        "bluesky_earlier": [EARLIER],
+        "mastodon": "m",
+    }
+
+
+def test_the_earlier_posts_are_kept_oldest_first(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER, "bluesky_earlier": ["at://0"]}
+
+    assert _share("Third", repost_of=EARLIER).status_code == 200
+    assert world.posts["bluesky_earlier"] == ["at://0", EARLIER]
+
+
+def test_the_same_repost_sent_twice_posts_once(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER}
+
+    first = _share("Again", repost_of=EARLIER)
+    second = _share("Again", repost_of=EARLIER)
+
+    assert (first.status_code, second.status_code) == (200, 409)
+    assert second.get_json()["reason"] == "shared"
+    assert second.get_json()["uri"] == URI
+    world.post.assert_called_once()
+
+
+def test_two_reposts_at_once_post_once(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER}
+
+    def post(*args, **kwargs):
+        time.sleep(0.3)
+        return URI
+
+    world.post.side_effect = post
+    answers = _together(
+        lambda: _share("One", repost_of=EARLIER),
+        lambda: _share("Two", repost_of=EARLIER),
+    )
+
+    assert sorted(res.status_code for res in answers) == [200, 409]
+    world.post.assert_called_once()
+    assert world.posts == {"bluesky": URI, "bluesky_earlier": [EARLIER]}
+
+
+def test_a_repost_without_a_reviewed_text_is_refused(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER}
+
+    assert _share(repost_of=EARLIER).status_code == 400
+    world.post.assert_not_called()
+
+
+def test_a_repost_that_names_another_post_is_refused(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER}
+
+    res = _share("Again", repost_of="at://did:plc:xyz/app.bsky.feed.post/other")
+
+    assert (res.status_code, res.get_json()["uri"]) == (409, EARLIER)
+    world.post.assert_not_called()
+
+
+def test_the_preview_of_a_repost_proposes_and_posts_nothing(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER}
+
+    assert _preview().status_code == 409
+    res = _preview(repost_of=EARLIER)
+
+    assert (res.status_code, res.get_json()["text"]) == (200, WRITTEN)
+    world.post.assert_not_called()
+    assert world.posts == {"bluesky": EARLIER}
+
+
+def test_a_repost_that_did_not_finish_is_said_and_is_not_posted_unseen(world) -> None:
+    old = datetime.now(timezone.utc) - timedelta(days=1)
+    world.doc["social_posts"] = {
+        "bluesky": EARLIER,
+        SHARE_PENDING: {"at": old.isoformat(), "id": "x"},
+    }
+
+    assert _preview(repost_of=EARLIER).get_json()["unfinished"] is True
+    assert _publish()["status"] == "error"
+    assert _share().status_code == 409
+    world.post.assert_not_called()
+
+
+def test_a_refused_repost_leaves_the_earlier_post(world) -> None:
+    world.doc["social_posts"] = {"bluesky": EARLIER}
+    world.post.side_effect = bluesky_errors.UnauthorizedError()
+
+    assert _share("Again", repost_of=EARLIER).status_code == 502
+    assert world.posts == {"bluesky": EARLIER}
+
+
+def test_a_repost_that_lost_its_claim_is_told_another_is_under_way(store) -> None:
+    store.doc["social_posts"] = {"bluesky": EARLIER}
+    claim = claim_issue_share(store.fetch("issues", "i1"), True, repost_of=EARLIER)
+    now = datetime.now(timezone.utc).isoformat()
+    posts = {"bluesky": EARLIER, SHARE_PENDING: {"at": now, "id": "other"}}
+    store.update_safe("issues", "i1", {"social_posts": posts})
+
+    assert bluesky_ops.renew_issue_share(claim).state == "in_progress"

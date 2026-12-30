@@ -1130,7 +1130,8 @@ def _issue_to_share(issue_id: str, model):
 
     An Issue that was already shared is refused with 409 and the URL of its
     post (#494), and one that another share is posting right now with 409
-    and no post (#506): nothing is proposed and nothing is posted.
+    and no post (#506): nothing is proposed and nothing is posted. With
+    ``repost_of``, the latest post, the reader wants another one (#494).
     """
     try:
         validated = model(**request_json_object())
@@ -1146,7 +1147,8 @@ def _issue_to_share(issue_id: str, model):
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
-    refusal = _share_refusal(issue_share_state(issue), issue, handle)
+    state = issue_share_state(issue, repost_of=validated.repost_of)
+    refusal = _share_refusal(state, issue, handle)
     if refusal:
         return None, None, None, refusal
     return validated, issue, (handle, app_password), None
@@ -1204,7 +1206,7 @@ def share_issue_preview(issue_id: str):
     the Issue's title and description (#495): the reader decides. The model's
     text is not cut, so the reader sees all of it and shortens it to fit.
     """
-    _, issue, _, error = _issue_to_share(issue_id, ShareIssuePreviewRequest)
+    validated, issue, _, error = _issue_to_share(issue_id, ShareIssuePreviewRequest)
     if error:
         return error
 
@@ -1221,7 +1223,8 @@ def share_issue_preview(issue_id: str):
             "The model could not write the post. The text is the Issue's "
             "title and description."
         )
-    if issue_share_state(issue) == SHARE_UNFINISHED:
+    state = issue_share_state(issue, repost_of=validated.repost_of)
+    if state == SHARE_UNFINISHED:
         # The reader decides, having looked at the account (#506).
         body["unfinished"] = True
         warnings.append(SHARE_UNFINISHED_WARNING)
@@ -1246,12 +1249,17 @@ def share_issue(issue_id: str):
     model is asked, and a second share that overlaps is refused with 409. A
     share that did not finish may have posted, so only a reviewed ``text``
     shares the Issue after it; without ``text`` the answer is 409.
+
+    An Issue that was shared is posted again only with a reviewed ``text``
+    and ``repost_of``, the URI of its latest post (#494).
     """
     validated, issue, credentials, error = _issue_to_share(issue_id, ShareIssueRequest)
     if error:
         return error
 
-    claim = claim_issue_share(issue, reviewed=validated.text is not None)
+    claim = claim_issue_share(
+        issue, reviewed=validated.text is not None, repost_of=validated.repost_of
+    )
     refusal = _claim_refusal(claim, credentials[0])
     if refusal:
         return refusal

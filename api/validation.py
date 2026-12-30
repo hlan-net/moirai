@@ -423,9 +423,24 @@ def _plain_text(value: str) -> str:
 
 
 class ShareIssuePreviewRequest(BaseModel):
-    """Validation for proposing the post about an issue (#474)."""
+    """Validation for proposing the post about an issue (#474).
+
+    ``repost_of`` is the URI of the issue's latest post, given when the
+    reader wants another post after it (#494).
+    """
 
     platform: SocialPlatform
+    repost_of: Optional[str] = Field(None, min_length=1, max_length=512)
+
+    @field_validator("repost_of")
+    @classmethod
+    def sanitize_repost_of(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        uri = _plain_text(v)
+        if not uri:
+            raise ValueError("The earlier post is empty")
+        return uri
 
 
 class ShareIssueRequest(ShareIssuePreviewRequest):
@@ -434,10 +449,17 @@ class ShareIssueRequest(ShareIssuePreviewRequest):
     With ``text`` (the text the reader reviewed, #474) exactly that is posted.
     Without it the server writes the post and sends it unseen, as before
     (owner's decision of 2026-12-11). A text that is given but empty is
-    refused, not taken for a missing one.
+    refused, not taken for a missing one. Another post about an issue that
+    was shared (``repost_of``, #494) needs a reviewed text.
     """
 
     text: Optional[str] = Field(None, min_length=1, max_length=300)
+
+    @model_validator(mode="after")
+    def repost_is_reviewed(self) -> "ShareIssueRequest":
+        if self.repost_of is not None and self.text is None:
+            raise ValueError("Posting again needs the text to post")
+        return self
 
     @field_validator("text")
     @classmethod
