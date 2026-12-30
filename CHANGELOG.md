@@ -4,7 +4,16 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## Unreleased
+## [v1.1.0] — 2026-12-30
+
+### Upgrading to v1.1.0
+A minor release: sharing to Bluesky from the Stream page, a Trend's timeline in the side column, and fixes for what 1.0.1 showed in production. No Helm value is added or removed, no database or index is new, and the upgrade command of `docs/releasing.md` (step 6) works as it is.
+
+- **Sharing to Bluesky stays off until the deployment has its account.** `bluesky.existingSecret` is empty by default, and `--reuse-values` keeps it so. To turn it on, make a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD` (an app password of the account) and add `--set bluesky.existingSecret=<its name>` to the upgrade; then Settings → System → Bluesky → "Test sign-in". The share shows to a signed-in admin only. The proposed text is written by the model that the model catalog gives the `social_export` purpose; when that model fails, the proposal is the title and says so.
+- **`POST /api/issues/<id>/share` is admin-only now** (experimental route). A signed-in user who is not an admin gets 403.
+- **Trends are folded once.** With event groups and Trends on, the first linking after the upgrade folds the Trends that are another Trend again; each folded Trend is deleted, with a `deleted` entry (reason `folded`) in the History. A Trend that a person changed is not touched.
+- **After the deploy:** the worker logs `Linked the Events: N Trend(s) made, N changed, N Event(s) joined, N Trend(s) folded into another` after a grouping, and no longer `last_seq not saved: {"ok":true,...}`. A Trend opened in the side column of the Stream page lists its Events as a timeline. A new answer in the side column's conversation has an "i" that names its model.
+- **Rolling back** to 1.0.1 needs nothing: folded Trends stay folded (the linking of 1.0.1 may make such Trends again), a post already sent stays on Bluesky and in the Issue's `social_posts`, and the model details stored with a chat message are ignored.
 
 ### One article is stored once
 An article's document was named by its title, its link and the address of its feed together, so a change in any of them made a second article. In production (1.0.1) 8 668 of 35 033 articles (24.7 %) repeated a link already stored, and nearly all of them had been annotated again: 5 668 after an edited headline, the rest because The Guardian's feeds carry the same articles.
@@ -20,6 +29,7 @@ A conversation in the side column did not say which model it was held with.
 - `POST /api/chat` answers with `llm`: the `provider`, the `model` asked for, the `served_model` when the backend names another one (a proxy such as AISA may), the `endpoint` (without a name or password), the `catalog_entry` when the model catalog chose it, and the `llm_turns`, `prompt_tokens` and `completion_tokens` of the answer when the backend reports them. No key is in it.
 - In the side column an answer has a small "i" beside "Moirai" that opens these, with the time the answer took. Nothing else of the conversation changes. The details are stored with the message, so a conversation opened again still tells them; answers stored before this have no "i".
 - The stored conversation names the provider and model of its latest answer, which its export shows.
+
 ### Stream: a Trend's timeline in the side column (#393)
 The linking has made Trends since 1.0.1, and the side column named a Trend's Events as a row of buttons, in no order and with no dates.
 
@@ -56,6 +66,9 @@ An admin can share an article from the Stream page's side column. **Share to Blu
 When the model fails or answers with nothing, the proposed text is the article's title, cut between words to fit, and the answer says so (`generated: false` and a `warning`, which the dialog shows), as for an Issue (#495); nothing is posted either way until the reader presses **Post**. An article whose link leaves no room for a text gets an empty proposal, and the model is not asked. When Bluesky fails, the 502 says the post may still have been published, as the Issue route's does.
 
 Two experimental routes, both admin-only: `POST /api/articles/share/preview` and `POST /api/articles/share`. They name the article by its `link` in the body, since the stream knows an article by its link and not by its CouchDB id. The article is found through the index on `link` that the `articles` database already has (#473).
+
+### Dependency updates (#556)
+UI: tar 8.2.3 (`ui/yarn.lock` only).
 
 ---
 
