@@ -7,6 +7,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import bleach
 import httpx2
@@ -301,6 +302,85 @@ def _record_tool_trace(
     trace["tool_calls"].append(entry)
     if status == "error":
         trace["tool_execution_errors"] += 1
+
+
+def _new_trace() -> dict:
+    """What a run of the agent loop collects besides its answer."""
+    return {"tool_calls": [], "tool_execution_errors": 0}
+
+
+def _record_llm_turn(trace: dict, response) -> None:
+    """Note what one completion says about itself: its model and its tokens.
+
+    An OpenAI-compatible backend names the model that answered, which behind
+    a proxy may differ from the one asked for. A backend that says nothing
+    (Gemini's converted response) adds only the turn.
+    """
+    trace["llm_turns"] = trace.get("llm_turns", 0) + 1
+    served = getattr(response, "model", None)
+    if isinstance(served, str) and served:
+        models = trace.setdefault("served_models", [])
+        if served not in models:
+            models.append(served)
+    usage = getattr(response, "usage", None)
+    for key in ("prompt_tokens", "completion_tokens"):
+        count = getattr(usage, key, None)
+        if isinstance(count, int) and not isinstance(count, bool):
+            trace[key] = trace.get(key, 0) + count
+
+
+def _endpoint_for_display(url) -> str:
+    """An endpoint's address without a name or password in it."""
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        parts = urlsplit(text)
+        host = parts.hostname or ""
+        if not host:
+            return ""
+        if ":" in host:  # an IPv6 address
+            host = f"[{host}]"
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        return ""
+    scheme = f"{parts.scheme}://" if parts.scheme else ""
+    return _truncate_text(f"{scheme}{host}{port}{parts.path}", 200)
+
+
+def _answered_by(
+    llm_endpoint, model, chat_llm: dict, ollama_base_url, trace: dict
+) -> dict:
+    """What answered a chat message, for the reader (never a secret).
+
+    ``model`` is the model asked for; ``served_model`` what the backend said
+    answered, when it says and it differs. ``catalog_entry`` is named only
+    when the catalog's choice was used as it is, not when the request chose
+    another provider or model.
+    """
+    asked = model or MODEL_NAME
+    info: dict = {"provider": llm_endpoint, "model": asked}
+    if (
+        chat_llm.get("catalog_entry")
+        and chat_llm.get("provider") == llm_endpoint
+        and chat_llm.get("model") == model
+    ):
+        info["catalog_entry"] = chat_llm["catalog_entry"]
+    if llm_endpoint == "aisa":
+        endpoint = _endpoint_for_display(aisa_status().get("base_url"))
+    elif llm_endpoint in {"openai", "gemini"}:
+        endpoint = ""
+    else:
+        endpoint = _endpoint_for_display(ollama_base_url or OLLAMA_BASE_URL)
+    if endpoint:
+        info["endpoint"] = endpoint
+    served = [m for m in trace.get("served_models") or [] if m != asked]
+    if served:
+        info["served_model"] = ", ".join(served)
+    for key in ("llm_turns", "prompt_tokens", "completion_tokens"):
+        if trace.get(key):
+            info[key] = trace[key]
+    return info
 
 
 def _has_recent_articles_tool_result(messages) -> bool:
@@ -677,6 +757,7 @@ def run_agent_sync(
     ollama_base_url=None,
     auth_token=None,
     event=None,
+    trace=None,
 ):
     return asyncio.run(
         run_agent(
@@ -689,6 +770,7 @@ def run_agent_sync(
             ollama_base_url,
             auth_token,
             event,
+            trace,
         )
     )
 
@@ -703,6 +785,7 @@ async def run_agent(
     ollama_base_url=None,
     auth_token=None,
     event=None,
+    trace=None,
 ):
     # Limit history to prevent token overflow
     if len(history) > CHAT_HISTORY_LIMIT:
@@ -728,7 +811,9 @@ async def run_agent(
 
     target_model = model or MODEL_NAME
 
-    trace = {"tool_calls": [], "tool_execution_errors": 0}
+    # The caller's trace, when it wants what the run noted about the model.
+    if trace is None:
+        trace = _new_trace()
 
     try:
         # Connect to MCP Server
@@ -903,6 +988,7 @@ def chat():
     auth_token = request.headers.get("Authorization")
 
     request_started = time.perf_counter()
+    trace = _new_trace()
 
     try:
         event = _event_articles(context)
@@ -921,10 +1007,15 @@ def chat():
             ollama_base_url,
             auth_token,
             event,
+            trace=trace,
         )
         elapsed_ms = int((time.perf_counter() - request_started) * 1000)
+        # Which model the message went to: on an answer that is an
+        # error of the agent loop too, since that is when one asks.
+        llm = _answered_by(llm_endpoint, model, chat_llm, ollama_base_url, trace)
         if isinstance(response, dict):
             response["timing_ms"] = elapsed_ms
+            response["llm"] = llm
             return jsonify(response)
         return jsonify(
             {
@@ -932,6 +1023,7 @@ def chat():
                 "tool_calls": [],
                 "tool_execution_errors": 0,
                 "timing_ms": elapsed_ms,
+                "llm": llm,
             }
         )
     except Exception as exc:
@@ -1158,6 +1250,8 @@ async def _run_agent_turn(
         tools=openai_tools if openai_tools else None,
         tool_choice="auto" if openai_tools else None,
     )
+
+    _record_llm_turn(trace, response)
 
     response_message = response.choices[0].message
     logger.debug(f"Model Raw Response Content: {response_message.content}")

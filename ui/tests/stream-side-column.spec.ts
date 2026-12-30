@@ -260,7 +260,21 @@ const mockApi = async (
     if (url.pathname === '/api/chat' && method === 'POST') {
       calls.chatBodies.push(request.postDataJSON())
       return route.fulfill({
-        json: { response: 'It ended **two–one**.', tool_calls: [], timing_ms: 12 },
+        json: {
+          response: 'It ended **two–one**.',
+          tool_calls: [],
+          timing_ms: 1234,
+          llm: {
+            provider: 'aisa',
+            model: 'chat-default',
+            served_model: 'llama3.2:3b',
+            catalog_entry: 'cluster-chat',
+            endpoint: 'http://aisa.example/v1',
+            llm_turns: 2,
+            prompt_tokens: 900,
+            completion_tokens: 40,
+          },
+        },
       })
     }
     return route.fulfill({ json: [] })
@@ -319,6 +333,75 @@ test('a conversation is sent with its subject, shown and saved', async ({ page }
 
   await expect.poll(() => calls.saved.length).toBe(1)
   expect(calls.saved[0].messages as unknown[]).toHaveLength(2)
+})
+
+test('an answer says which model gave it, and the conversation keeps that', async ({ page }) => {
+  const calls = await mockApi(page)
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+
+  await panel(page).getByRole('textbox', { name: 'Message' }).fill('How did it end?')
+  await panel(page).getByRole('button', { name: 'Send' }).click()
+
+  // Nothing about the model shows until the small "i" of the answer is pressed.
+  const answeredBy = panel(page).locator('.chat-llm')
+  const info = panel(page).getByRole('button', { name: 'What answered this' })
+  await expect(panel(page).getByText('It ended two–one.')).toBeVisible()
+  await expect(answeredBy).toHaveCount(0)
+  await expect(info).toHaveAttribute('aria-expanded', 'false')
+  await info.click()
+  await expect(info).toHaveAttribute('aria-expanded', 'true')
+  const rows = await answeredBy
+    .locator('dt')
+    .evaluateAll((terms) => terms.map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]))
+  expect(rows).toEqual([
+    ['Model', 'chat-default'],
+    ['Answered as', 'llama3.2:3b'],
+    ['Provider', 'AISA'],
+    ['Endpoint', 'http://aisa.example/v1'],
+    ['Model catalog', 'cluster-chat'],
+    ['Model calls', '2'],
+    ['Tokens', '900 in, 40 out'],
+    ['Time', '1.2 s'],
+  ])
+
+  await info.click()
+  await expect(answeredBy).toHaveCount(0)
+
+  await expect.poll(() => calls.saved.length).toBe(1)
+  const saved = calls.saved[0] as { messages: any[]; model: string; llm_endpoint: string }
+  expect(saved.messages[1].llm.served_model).toBe('llama3.2:3b')
+  expect(saved.model).toBe('llama3.2:3b')
+  expect(saved.llm_endpoint).toBe('aisa')
+})
+
+test('a stored answer shows its model; one stored before that shows none', async ({ page }) => {
+  await mockApi(page, {
+    stored: [
+      {
+        _id: 'session-9',
+        messages: [
+          { role: 'user', content: 'Who scored?' },
+          { role: 'assistant', content: 'The captain.' },
+          { role: 'user', content: 'When?' },
+          {
+            role: 'assistant',
+            content: 'Late.',
+            llm: { provider: 'ollama', model: 'qwen3:1.7b', endpoint: { not: 'text' } },
+          },
+        ],
+      },
+    ],
+  })
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+
+  await expect(panel(page).getByText('Late.')).toBeVisible()
+  const info = panel(page).getByRole('button', { name: 'What answered this' })
+  await expect(info).toHaveCount(1)
+  await info.click()
+  await expect(panel(page).locator('.chat-llm dt')).toHaveText(['Model', 'Provider'])
+  await expect(panel(page).locator('.chat-llm dd')).toHaveText(['qwen3:1.7b', 'Ollama'])
 })
 
 test('an earlier conversation about the same subject continues', async ({ page }) => {
