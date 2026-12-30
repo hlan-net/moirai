@@ -352,4 +352,4 @@ def test_a_copy_of_another_publishers_text_is_not_a_source() -> None:
 
     assert event["sources"] == 2
     assert event["total"] == 3
-    assert enrichment._source_count(_event_issue(members)) == 2
+    assert enrichment.source_count(_event_issue(members)) == 2
