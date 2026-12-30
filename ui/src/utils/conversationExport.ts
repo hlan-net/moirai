@@ -43,7 +43,10 @@ const line = (value: unknown): string => str(value).replaceAll(/\s+/g, ' ')
 
 // The summary of a feed is often HTML; the copy is text.
 const plain = (value: unknown): string =>
-  line(new DOMParser().parseFromString(str(value), 'text/html').body.textContent)
+  line(
+    // A space before each tag: paragraphs and line breaks must not run together.
+    new DOMParser().parseFromString(str(value).replaceAll('<', ' <'), 'text/html').body.textContent
+  )
 
 const isoTime = (value: unknown): string => {
   const text = str(value)

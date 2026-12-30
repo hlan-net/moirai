@@ -412,6 +412,7 @@ test('the conversation is copied as Markdown, with its subject and what answered
   expect(copied).toContain('- Link: https://example.com/derby')
   expect(copied).toContain('- Published: 2024-01-01T10:00:00.000Z')
   expect(copied).toContain('Derby aftermath (`ev-1`)')
+  expect(copied).toContain('- Summary: Derby Result summary')
   expect(copied).toContain('- Conversation id: `session-1`')
   expect(copied).toContain('- Models: llama3.2:3b')
   expect(copied).toMatch(/- Copied: \d{4}-\d\d-\d\dT/)
