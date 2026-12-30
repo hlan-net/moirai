@@ -409,6 +409,46 @@ def test_couchdb_gets_no_section_it_ignores() -> None:
     assert "databaseConfig" not in rendered
 
 
+def _bluesky_pds(docs: list[dict]) -> dict[str, dict]:
+    found = {}
+    for doc in docs:
+        spec = _pod_spec(doc)
+        for container in (spec or {}).get("containers", []):
+            for env in container.get("env", []):
+                if env["name"] == "BLUESKY_PDS_URL":
+                    found[doc["metadata"]["name"]] = env
+    return found
+
+
+def test_without_a_bluesky_secret_no_pds_is_passed() -> None:
+    assert (
+        _bluesky_pds(_render("--set", "bluesky.pdsUrl=https://pds.example.org")) == {}
+    )
+
+
+def test_the_bluesky_pds_comes_from_the_value_or_the_secret() -> None:
+    # A self-hosted PDS (#562): the API and the MCP server both post.
+    secret = ("--set", "bluesky.existingSecret=moirai-bluesky")
+    from_secret = _bluesky_pds(_render(*secret))
+    from_value = _bluesky_pds(
+        _render(*secret, "--set", "bluesky.pdsUrl=http://pds.atproto.svc:3000")
+    )
+
+    assert set(from_secret) == set(from_value) == {"moirai-api", "moirai-mcp-server"}
+    for env in from_secret.values():
+        ref = env["valueFrom"]["secretKeyRef"]
+        assert (ref["name"], ref["key"], ref["optional"]) == (
+            "moirai-bluesky",
+            "BLUESKY_PDS_URL",
+            True,
+        )
+    for env in from_value.values():
+        assert env == {
+            "name": "BLUESKY_PDS_URL",
+            "value": "http://pds.atproto.svc:3000",
+        }
+
+
 def test_the_front_proxy_waits_for_a_long_chat_turn() -> None:
     # nginx answers 504 after 60 s unless told otherwise (#550); a chat turn
     # with tool calls answers nothing until it is done.

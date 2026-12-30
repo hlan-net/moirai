@@ -115,7 +115,7 @@ The model catalog can also be edited in the UI (**Settings**). See [`docs/llm-co
 `eventGroups.enabled` (off) groups the articles different publishers write about one event and keeps such a group as an Issue. It needs `redis.enabled`. The worker downloads an embedding model of about 500 MB at first use into `eventGroups.modelDir`, on a PersistentVolumeClaim (`eventGroups.persistence`, 2 Gi) so that it is not downloaded again when the pod is replaced, and runs with `eventGroups.workerResources` (1–2 Gi of memory) instead of `worker.resources`. `eventGroups.threads` (2) sets the model's CPU threads. With a ReadWriteOnce volume that only one node can attach, set `worker.strategy: Recreate` (see Images and replicas). `eventGroups.trends` (off) also links the Events into Trends (#393); it does nothing unless `eventGroups.enabled` is true.
 
 ### Sharing to Bluesky
-`bluesky.existingSecret` names a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, the deployment's own account. Empty leaves sharing off.
+`bluesky.existingSecret` names a Secret with the keys `BLUESKY_HANDLE` and `BLUESKY_APP_PASSWORD`, the deployment's own account. Empty leaves sharing off. An account on a self-hosted PDS is found from its handle; when it has to be reached by another address (a Service in the cluster, say), name it in `bluesky.pdsUrl` or in the Secret's optional key `BLUESKY_PDS_URL` (#562).
 
 ```bash
 kubectl -n moirai create secret generic moirai-bluesky \

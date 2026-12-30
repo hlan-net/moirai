@@ -30,6 +30,80 @@ def bluesky_credentials() -> tuple[str, str]:
     )
 
 
+# Where an account is signed in when nothing says otherwise. bsky.social is
+# also the door to every server Bluesky itself runs (*.host.bsky.network),
+# which do not take a sign-in directly.
+BLUESKY_DEFAULT_SERVICE = "https://bsky.social"
+_BLUESKY_HOSTED_SUFFIXES = (".bsky.network", ".bsky.social")
+# Finding an account's server asks DNS, the handle's site and the PLC
+# directory; a deployment that reaches none of them should not wait long.
+_PDS_LOOKUP_TIMEOUT = 5.0
+
+
+def bluesky_pds_url() -> str:
+    """The server the deployment's account lives on, when set: BLUESKY_PDS_URL.
+
+    For an account on a self-hosted PDS (#562), and above all for one that
+    is reached by an address of its own, such as a Service in the same
+    cluster. Empty when not set; ``bluesky_service()`` then looks it up.
+    """
+    return os.environ.get("BLUESKY_PDS_URL", "").strip().rstrip("/")
+
+
+def _discovered_pds(handle: str) -> Optional[str]:
+    """The PDS that the handle's DID document names, or None.
+
+    None also when the lookup fails, when the handle is not a handle (an
+    email address signs in too) and when the address is not https: the app
+    password is sent there.
+    """
+    from urllib.parse import urlparse
+
+    name = handle.strip().lstrip("@").lower()
+    if not name or "@" in name or "." not in name:
+        return None
+    try:
+        from atproto import IdResolver
+
+        resolver = IdResolver(timeout=_PDS_LOOKUP_TIMEOUT)
+        did = resolver.handle.resolve(name)
+        if not did:
+            return None
+        pds = resolver.did.resolve_atproto_data(did).pds
+    except Exception as exc:
+        # The type only, as for a sign-in: nothing of the account is logged.
+        logger.warning("Bluesky PDS lookup failed: %s", type(exc).__name__)
+        return None
+    if not isinstance(pds, str):
+        return None
+    parsed = urlparse(pds.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    return pds.strip().rstrip("/")
+
+
+def bluesky_service(handle: str) -> str:
+    """The address the account is signed in at and posted through (#562).
+
+    BLUESKY_PDS_URL when set. Otherwise the PDS named by the handle's DID
+    document, so that an account on a self-hosted PDS works with no setting;
+    an account that Bluesky hosts, and one whose server cannot be found,
+    goes through bsky.social as before.
+    """
+    explicit = bluesky_pds_url()
+    if explicit:
+        return explicit
+    from urllib.parse import urlparse
+
+    found = _discovered_pds(handle)
+    if not found:
+        return BLUESKY_DEFAULT_SERVICE
+    host = urlparse(found).hostname or ""
+    if host == "bsky.social" or host.endswith(_BLUESKY_HOSTED_SUFFIXES):
+        return BLUESKY_DEFAULT_SERVICE
+    return found
+
+
 _OLLAMA_DEFAULT_ENDPOINT = "http://host.docker.internal:11434/v1"
 
 
@@ -177,16 +251,13 @@ def _cut_to_fit(text: str, room: int) -> str:
 def propose_article_post_text(article: dict, llm_config: dict) -> ArticlePostProposal:
     """Propose the text of a post about one article, without its link.
 
-    The text is in the article's own language and leaves room for the link
-    (``fit_post_text`` appends it). When the model fails, or answers with
-    nothing, the title, cut to fit, is returned with ``generated=False``,
-    so that the reader can be told (as for an Issue, #495). A link that
-    leaves no room for a text gives an empty one, and the model is not asked.
+    The text is in the article's own language and may fill the whole limit:
+    the link goes out as a link card beside it (``post_to_bluesky``). When
+    the model fails, or answers with nothing, the title, cut to fit, is
+    returned with ``generated=False``, so that the reader can be told (as
+    for an Issue, #495).
     """
-    link = article.get("link", "")
-    room = max(BLUESKY_MAX_CHARS - len(link) - 1, 0)
-    if room == 0:
-        return ArticlePostProposal("", False)
+    room = BLUESKY_MAX_CHARS
     title = (article.get("title") or "").strip()
     # The article's language is a code ("fi"), or "xx" when ingestion could
     # not tell: the title shows the model the language either way.
@@ -213,14 +284,14 @@ def propose_article_post_text(article: dict, llm_config: dict) -> ArticlePostPro
     return ArticlePostProposal(_cut_to_fit(title, room), False)
 
 
-def fit_post_text(text: str, link: str) -> str:
-    """The text to post: stripped, with the link appended unless it holds it.
+def fit_post_text(text: str) -> str:
+    """The text to post: stripped, and checked against the limit.
 
-    Raises ValueError when the result is empty or over 300 characters.
+    The link is not part of the text: an article's link goes out as a link
+    card beside it (``post_to_bluesky``), so the whole limit is the text's.
+    Raises ValueError when the text is empty or over 300 characters.
     """
     text = (text or "").strip()
-    if link and link not in text:
-        text = f"{text}\n{link}".strip()
     if not text:
         raise ValueError("The post is empty")
     if len(text) > BLUESKY_MAX_CHARS:
@@ -228,25 +299,61 @@ def fit_post_text(text: str, link: str) -> str:
     return text
 
 
+# Bluesky shows a card's title and description cut; these keep the record small.
+_CARD_TITLE_CHARS = 300
+_CARD_DESCRIPTION_CHARS = 300
+
+
+def _link_card(link: str, title: str, description: str) -> object:
+    """A link card (``app.bsky.embed.external``) of an article, without a
+    picture: the address, the title and the start of the summary."""
+    import html
+
+    import bleach
+    from atproto import models
+
+    # A feed's summary may be HTML; the card shows plain text.
+    description = html.unescape(bleach.clean(description or "", tags=[], strip=True))
+    description = " ".join(description.split())
+    return models.AppBskyEmbedExternal.Main(
+        external=models.AppBskyEmbedExternal.External(
+            uri=link,
+            title=(title or link).strip()[:_CARD_TITLE_CHARS],
+            description=description[:_CARD_DESCRIPTION_CHARS],
+        )
+    )
+
+
 def post_to_bluesky(
-    handle: str, app_password: str, text: str, link: Optional[str] = None
+    handle: str,
+    app_password: str,
+    text: str,
+    link: Optional[str] = None,
+    link_title: str = "",
+    link_description: str = "",
 ) -> str:
     """Post text to Bluesky and return the URI of the created post.
 
-    With `link`, its place in the text is posted as a clickable link (a
-    facet); the text is posted as it is. Raises on authentication or API
-    failure.
+    The text is posted as it is. With `link`, the post carries a link card
+    of that address (with `link_title` and `link_description`), which does
+    not count against the 300 characters; a text that itself holds the link
+    has it clickable there as well. Raises on authentication or API failure.
     """
     from atproto import Client, client_utils
 
     content: object = text
-    if link and link in text:
-        before, _, after = text.partition(link)
-        content = client_utils.TextBuilder().text(before).link(link, link).text(after)
+    embed = None
+    if link:
+        embed = _link_card(link, link_title, link_description)
+        if link in text:
+            before, _, after = text.partition(link)
+            content = (
+                client_utils.TextBuilder().text(before).link(link, link).text(after)
+            )
 
-    client = Client()
+    client = Client(base_url=bluesky_service(handle))
     client.login(handle, app_password)
-    response = client.send_post(content)
+    response = client.send_post(content, embed=embed)
     return response.uri
 
 
@@ -256,13 +363,15 @@ def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
     Returns the handle, display name, avatar URL and DID of the profile. A
     server that does not serve the Bluesky profile still lets the sign-in
     through; the handle and DID then come from the session, which has them
-    without the profile. Raises on a failed sign-in (see
+    without the profile. ``service`` is the address the sign-in went to
+    (``bluesky_service()``, #562). Raises on a failed sign-in (see
     ``sign_in_failure()``); the caller must not pass the exception's text
     on, as it may quote the request.
     """
     from atproto import Client
 
-    client = Client()
+    service = bluesky_service(handle)
+    client = Client(base_url=service)
     session: dict[str, Optional[str]] = {}
 
     def remember(_event: object, created: object) -> None:
@@ -277,12 +386,14 @@ def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
             "display_name": None,
             "avatar": None,
             "did": session.get("did"),
+            "service": service,
         }
     return {
         "handle": profile.handle,
         "display_name": profile.display_name or None,
         "avatar": profile.avatar or None,
         "did": profile.did,
+        "service": service,
     }
 
 
@@ -301,7 +412,8 @@ def sign_in_failure(exc: Exception) -> tuple[str, str]:
         return (
             "credentials",
             "Bluesky refused the sign-in: check the handle and the app password "
-            "in the deployment's Secret",
+            "in the deployment's Secret, and BLUESKY_PDS_URL when the account "
+            "is on a server of its own",
         )
     if isinstance(exc, exceptions.RateLimitExceededError):
         return (

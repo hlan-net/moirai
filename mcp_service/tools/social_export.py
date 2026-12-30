@@ -44,7 +44,9 @@ def publish_to_bluesky(issue_id: str) -> dict:
     sent at once: nobody reviews the text before it is public. The account is
     the deployment's one Bluesky account (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD),
     not the caller's. The post's URI is recorded in the Issue's
-    ``social_posts.bluesky``.
+    ``social_posts.bluesky``. The chat's model is not given this tool
+    (``CHAT_WITHHELD_TOOLS`` in ``api/chat_routes.py``): a reader posts
+    from the side column, where the text is seen first.
 
     An Issue is posted once: one whose ``social_posts.bluesky`` is set is
     refused, and nothing is written or posted. When the model fails or

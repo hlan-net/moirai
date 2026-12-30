@@ -8,6 +8,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { authFetch } from '../utils/authFetch'
 import { answerDetails, conversationMarkdown, copyText } from '../utils/conversationExport'
+import { answerParts } from '../utils/chatDrafts'
 
 // What answered a message, as POST /api/chat tells it. Kept with the message,
 // so a conversation opened again still says what each answer came from.
@@ -38,10 +39,17 @@ const props = defineProps<{
   entityId: string
   entityData: Record<string, unknown>
   placeholder: string
+  // The reader can share this subject to Bluesky: a draft in an answer then
+  // has a button that takes it to the share field.
+  canShare?: boolean
 }>()
 
-// The assistant used tools in its last answer; the subject may have changed.
-const emit = defineEmits<{ toolsUsed: [] }>()
+const emit = defineEmits<{
+  // The assistant used tools in its last answer; the subject may have changed.
+  toolsUsed: []
+  // The reader chose a draft of an answer as the text of a post.
+  usePost: [text: string]
+}>()
 
 const messages = ref<ChatMessage[]>([])
 const input = ref('')
@@ -310,7 +318,28 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
             </template>
           </dl>
           <div v-if="message.role === 'user'" class="chat-text">{{ message.content }}</div>
-          <div v-else class="chat-text markdown" v-html="renderMarkdown(message.content)"></div>
+          <template v-else>
+            <template v-for="(part, at) in answerParts(message.content)" :key="at">
+              <div v-if="part.kind === 'draft'" class="chat-draft">
+                <pre class="chat-draft-text">{{ part.text }}</pre>
+                <button
+                  v-if="canShare"
+                  type="button"
+                  class="chat-draft-use"
+                  aria-label="Use as the Bluesky post"
+                  title="Use as the Bluesky post"
+                  @click="emit('usePost', part.text)"
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
+                    <path
+                      d="M12 10.8c-1.087-2.114-4.046-6.053-6.798-7.995C2.566.944 1.561 1.266.902 1.565.139 1.908 0 3.08 0 3.768c0 .69.378 5.65.624 6.479.815 2.736 3.713 3.66 6.383 3.364.136-.02.275-.039.415-.056-.138.022-.276.04-.415.056-3.912.58-7.387 2.005-2.83 7.078 5.013 5.19 6.87-1.113 7.823-4.308.953 3.195 2.05 9.271 7.733 4.308 4.267-4.308 1.172-6.498-2.74-7.078a8.741 8.741 0 0 1-.415-.056c.14.017.279.036.415.056 2.67.297 5.568-.628 6.383-3.364.246-.828.624-5.79.624-6.478 0-.69-.139-1.861-.902-2.206-.659-.298-1.664-.62-4.3 1.24C16.046 4.748 13.087 8.687 12 10.8Z"
+                    />
+                  </svg>
+                </button>
+              </div>
+              <div v-else class="chat-text markdown" v-html="renderMarkdown(part.text)"></div>
+            </template>
+          </template>
           <div v-if="message.tool_calls?.length" class="chat-meta">
             {{ message.tool_calls.length }} tool call{{ message.tool_calls.length === 1 ? '' : 's'
             }}<span v-if="message.tool_execution_errors">
@@ -442,6 +471,67 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
   border-radius: 4px;
   background: var(--button-bg);
   font-size: 0.8rem;
+}
+
+/* A draft of a post: its text as written, and the way to the share field. */
+.chat-draft {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0.5em 0;
+}
+
+.chat-draft-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--button-bg);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-draft-use {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  /* Smaller than the page's buttons on purpose; see ::after for the finger. */
+  min-width: 0;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 0;
+  box-shadow: none;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  position: relative;
+}
+
+.chat-draft-use svg {
+  fill: currentColor;
+}
+
+/* Room for a finger around the icon. */
+.chat-draft-use::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.chat-draft-use:hover,
+.chat-draft-use:focus-visible {
+  opacity: 1;
+  background: var(--border-color);
 }
 
 .chat-meta {

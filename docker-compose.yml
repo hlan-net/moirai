@@ -29,6 +29,8 @@ services:
       # The Bluesky account for sharing an Issue (#438). Empty = off.
       - BLUESKY_HANDLE=${BLUESKY_HANDLE:-}
       - BLUESKY_APP_PASSWORD=${BLUESKY_APP_PASSWORD:-}
+      # The account's server when it is a self-hosted PDS (#562). Empty = looked up.
+      - BLUESKY_PDS_URL=${BLUESKY_PDS_URL:-}
       - ALLOW_PUBLIC_READ=true
       - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-true}
       - ARTICLE_EXPIRATION_DAYS=30
@@ -135,6 +137,8 @@ services:
       # The Bluesky account for sharing an Issue (#438). Empty = off.
       - BLUESKY_HANDLE=${BLUESKY_HANDLE:-}
       - BLUESKY_APP_PASSWORD=${BLUESKY_APP_PASSWORD:-}
+      # The account's server when it is a self-hosted PDS (#562). Empty = looked up.
+      - BLUESKY_PDS_URL=${BLUESKY_PDS_URL:-}
     depends_on:
       - couchdb
       - redis # Added dependency on redis
