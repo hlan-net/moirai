@@ -41,7 +41,7 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the latest release and the full history.
 
 v1.0.0 is released: the REST API, the MCP tools and the stored data model are stable (what is stable and what experimental is in [`docs/external-api.md`](docs/external-api.md#stability-in-10)), and the upgrade from 0.13 is described under "Upgrading to v1.0.0" in [`CHANGELOG.md`](CHANGELOG.md). The work order from here:
 
-1. **After 1.0**: event groups checked in production, trends, more MCP tools, sharing, then visible agents and the foundation work below.
+1. **After 1.0**: event groups checked in production, a labelled sample for the Trend thresholds, more MCP tools, then visible agents and the foundation work below. Trends in the Stream page and sharing to Bluesky shipped in v1.1.0.
 2. **Agentic autonomy (deferred)**: Plan-Execute-Reflect, persistent agent memory. Last.
 
 ---
