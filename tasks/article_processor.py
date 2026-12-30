@@ -4,6 +4,7 @@ import json
 import requests
 import logging
 from typing import Any, Optional
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from langdetect import detect, DetectorFactory
 from langdetect.lang_detect_exception import LangDetectException
@@ -27,6 +28,67 @@ def _ensure_text_fields(article: dict) -> None:
     for field in ARTICLE_SEARCH_BACKFILL_FIELDS:
         if not isinstance(article.get(field), str):
             article[field] = ""
+
+
+def entry_guid(entry: Any) -> str:
+    """The id the feed gives the entry (RSS ``<guid>``, Atom ``<id>``), or ""."""
+    guid = entry.get("id", "")
+    return guid.strip() if isinstance(guid, str) else ""
+
+
+def _sha256(payload: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def legacy_article_id(article: dict) -> str:
+    """The id an article had before feeds' own ids were used: title, link and feed.
+
+    Still the id of an entry whose feed gives it none, and the id under which
+    articles stored by earlier releases are found.
+    """
+    return _sha256(
+        {
+            "title": article["title"],
+            "link": article["link"],
+            "feed_url": article["feed_url"],
+        }
+    )
+
+
+def _site(article: dict) -> str:
+    """The host an article is on, without ``www.``; its feed's when it has no link.
+
+    The whole host, not the registrable domain: telling that apart needs the
+    Public Suffix List, and a wrong guess would give two sites one name. Too
+    narrow a name only stores an article twice; too wide a one loses one.
+    """
+    for url in (article.get("link"), article.get("feed_url")):
+        try:
+            host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
+        except ValueError:  # a malformed address, such as "https://[bad"
+            continue
+        if host:
+            return host[4:] if host.startswith("www.") else host
+    return ""
+
+
+def article_id(article: dict) -> str:
+    """The id of an article's document: what makes two feed entries one article.
+
+    The feed's own id for the entry, within its site. A publisher keeps the
+    id when it edits the headline and gives it in each of its feeds that
+    carry the article, so neither makes a second article; entries that share
+    a link but are separate (a live report's updates, releases that all link
+    to a front page) have ids of their own and stay apart. The site is part
+    of it because an id need only be unique within one site. An entry
+    without an id is told apart as before (``legacy_article_id``).
+    """
+    guid = article.get("guid")
+    if isinstance(guid, str) and guid:
+        return _sha256({"guid": guid, "site": _site(article)})
+    return legacy_article_id(article)
 
 
 class ArticleProcessor:
@@ -84,6 +146,8 @@ class ArticleProcessor:
             "feed_title": feed_title,
             "title": entry.get("title", "No Title"),
             "link": link,
+            # The feed's own name for the entry (RSS <guid>, Atom <id>).
+            "guid": entry_guid(entry),
             "section": section,
             "section_source": section_source,
             "published": (
@@ -127,19 +191,29 @@ class ArticleProcessor:
             logger.error(f"Error parsing feed {feed_url}: {err}")
             return "Unknown Feed", []
 
+    def _is_stored(self, doc_id: str) -> Optional[bool]:
+        """Whether the document exists; None when CouchDB did not say.
+
+        Only 404 means it does not: after another answer a write could
+        store an article that is there already.
+        """
+        response = requests.head(f"{self.couchdb_url}/{doc_id}", timeout=10)
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
+        logger.error(
+            f"Could not tell whether article {doc_id} is stored: "
+            f"HTTP {response.status_code}"
+        )
+        return None
+
     def store_article(self, article: dict) -> bool:
         """Stores the article in CouchDB if it doesn't already exist.
 
         Returns whether the article was new and was stored.
         """
-        hash_payload = {
-            "title": article["title"],
-            "link": article["link"],
-            "feed_url": article["feed_url"],
-        }
-        article_hash = hashlib.sha256(
-            json.dumps(hash_payload, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+        article_hash = article_id(article)
         article["_id"] = article_hash
 
         _ensure_text_fields(article)
@@ -150,11 +224,18 @@ class ArticleProcessor:
             )
 
         try:
-            response = requests.head(f"{self.couchdb_url}/{article_hash}", timeout=10)
-            if response.status_code == 200:
+            # Stored unless CouchDB says it is not: an answer that does not
+            # tell leaves the article for the next fetch.
+            if self._is_stored(article_hash) is not False:
+                return False
+            # An article stored by an earlier release is under its old id.
+            legacy = legacy_article_id(article)
+            if legacy != article_hash and self._is_stored(legacy) is not False:
                 return False
 
             response = requests.post(self.couchdb_url, json=article, timeout=10)
+            if response.status_code == 409:
+                return False  # stored meanwhile: not new
             if response.status_code not in (200, 201):
                 logger.error(
                     f"Failed to store article {article_hash}: {response.status_code} {response.text}"
