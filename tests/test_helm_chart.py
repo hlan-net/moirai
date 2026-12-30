@@ -451,6 +451,9 @@ def test_a_changed_proxy_config_replaces_the_nginx_pod() -> None:
             "checksum/nginx-config"
         ]
 
-    assert re.fullmatch(r"[0-9a-f]{64}", checksum())
-    assert checksum() == checksum()
-    assert checksum() != checksum("--set", "api.service.port=8089")
+    first, again = checksum(), checksum()
+    assert re.fullmatch(r"[0-9a-f]{64}", first)
+    # The same config gives the same checksum: an upgrade that changes
+    # nothing does not replace the pod.
+    assert again == first
+    assert checksum("--set", "api.service.port=8089") != first
