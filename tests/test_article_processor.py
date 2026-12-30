@@ -237,3 +237,21 @@ def test_a_malformed_link_does_not_stop_the_article():
     )
 
     assert article_id(article) == article_id(other)  # the feed's host stands in
+
+
+def test_an_article_stored_meanwhile_is_not_new():
+    (article,) = _articles(
+        "https://www.hs.fi/rss/tuoreimmat.xml",
+        [("Otsikko", "https://www.hs.fi/art-1.html", "hs-1")],
+    )
+
+    with (
+        patch("tasks.article_processor.requests") as mock_requests,
+        patch("tasks.article_processor.get_redis_client") as redis,
+    ):
+        mock_requests.head.return_value.status_code = 404
+        mock_requests.post.return_value.status_code = 409
+        stored = ArticleProcessor().store_article(article)
+
+    assert stored is False
+    redis.assert_not_called()
