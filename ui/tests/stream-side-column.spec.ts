@@ -377,6 +377,93 @@ test('an answer says which model gave it, and the conversation keeps that', asyn
   expect(saved.llm_endpoint).toBe('aisa')
 })
 
+test('the conversation is copied as Markdown, with its subject and what answered', async ({
+  page,
+}) => {
+  // The page's own clipboard call is kept, so the test reads what was copied.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          ;(window as unknown as { copied: string }).copied = text
+        },
+      },
+      configurable: true,
+    })
+  })
+  await mockApi(page)
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+
+  // Nothing to copy before anything is said.
+  await expect(panel(page).getByRole('button', { name: 'Copy conversation' })).toHaveCount(0)
+
+  await panel(page).getByRole('textbox', { name: 'Message' }).fill('How did it end?')
+  await panel(page).getByRole('button', { name: 'Send' }).click()
+  await expect(panel(page).getByText('It ended two–one.')).toBeVisible()
+
+  await panel(page).getByRole('button', { name: 'Copy conversation' }).click()
+  await expect(panel(page).getByRole('button', { name: 'Copied' })).toBeVisible()
+  await expect(panel(page).getByText('Copied', { exact: true })).toBeVisible()
+
+  const copied = await page.evaluate(() => (window as unknown as { copied: string }).copied)
+  expect(copied).toContain('# Derby Result')
+  expect(copied).toContain('- Subject: article')
+  expect(copied).toContain('- Source: Example Feed')
+  expect(copied).toContain('- Link: https://example.com/derby')
+  expect(copied).toContain('- Published: 2024-01-01T10:00:00.000Z')
+  expect(copied).toContain('Derby aftermath (`ev-1`)')
+  expect(copied).toContain('- Summary: Derby Result summary')
+  expect(copied).toContain('- Conversation id: `session-1`')
+  expect(copied).toContain('- Models: llama3.2:3b')
+  expect(copied).toMatch(/- Copied: \d{4}-\d\d-\d\dT/)
+  expect(copied).toMatch(/### You · \d{4}-\d\d-\d\dT[^\n]*\n\nHow did it end\?/)
+  // The answer as the model wrote it, not as the page drew it.
+  expect(copied).toContain('It ended **two–one**.')
+  // Under the answer, the rows its "i" shows.
+  expect(copied).toContain(
+    [
+      '- Model: chat-default',
+      '- Answered as: llama3.2:3b',
+      '- Provider: AISA',
+      '- Endpoint: http://aisa.example/v1',
+      '- Model catalog: cluster-chat',
+      '- Model calls: 2',
+      '- Tokens: 900 in, 40 out',
+      '- Time: 1.2 s',
+    ].join('\n')
+  )
+})
+
+test('a copied conversation about an event names the event', async ({ page }) => {
+  // No clipboard API, as on a page served over plain http: the older way is used.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    document.execCommand = () => {
+      const area = document.activeElement as HTMLTextAreaElement
+      ;(window as unknown as { copied: string }).copied = area.value
+      return true
+    }
+  })
+  await mockApi(page)
+  await page.goto('/#/stream?open=issue:ev-1')
+  await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
+
+  await panel(page).getByRole('textbox', { name: 'Message' }).fill('How did it end?')
+  await panel(page).getByRole('button', { name: 'Send' }).click()
+  await expect(panel(page).getByText('It ended two–one.')).toBeVisible()
+  await panel(page).getByRole('button', { name: 'Copy conversation' }).click()
+  await expect(panel(page).getByRole('button', { name: 'Copied' })).toBeVisible()
+
+  const copied = await page.evaluate(() => (window as unknown as { copied: string }).copied)
+  expect(copied).toContain('# Derby aftermath')
+  expect(copied).toContain('- Subject: event')
+  expect(copied).toContain('- Id: `ev-1`')
+  expect(copied).toContain('- Status: active')
+  expect(copied).toContain('- Members: 2 article(s)')
+  expect(copied).toContain('- Description: What followed the derby.')
+})
+
 test('a stored answer shows its model; one stored before that shows none', async ({ page }) => {
   await mockApi(page, {
     stored: [

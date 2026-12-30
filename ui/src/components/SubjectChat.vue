@@ -3,10 +3,11 @@
 // an article or an issue. The subject is the chat's context, so the reader
 // never names it. The conversation is stored in the chat history and found
 // again by its subject, so opening the same subject continues it.
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { authFetch } from '../utils/authFetch'
+import { answerDetails, conversationMarkdown, copyText } from '../utils/conversationExport'
 
 // What answered a message, as POST /api/chat tells it. Kept with the message,
 // so a conversation opened again still says what each answer came from.
@@ -24,6 +25,8 @@ interface AnsweredBy {
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  // When it was sent or answered; a message stored before the copy has none.
+  at?: string
   tool_calls?: unknown[]
   tool_execution_errors?: number
   timing_ms?: number
@@ -88,42 +91,36 @@ const answeredBy = (raw: unknown): AnsweredBy | undefined => {
   }
 }
 
-const PROVIDER_NAMES: Record<string, string> = {
-  ollama: 'Ollama',
-  openai: 'OpenAI',
-  gemini: 'Gemini',
-  aisa: 'AISA',
-}
-
-// The rows of an answer's details, in the order one asks: what, where, how much.
-const detailRows = (message: ChatMessage): [string, string][] => {
-  const llm = message.llm
-  if (!llm) return []
-  const rows: [string, string][] = []
-  if (llm.model) rows.push(['Model', llm.model])
-  if (llm.served_model) rows.push(['Answered as', llm.served_model])
-  if (llm.provider) rows.push(['Provider', PROVIDER_NAMES[llm.provider] || llm.provider])
-  if (llm.endpoint) rows.push(['Endpoint', llm.endpoint])
-  if (llm.catalog_entry) {
-    rows.push([
-      'Model catalog',
-      llm.catalog_entry === 'default' ? 'environment default' : llm.catalog_entry,
-    ])
-  }
-  if (llm.llm_turns) rows.push(['Model calls', String(llm.llm_turns)])
-  if (llm.prompt_tokens || llm.completion_tokens) {
-    rows.push(['Tokens', `${llm.prompt_tokens ?? 0} in, ${llm.completion_tokens ?? 0} out`])
-  }
-  if (message.timing_ms) rows.push(['Time', `${(message.timing_ms / 1000).toFixed(1)} s`])
-  return rows
-}
-
 // The answers whose details are open, by their place in the conversation.
 const openDetails = ref(new Set<number>())
 const toggleDetails = (index: number) => {
   const open = new Set(openDetails.value)
   if (!open.delete(index)) open.add(index)
   openDetails.value = open
+}
+
+// The whole conversation to the clipboard, with what it was about and what
+// answered: something to keep beside one's notes, or to paste elsewhere.
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+const COPY_LABELS = { idle: 'Copy conversation', copied: 'Copied', failed: 'Could not copy' }
+const copyLabel = computed(() => COPY_LABELS[copyState.value])
+
+const copyConversation = async () => {
+  const text = conversationMarkdown({
+    contextType: props.contextType,
+    entityId: props.entityId,
+    entityData: props.entityData,
+    messages: messages.value,
+    sessionId: sessionId.value,
+    pageUrl: window.location.href,
+    appVersion: __APP_VERSION__,
+    copiedAt: new Date(),
+  })
+  copyState.value = (await copyText(text)) ? 'copied' : 'failed'
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => (copyState.value = 'idle'), 2500)
 }
 
 const scrollToEnd = async () => {
@@ -140,6 +137,7 @@ const restore = async () => {
   const mine = ++generation
   messages.value = []
   openDetails.value = new Set()
+  copyState.value = 'idle'
   sessionId.value = null
   input.value = ''
   loading.value = false
@@ -208,7 +206,7 @@ const send = async () => {
   const context = contextPayload()
   const history = messages.value.map(({ role, content }) => ({ role, content }))
   input.value = ''
-  messages.value.push({ role: 'user', content: text })
+  messages.value.push({ role: 'user', content: text, at: new Date().toISOString() })
   loading.value = true
   void scrollToEnd()
 
@@ -230,6 +228,7 @@ const send = async () => {
       messages.value.push({
         role: 'assistant',
         content: stripInternalReminders(payload.response || ''),
+        at: new Date().toISOString(),
         tool_calls: toolCalls,
         tool_execution_errors: Number(payload.tool_execution_errors || 0),
         timing_ms: Number(payload.timing_ms || 0),
@@ -237,11 +236,19 @@ const send = async () => {
       })
     } else {
       const body = await response.text()
-      messages.value.push({ role: 'assistant', content: `Error: ${body || response.statusText}` })
+      messages.value.push({
+        role: 'assistant',
+        content: `Error: ${body || response.statusText}`,
+        at: new Date().toISOString(),
+      })
     }
   } catch (error) {
     if (mine !== generation) return
-    messages.value.push({ role: 'assistant', content: `Error: ${String(error)}` })
+    messages.value.push({
+      role: 'assistant',
+      content: `Error: ${String(error)}`,
+      at: new Date().toISOString(),
+    })
   } finally {
     if (mine === generation) {
       loading.value = false
@@ -297,7 +304,7 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
             :id="`chat-llm-${index}`"
             class="chat-llm"
           >
-            <template v-for="[label, value] in detailRows(message)" :key="label">
+            <template v-for="[label, value] in answerDetails(message)" :key="label">
               <dt>{{ label }}</dt>
               <dd>{{ value }}</dd>
             </template>
@@ -312,6 +319,30 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
           </div>
         </div>
         <p v-if="loading" class="chat-hint">Thinking…</p>
+        <p v-else-if="messages.length > 0" class="chat-copy-row">
+          <button
+            type="button"
+            class="chat-copy"
+            :class="copyState"
+            :aria-label="copyLabel"
+            :title="copyState === 'idle' ? 'Copy the conversation with its details' : copyLabel"
+            @click="copyConversation"
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path v-if="copyState === 'copied'" d="M3 8.5l3.2 3.2L13 5" />
+              <path v-else-if="copyState === 'failed'" d="M4 4l8 8M12 4l-8 8" />
+              <template v-else>
+                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                <path
+                  d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"
+                />
+              </template>
+            </svg>
+          </button>
+          <span class="chat-copy-said" aria-live="polite">{{
+            copyState === 'idle' ? '' : copyLabel
+          }}</span>
+        </p>
       </div>
     </div>
 
@@ -475,6 +506,63 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
 .chat-llm dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* The copy of the conversation: a small icon after its last message. */
+.chat-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The focus ring needs the room at the start. */
+  margin: 0 0 8px 2px;
+}
+
+.chat-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  /* Smaller than the page's buttons on purpose; see ::after for the finger. */
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  box-shadow: none;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  position: relative;
+}
+
+.chat-copy svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Room for a finger around the icon. */
+.chat-copy::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.chat-copy:hover,
+.chat-copy:focus-visible,
+.chat-copy.copied,
+.chat-copy.failed {
+  opacity: 1;
+  background: var(--border-color);
+}
+
+.chat-copy-said {
+  font-size: 0.75rem;
+  opacity: 0.7;
 }
 
 .chat-form {

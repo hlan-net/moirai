@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Chat: a conversation can be copied, with what it was about
+A conversation of the side column could only be taken elsewhere by selecting the page's text, which loses what it was about and what answered.
+
+- After the last message there is a small copy icon ("Copy conversation"): the whole conversation goes to the clipboard as Markdown. Before the messages it says what the subject is (an article's source, time, link and its Events and Trends; an Issue's id, kind, status and members), when the conversation began and was copied, its id in the chat history, the page's address and the UI's version. Each answer is followed by the rows its "i" shows (model, provider, endpoint, catalog entry, model calls, tokens, time; `answerDetails()` in `ui/src/utils/conversationExport.ts` gives both) and the tools it called.
+- A message is stored with the time it was sent or answered (`at`), so the copy can say when. Messages stored before this have no time.
+- UI only: nothing is added to the API.
+
 ### About: the copied details name the deployment
 "Copy details" on the About tab of Settings copied the versions without saying where they were read. The copied text now has the address of the deployment (the origin of the page, such as `https://moirai.example.org`) on its second line. The page itself shows what it did.
 
