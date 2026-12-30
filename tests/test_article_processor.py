@@ -192,3 +192,17 @@ def test_a_new_article_is_stored_under_the_id_of_its_feed_entry():
 
     assert stored is True
     assert mock_requests.post.call_args.kwargs["json"]["_id"] == article_id(article)
+
+
+def test_two_sites_under_one_suffix_are_two_sites():
+    (a,) = _articles("https://a.ne.jp/feed", [("One", "https://a.ne.jp/1", "1")])
+    (b,) = _articles("https://b.ne.jp/feed", [("Two", "https://b.ne.jp/1", "1")])
+
+    assert article_id(a) != article_id(b)
+
+
+def test_www_does_not_make_another_site():
+    (a,) = _articles("https://x.example/f", [("One", "https://www.x.example/1", "1")])
+    (b,) = _articles("https://x.example/g", [("One", "https://x.example/1", "1")])
+
+    assert article_id(a) == article_id(b)

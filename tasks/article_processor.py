@@ -4,13 +4,13 @@ import json
 import requests
 import logging
 from typing import Any, Optional
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from langdetect import detect, DetectorFactory
 from langdetect.lang_detect_exception import LangDetectException
 from api.db_config import get_article_expiration_days, get_couchdb_uri
 from api.db_constants import ARTICLE_SEARCH_BACKFILL_FIELDS
 from api.extensions import get_redis_client
-from tasks.event_groups import publisher
 from tasks.sections import STREAM_CACHE_KEYS, resolve_section
 
 # Ensure consistent results for language detection
@@ -57,25 +57,34 @@ def legacy_article_id(article: dict) -> str:
     )
 
 
+def _site(article: dict) -> str:
+    """The host an article is on, without ``www.``; its feed's when it has no link.
+
+    The whole host, not the registrable domain: telling that apart needs the
+    Public Suffix List, and a wrong guess would give two sites one name. Too
+    narrow a name only stores an article twice; too wide a one loses one.
+    """
+    for url in (article.get("link"), article.get("feed_url")):
+        host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
+        if host:
+            return host[4:] if host.startswith("www.") else host
+    return ""
+
+
 def article_id(article: dict) -> str:
     """The id of an article's document: what makes two feed entries one article.
 
-    The feed's own id for the entry, within its publisher. A publisher keeps
-    the id when it edits the headline and gives it in each of its feeds that
+    The feed's own id for the entry, within its site. A publisher keeps the
+    id when it edits the headline and gives it in each of its feeds that
     carry the article, so neither makes a second article; entries that share
     a link but are separate (a live report's updates, releases that all link
-    to a front page) have ids of their own and stay apart. The publisher is
-    part of it because an id need only be unique within one site. An entry
+    to a front page) have ids of their own and stay apart. The site is part
+    of it because an id need only be unique within one site. An entry
     without an id is told apart as before (``legacy_article_id``).
     """
     guid = article.get("guid")
     if isinstance(guid, str) and guid:
-        return _sha256(
-            {
-                "guid": guid,
-                "publisher": publisher(article.get("link"), article.get("feed_url")),
-            }
-        )
+        return _sha256({"guid": guid, "site": _site(article)})
     return legacy_article_id(article)
 
 
