@@ -210,6 +210,8 @@ def test_the_view_counts_the_publishers_of_an_automatic_event(issues) -> None:
                 {"id": "1", "publisher": "example.com"},
                 {"id": "2", "publisher": "news.example"},
                 {"id": "3", "publisher": "news.example"},
+                # Another publisher's text again is not a source (copy_of).
+                {"id": "6", "publisher": "copy.example", "copy_of": "1"},
                 {"id": "4"},
                 {"id": "5", "publisher": ""},
                 None,

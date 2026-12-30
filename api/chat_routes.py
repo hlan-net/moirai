@@ -27,7 +27,7 @@ from .db import (
 from .auth import jwt_required
 from .validation import request_json_object
 from .extensions import CHAT_RATE_LIMIT, limiter
-from .db_constants import EVENT_GROUP_ORIGIN
+from .db_constants import EVENT_GROUP_ORIGIN, event_source_count
 from .issue_fields import article_member
 from .llm.catalog import resolve_llm_config
 from .llm.aisa import aisa_default_model, aisa_status, is_aisa_configured
@@ -604,14 +604,8 @@ def _event_articles(context):
     return {
         "articles": articles,
         "total": len(members),
-        # As the members view counts: non-empty strings only.
-        "sources": len(
-            {
-                m["publisher"]
-                for m in members
-                if isinstance(m.get("publisher"), str) and m["publisher"]
-            }
-        ),
+        # As the members view counts: no empty publisher, no copy.
+        "sources": event_source_count(members),
     }
 
 

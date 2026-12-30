@@ -460,6 +460,14 @@ def test_two_publishers_in_one_language_are_not_yet_history(history_entries) -> 
     assert history_entries == []
 
 
+def test_a_copy_of_another_publishers_text_is_no_publisher_for_the_history() -> None:
+    issue = _local(("yle.fi", "hs.fi", "aamulehti.fi"))
+    issue["event"]["articles"][2]["copy_of"] = "a2"
+
+    assert not history.belongs(issue)
+    assert history.belongs(_local(("yle.fi", "hs.fi", "aamulehti.fi")))
+
+
 def test_an_event_in_two_languages_or_by_three_publishers_belongs() -> None:
     assert history.belongs(_event())  # two languages, one publisher
     assert history.belongs(_local(("yle.fi", "hs.fi", "is.fi")))

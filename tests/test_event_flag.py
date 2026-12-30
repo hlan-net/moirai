@@ -20,7 +20,7 @@ import pytest  # noqa: E402
 import requests  # noqa: E402
 from flask import g  # noqa: E402
 
-from api import chat_routes  # noqa: E402
+from api import chat_routes, enrichment  # noqa: E402
 from api.rss_ops import MOIRAI_RSS_NS, generate_rss_item_xml  # noqa: E402
 from main import app  # noqa: E402
 
@@ -339,3 +339,17 @@ def test_a_damaged_publisher_is_skipped_as_the_view_skips_it() -> None:
     assert event["sources"] == 1
     assert event["total"] == 4
     assert [a["publisher"] for a in event["articles"]] == ["a.example", "", "", ""]
+
+
+def test_a_copy_of_another_publishers_text_is_not_a_source() -> None:
+    members = [
+        _member(1, "hs.fi", 1),
+        {**_member(2, "aamulehti.fi", 2), "copy_of": "1"},
+        _member(3, "yle.fi", 3),
+    ]
+
+    event, *_ = _read(_event_issue(members))
+
+    assert event["sources"] == 2
+    assert event["total"] == 3
+    assert enrichment.source_count(_event_issue(members)) == 2
