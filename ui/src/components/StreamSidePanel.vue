@@ -23,7 +23,10 @@ interface Issue {
   members?: { type?: string; id?: string }[]
   // An Event of the event grouping (#378) and its articles' publishers.
   origin?: string
-  event?: { articles?: ({ publisher?: unknown } | null)[]; languages?: unknown }
+  event?: {
+    articles?: ({ publisher?: unknown; copy_of?: unknown } | null)[]
+    languages?: unknown
+  }
   // With ?expand=issues: the issues this one holds, e.g. the events of a trend.
   nested_issues?: NestedIssue[]
   // The issues that hold this one: the trends of an event (#393).
@@ -104,9 +107,11 @@ const heading = computed(() => {
 // grouping is wrong about one time in seven, and the mark is what tells.
 const automatic = computed(() => issue.value?.origin === EVENT_GROUP_ORIGIN)
 const automaticText = computed(() => {
-  // As the members view counts: non-empty strings only.
+  // As the members view counts: non-empty strings only, and not an article
+  // that repeats another publisher's text (`copy_of`).
   const publishers = new Set(
     (issue.value?.event?.articles || [])
+      .filter((article) => typeof article?.copy_of !== 'string')
       .map((article) => article?.publisher)
       .filter((publisher): publisher is string => typeof publisher === 'string' && !!publisher)
   )
