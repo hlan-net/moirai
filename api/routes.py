@@ -1179,15 +1179,17 @@ def _share_refusal(state: str, issue: dict | None, handle: str):
     return None
 
 
-def _claim_refusal(claim: ShareClaim, handle: str):
+def _claim_refusal(claim: ShareClaim, handle: str, reviewed: bool):
     """The answer to a share that could not claim its Issue (#506), or None
-    when it did."""
+    when it did. A reader with a text (``reviewed``) is told what to check
+    before posting; a share that posts unseen, that a person is needed."""
     if claim.state == SHARE_CLAIMED:
         return None
     if claim.state == SHARE_MISSING:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
     if claim.state == SHARE_UNFINISHED:
-        error = {"error": SHARE_UNFINISHED_MESSAGE, "reason": SHARE_UNFINISHED}
+        message = SHARE_UNFINISHED_WARNING if reviewed else SHARE_UNFINISHED_MESSAGE
+        error = {"error": message, "reason": SHARE_UNFINISHED}
         return jsonify(error), 409
     refusal = _share_refusal(claim.state, claim.issue, handle)
     return refusal or (jsonify({"error": SHARE_CLAIM_FAILED_MESSAGE}), 503)
@@ -1252,8 +1254,8 @@ def share_issue(issue_id: str):
 
     One share of an Issue at a time (#506): the Issue is claimed before the
     model is asked, and a second share that overlaps is refused with 409. A
-    share that did not finish may have posted, so only a reviewed ``text``
-    shares the Issue after it; without ``text`` the answer is 409.
+    share that did not finish may have posted, so the answer after it is 409
+    until a reader who was told so sends ``text`` with ``after_unfinished``.
 
     An Issue that was shared is posted again only with a reviewed ``text``
     and ``repost_of``, the URI of its latest post (#494).
@@ -1263,9 +1265,10 @@ def share_issue(issue_id: str):
         return error
 
     claim = claim_issue_share(
-        issue, reviewed=validated.text is not None, repost_of=validated.repost_of
+        issue, take_over=validated.after_unfinished, repost_of=validated.repost_of
     )
-    refusal = _claim_refusal(claim, credentials[0])
+    reviewed = validated.text is not None
+    refusal = _claim_refusal(claim, credentials[0], reviewed)
     if refusal:
         return refusal
 
@@ -1279,7 +1282,7 @@ def share_issue(issue_id: str):
 
     # The model may have been slow: post only while the claim is ours.
     claim = renew_issue_share(claim)
-    refusal = _claim_refusal(claim, credentials[0])
+    refusal = _claim_refusal(claim, credentials[0], reviewed)
     if refusal:
         return refusal
 

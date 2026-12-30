@@ -122,7 +122,7 @@ def publish_to_bluesky(issue_id: str) -> dict:
     # One share at a time (#506): the Issue is claimed before the model is
     # asked. This path posts unseen, so it never takes over a share that
     # did not finish: its post may be out.
-    claim = claim_issue_share(issue, reviewed=False)
+    claim = claim_issue_share(issue, take_over=False)
     if claim.state != SHARE_CLAIMED:
         return _claim_refusal(claim, issue_id, bluesky_handle)
 

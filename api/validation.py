@@ -450,14 +450,18 @@ class ShareIssueRequest(ShareIssuePreviewRequest):
     Without it the server writes the post and sends it unseen, as before
     (owner's decision of 2026-12-11). A text that is given but empty is
     refused, not taken for a missing one. Another post about an issue that
-    was shared (``repost_of``, #494) needs a reviewed text.
+    was shared (``repost_of``, #494) needs a reviewed text, and so does a
+    share after one that did not finish (``after_unfinished``, #506): the
+    reader has been told that its post may be out.
     """
 
     text: Optional[str] = Field(None, min_length=1, max_length=300)
+    after_unfinished: bool = False
 
     @model_validator(mode="after")
-    def repost_is_reviewed(self) -> "ShareIssueRequest":
-        if self.repost_of is not None and self.text is None:
+    def repeat_is_reviewed(self) -> "ShareIssueRequest":
+        repeat = self.repost_of is not None or self.after_unfinished
+        if repeat and self.text is None:
             raise ValueError("Posting again needs the text to post")
         return self
 

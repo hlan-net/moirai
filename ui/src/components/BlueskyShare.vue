@@ -33,6 +33,10 @@ const alreadyShared = ref(false)
 // request that is sent twice still posts once.
 const earlierUri = ref('')
 const repostOf = ref('')
+// The reader has been told that an earlier share did not finish and its post
+// may be out (#506): by the preview, or by the refusal of a text from the
+// conversation, which had no preview. The server posts only after that.
+const toldUnfinished = ref(false)
 
 // Counted as the server counts: in characters, not UTF-16 units, of the text
 // without the blanks around it. An article's link is not in the count: it
@@ -62,6 +66,7 @@ watch(subjectKey, () => {
   alreadyShared.value = false
   earlierUri.value = ''
   repostOf.value = ''
+  toldUnfinished.value = false
 })
 
 // A text from the conversation goes into the field as it is: no proposal is
@@ -78,6 +83,8 @@ watch(
     text.value = brought
     error.value = ''
     notice.value = 'From the conversation. Nothing is posted until you press Post.'
+    // This text replaces the warning of a preview: it is said again.
+    toldUnfinished.value = false
     state.value = 'editing'
     await nextTick()
     field.value?.scrollIntoView({ block: 'center' })
@@ -94,7 +101,7 @@ const errorOf = async (response: Response, fallback: string) => {
   }
 }
 
-const post = async (path: string, extra: Record<string, string> = {}) =>
+const post = async (path: string, extra: Record<string, string | boolean> = {}) =>
   authFetch(`${props.route}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -122,6 +129,7 @@ const showEarlierPost = async (
   }
   if (mine !== latest) return
   if (body.reason && body.reason !== 'shared') {
+    if (body.reason === 'unfinished') toldUnfinished.value = true
     error.value = body.error || 'This is being shared right now.'
     state.value = back
     return
@@ -156,6 +164,7 @@ const propose = async () => {
     }
     const body = await response.json()
     if (mine !== latest) return
+    toldUnfinished.value = Boolean(body.unfinished)
     const kept = repostOf.value ? text.value.trim() : ''
     text.value = kept || body.text || ''
     maxChars.value = body.max_chars || 300
@@ -186,7 +195,10 @@ const send = async () => {
   state.value = 'sending'
   error.value = ''
   try {
-    const response = await post('', { text: text.value })
+    const response = await post('', {
+      text: text.value,
+      ...(toldUnfinished.value ? { after_unfinished: true } : {}),
+    })
     if (mine !== latest) return
     if (response.status === 409) return showEarlierPost(response, mine, 'editing')
     if (!response.ok) {
@@ -221,6 +233,7 @@ const cancel = () => {
   error.value = ''
   notice.value = ''
   repostOf.value = ''
+  toldUnfinished.value = false
 }
 </script>
 

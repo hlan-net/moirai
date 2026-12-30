@@ -152,10 +152,10 @@ def world(monkeypatch, store):
         yield store
 
 
-def _share(text: str | None = None, repost_of: str | None = None):
+def _share(text: str | None = None, repost_of: str | None = None, **extra):
     from main import app
 
-    body = {"platform": "bluesky"}
+    body = {"platform": "bluesky", **extra}
     if repost_of is not None:
         body["repost_of"] = repost_of
     if text is not None:
@@ -252,7 +252,7 @@ def test_the_claim_outlasts_the_longest_request(monkeypatch, limit, minutes) -> 
 def test_a_claim_marks_the_issue_and_keeps_its_other_posts(store) -> None:
     store.doc["social_posts"] = {"mastodon": "m"}
 
-    claim = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    claim = claim_issue_share(store.fetch("issues", "i1"), take_over=False)
 
     assert claim.state == "claimed"
     assert store.posts["mastodon"] == "m"
@@ -262,9 +262,9 @@ def test_a_claim_marks_the_issue_and_keeps_its_other_posts(store) -> None:
 
 def test_a_second_claim_finds_the_first(store) -> None:
     read = store.fetch("issues", "i1")
-    first = claim_issue_share(dict(read), reviewed=True)
+    first = claim_issue_share(dict(read), take_over=True)
     # Read before the first claim was written: the stale _rev is refused.
-    second = claim_issue_share(dict(read), reviewed=True)
+    second = claim_issue_share(dict(read), take_over=True)
 
     assert (first.state, second.state) == ("claimed", "in_progress")
 
@@ -273,14 +273,14 @@ def test_a_write_by_something_else_does_not_refuse_the_claim(store) -> None:
     read = store.fetch("issues", "i1")
     store.touch()
 
-    assert claim_issue_share(read, reviewed=False).state == "claimed"
+    assert claim_issue_share(read, take_over=False).state == "claimed"
 
 
 def test_a_claim_on_an_issue_shared_meanwhile_names_its_post(store) -> None:
     read = store.fetch("issues", "i1")
     store.update_safe("issues", "i1", {"social_posts": {"bluesky": EARLIER}})
 
-    claim = claim_issue_share(read, reviewed=True)
+    claim = claim_issue_share(read, take_over=True)
 
     assert claim.state == "shared"
     assert claim.issue["social_posts"]["bluesky"] == EARLIER
@@ -301,12 +301,12 @@ def test_an_issue_deleted_meanwhile_is_missing(store) -> None:
     assert current
 
 
-def test_an_unfinished_share_is_taken_over_only_with_a_reviewed_text(store) -> None:
-    claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+def test_an_unfinished_share_is_taken_over_only_on_purpose(store) -> None:
+    claim_issue_share(store.fetch("issues", "i1"), take_over=False)
     store.age_claim(SHARE_CLAIM_MINUTES + 1)
 
-    unseen = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
-    reviewed = claim_issue_share(store.fetch("issues", "i1"), reviewed=True)
+    unseen = claim_issue_share(store.fetch("issues", "i1"), take_over=False)
+    reviewed = claim_issue_share(store.fetch("issues", "i1"), take_over=True)
 
     assert (unseen.state, reviewed.state) == ("unfinished", "claimed")
     assert issue_share_state(store.doc) == "in_progress"
@@ -314,7 +314,7 @@ def test_an_unfinished_share_is_taken_over_only_with_a_reviewed_text(store) -> N
 
 def test_a_released_claim_frees_the_issue_and_keeps_later_writes(store) -> None:
     store.doc["social_posts"] = {"mastodon": "m"}
-    claim = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    claim = claim_issue_share(store.fetch("issues", "i1"), take_over=False)
     store.update_safe("issues", "i1", {"title": "Storm at sea"})
 
     release_issue_share(claim)
@@ -390,7 +390,7 @@ def test_a_share_after_the_other_ended_names_its_post(world) -> None:
 
 
 def test_the_preview_is_refused_while_a_share_is_under_way(world) -> None:
-    claim_issue_share(world.fetch("issues", "i1"), reviewed=True)
+    claim_issue_share(world.fetch("issues", "i1"), take_over=True)
 
     res = _preview()
 
@@ -445,7 +445,7 @@ def test_a_slow_share_that_nobody_took_over_posts(world) -> None:
 
 
 def test_a_late_share_leaves_the_claim_of_another(store) -> None:
-    late = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    late = claim_issue_share(store.fetch("issues", "i1"), take_over=False)
     _taken_over(store)
     held = store.posts[SHARE_PENDING]
 
@@ -456,9 +456,9 @@ def test_a_late_share_leaves_the_claim_of_another(store) -> None:
 
 
 def test_a_late_share_does_not_overwrite_the_post_of_another(store) -> None:
-    late = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    late = claim_issue_share(store.fetch("issues", "i1"), take_over=False)
     store.age_claim(SHARE_CLAIM_MINUTES + 1)
-    other = claim_issue_share(store.fetch("issues", "i1"), reviewed=True)
+    other = claim_issue_share(store.fetch("issues", "i1"), take_over=True)
     assert record_issue_share(other, EARLIER) is True
 
     assert record_issue_share(late, URI) is False
@@ -467,7 +467,7 @@ def test_a_late_share_does_not_overwrite_the_post_of_another(store) -> None:
 
 
 def test_the_record_keeps_what_was_written_during_the_share(store) -> None:
-    claim = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    claim = claim_issue_share(store.fetch("issues", "i1"), take_over=False)
     store.update_safe("issues", "i1", {"title": "Storm at sea"})
 
     assert record_issue_share(claim, URI) is True
@@ -565,7 +565,15 @@ def test_a_reader_is_warned_and_may_share_an_unfinished_issue(world) -> None:
     assert preview.get_json()["unfinished"] is True
     assert "may have been published" in preview.get_json()["warning"]
 
-    shared = _share(REVIEWED)
+    # A text alone does not say that its reader was told (one brought from
+    # the conversation has had no preview).
+    untold = _share(REVIEWED)
+    assert (untold.status_code, untold.get_json()["reason"]) == (409, "unfinished")
+    assert "Check the account before you post" in untold.get_json()["error"]
+    assert _share(after_unfinished=True).status_code == 400
+    world.post.assert_not_called()
+
+    shared = _share(REVIEWED, after_unfinished=True)
     assert shared.status_code == 200
     world.post.assert_called_once()
     assert world.posts == {"bluesky": URI}

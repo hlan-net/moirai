@@ -58,6 +58,8 @@ interface Options {
   shareBusy?: boolean
   // The share route refuses unless the request names the earlier post (#494).
   shareShared?: boolean
+  // The share route refuses until the reader has been told (#506).
+  shareUnfinished?: boolean
   // What the share route answers; a refusal keeps the text.
   shareStatus?: number
   // Said by a share that went out but could not be recorded on the Issue.
@@ -141,6 +143,9 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
           status: 409,
           json: { error: 'Shared', reason: 'shared', uri: 'at://x', url: POST_URL },
         })
+      }
+      if (options.shareUnfinished && !request.postDataJSON().after_unfinished) {
+        return route.fulfill({ status: 409, json: { error: UNFINISHED, reason: 'unfinished' } })
       }
       if (options.shareBusy) {
         return route.fulfill({ status: 409, json: { error: BUSY, reason: 'in_progress' } })
@@ -374,14 +379,39 @@ test('a share that another one overtook keeps the text and says why', async ({ p
 })
 
 test('a share that did not finish is said before the reader posts', async ({ page }) => {
-  await mockApi(page, { preview: 'unfinished' })
+  const calls = await mockApi(page, { preview: 'unfinished' })
   await open(page)
 
   await shareButton(page).click()
 
   await expect(textbox(page)).toHaveValue(PROPOSED)
   await expect(panel(page).getByText(UNFINISHED)).toBeVisible()
-  await expect(postButton(page)).toBeEnabled()
+
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('status')).toHaveText(/^\s*Shared/)
+  expect(calls.share.map((call) => call.body)).toEqual([
+    { platform: 'bluesky', text: PROPOSED, after_unfinished: true },
+  ])
+})
+
+test('a reader who was not told of an unfinished share is told before it posts', async ({
+  page,
+}) => {
+  // As with a text from the conversation: there was no warning before Post.
+  const calls = await mockApi(page, { shareUnfinished: true })
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill('Mine')
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('alert')).toHaveText(UNFINISHED)
+  await expect(textbox(page)).toHaveValue('Mine')
+
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('status')).toHaveText(/^\s*Shared/)
+  expect(calls.share.map((call) => call.body.after_unfinished)).toEqual([undefined, true])
 })
 
 test('an error keeps the text for another try', async ({ page }) => {

@@ -81,7 +81,7 @@ How a claim ends:
 
 A share can still be slower than that, since a call of the MCP tool has no limit. So a share **renews its claim right before it posts** (`renew_issue_share()`), and does not post when another share has taken the Issue over. Releasing the claim and recording the post check the same thing by the id, so a late share never removes the claim of another or overwrites its post.
 
-**An unfinished share** may have posted, so nothing shares that Issue unseen any more: `publish_to_bluesky` and the share route without `text` are refused (`reason: "unfinished"`) and say to check the account. A person can still share it, so that a crashed share does not keep the Issue forever: the preview answers with `unfinished: true` and a `warning` that the post may be out, the side column shows it above the text, and a share with a reviewed `text` takes the claim over and posts.
+**An unfinished share** may have posted, so nothing shares that Issue unseen any more: `publish_to_bluesky` and the share route without `text` are refused (`reason: "unfinished"`) and say to check the account. A person can still share it, so that a crashed share does not keep the Issue forever: the preview answers with `unfinished: true` and a `warning` that the post may be out, the side column shows it above the text, and a share with a reviewed `text` and `after_unfinished: true` takes the claim over and posts. A `text` alone is refused with 409 and the same warning: a text from the conversation goes to the field without a preview, so its reader is told when they press **Post**, and the next press posts.
 
 When the claim itself cannot be written (CouchDB is down), nothing is posted: the route answers 503.
 

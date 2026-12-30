@@ -359,7 +359,7 @@ def _with_share_claim(issue: dict, claim_id: Optional[str] = None) -> dict:
 
 
 def claim_issue_share(
-    issue: dict, reviewed: bool, repost_of: Optional[str] = None
+    issue: dict, take_over: bool, repost_of: Optional[str] = None
 ) -> ShareClaim:
     """Claim an Issue for one share, before the model is asked (#506).
 
@@ -371,11 +371,11 @@ def claim_issue_share(
     it again and sees the claim.
 
     An unfinished share (see ``issue_share_state()``) is taken over only
-    when ``reviewed``: a person saw the warning and the text. A share that
-    posts unseen is refused, since the post may be out already. An Issue
+    with ``take_over``: a person saw the warning and the text. Any other
+    share is refused, since the post may be out already. An Issue
     that was shared is claimed only with ``repost_of``, its latest post.
     """
-    may_claim = (SHARE_FREE, SHARE_UNFINISHED) if reviewed else (SHARE_FREE,)
+    may_claim = (SHARE_FREE, SHARE_UNFINISHED) if take_over else (SHARE_FREE,)
     for _ in range(3):
         state = issue_share_state(issue, repost_of=repost_of)
         if state not in may_claim:
