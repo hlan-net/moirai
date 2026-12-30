@@ -1,12 +1,14 @@
 <script setup lang="ts">
 // The Stream page's side column (#376): one subject at a time, picked up from
 // the flow. An article shows its summary; an issue (an event or a trend) its
-// description and articles. Below either is the conversation about it.
+// description and articles, a trend its events in time (#393). Below either
+// is the conversation about it.
 import { computed, onMounted, ref, watch } from 'vue'
 import BlueskyShare from './BlueskyShare.vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
 import { EVENT_GROUP_ORIGIN, automaticNote, type Article, type IssueRef } from '../utils/article'
+import { TREND_LINK_ORIGIN, timelineOf, spanText, type NestedIssue } from '../utils/trendTimeline'
 import { loadAuthConfig } from '../utils/authConfig'
 import { isValidUrl } from '../utils/formatters'
 import { useAuthStore } from '../stores/auth'
@@ -23,7 +25,9 @@ interface Issue {
   origin?: string
   event?: { articles?: ({ publisher?: unknown } | null)[]; languages?: unknown }
   // With ?expand=issues: the issues this one holds, e.g. the events of a trend.
-  nested_issues?: { id: string; title?: string; kind?: string; article_links: string[] }[]
+  nested_issues?: NestedIssue[]
+  // The issues that hold this one: the trends of an event (#393).
+  parent_issues?: { id: string; title?: string; kind?: string }[]
 }
 
 const props = defineProps<{
@@ -122,6 +126,19 @@ const kindLabel = computed(() => {
 })
 
 const nestedIssues = computed(() => issue.value?.nested_issues || [])
+const parentIssues = computed(() => issue.value?.parent_issues || [])
+
+// A trend's events in time, newest first as the stream is; empty when none
+// of them says when it was reported, and they are then only named.
+const timeline = computed(() => timelineOf(nestedIssues.value))
+const linked = computed(() => issue.value?.origin === TREND_LINK_ORIGIN)
+const linkedText = computed(() => {
+  const count = nestedIssues.value.length
+  const parts = [`${count} event${count === 1 ? '' : 's'}`]
+  const span = spanText(nestedIssues.value)
+  if (span) parts.push(span)
+  return `${parts.join(' · ')} · linked automatically. The linking can be wrong.`
+})
 
 // The issue's own articles and those of the issues it holds: a trend's
 // articles are mostly those of its events. Members are written by tool
@@ -248,13 +265,51 @@ onMounted(() => {
           </p>
           <p v-if="issue.description" class="side-text">{{ issue.description }}</p>
           <p v-else class="side-text muted">No description yet.</p>
+          <p v-if="linked" class="side-meta" data-testid="automatic-trend">
+            {{ linkedText }}
+          </p>
           <!-- Text only: an Issue has no address a reader outside can open. -->
           <BlueskyShare
             v-if="canShare"
             :route="`/api/issues/${encodeURIComponent(issue._id)}/share`"
             :account="blueskyHandle"
           />
-          <div v-if="nestedIssues.length" class="side-refs">
+          <div v-if="parentIssues.length" class="side-refs" data-testid="parent-issues">
+            <span class="side-label">In</span>
+            <button
+              v-for="parent in parentIssues"
+              :key="parent.id"
+              type="button"
+              class="ref-btn"
+              :class="parent.kind"
+              :title="`Open ${parent.title || 'this issue'}`"
+              @click="emit('open', { type: 'issue', id: parent.id })"
+            >
+              {{ parent.title || 'Untitled' }}
+            </button>
+          </div>
+          <div v-if="timeline.length" class="side-timeline" data-testid="trend-timeline">
+            <span class="side-label">Timeline</span>
+            <ol>
+              <li v-for="entry in timeline" :key="entry.id" :class="{ gone: entry.gone }">
+                <time class="timeline-when" :datetime="entry.datetime">{{ entry.when }}</time>
+                <div class="timeline-what">
+                  <button
+                    v-if="!entry.gone"
+                    type="button"
+                    class="timeline-open"
+                    :title="`Open ${entry.title}`"
+                    @click="emit('open', { type: 'issue', id: entry.id })"
+                  >
+                    {{ entry.title }}
+                  </button>
+                  <span v-else class="timeline-title">{{ entry.title }}</span>
+                  <span v-if="entry.note" class="timeline-note">{{ entry.note }}</span>
+                </div>
+              </li>
+            </ol>
+          </div>
+          <div v-else-if="nestedIssues.length" class="side-refs">
             <span class="side-label">Holds</span>
             <button
               v-for="child in nestedIssues"
@@ -424,6 +479,92 @@ button.ref-btn {
 button.ref-btn:hover {
   background: var(--button-bg);
   border-color: var(--primary-color);
+}
+
+.side-timeline {
+  margin-bottom: 10px;
+}
+
+.side-timeline ol {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A line down the dates' side, a mark on it for each event. */
+.side-timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 4.2em minmax(0, 1fr);
+  gap: 0 14px;
+  padding: 6px 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
+.side-timeline li::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(4.2em + 7px);
+  border-inline-start: 1px solid var(--border-color);
+}
+
+.side-timeline li::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 0.75em;
+  inset-inline-start: calc(4.2em + 4px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--primary-color);
+}
+
+.side-timeline li.gone::after {
+  background: var(--border-color);
+}
+
+.timeline-when {
+  text-align: end;
+  white-space: nowrap;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-what {
+  min-width: 0;
+  padding-inline-start: 6px;
+  overflow-wrap: anywhere;
+}
+
+/* A line of the list, not a button of the page: no height of its own. */
+.timeline-open {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-color);
+  font: inherit;
+  text-align: start;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.timeline-open:hover {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+.timeline-note {
+  display: block;
+  font-size: 0.75rem;
+  opacity: 0.7;
+}
+
+.gone .timeline-title {
+  opacity: 0.7;
 }
 
 .side-articles ul {

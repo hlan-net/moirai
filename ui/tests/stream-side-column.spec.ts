@@ -142,6 +142,70 @@ const ISSUES: Record<string, object> = {
       },
     ],
   },
+  // A Trend of the trend linking (#393): its events say when they were
+  // reported, one has lost its articles and one no longer exists.
+  'tr-auto': {
+    _id: 'tr-auto',
+    title: 'Storms of the autumn',
+    description: '',
+    kind: 'trend',
+    status: 'active',
+    origin: 'trend_link',
+    members: [
+      { type: 'issue', id: 'ev-first' },
+      { type: 'issue', id: 'ev-auto' },
+      { type: 'issue', id: 'ev-middle' },
+    ],
+    nested_issues: [
+      {
+        id: 'ev-first',
+        title: 'First storm of the season',
+        kind: 'event',
+        article_links: [],
+        first_published: '2026-10-03T08:00:00+00:00',
+        last_published: '2026-10-04T09:00:00+00:00',
+        gone: true,
+      },
+      {
+        id: 'ev-auto',
+        title: 'Storm hits the coast',
+        kind: 'event',
+        article_links: ['https://example.com/storm', 'https://news.example/storm'],
+        first_published: '2026-12-01T08:00:00+00:00',
+        last_published: '2026-12-02T09:00:00+00:00',
+        sources: 3,
+        languages: 2,
+        archived: false,
+      },
+      {
+        id: 'ev-middle',
+        title: 'Ferries cancelled',
+        kind: 'event',
+        article_links: [],
+        first_published: '2026-11-10T08:00:00+00:00',
+        last_published: '2026-11-10T19:00:00+00:00',
+        sources: 2,
+        languages: 1,
+        archived: true,
+      },
+    ],
+    parent_issues: [],
+  },
+  // An Event that two Trends hold.
+  'ev-in-trends': {
+    _id: 'ev-in-trends',
+    title: 'Ferries cancelled',
+    description: '',
+    kind: 'event',
+    status: 'active',
+    origin: 'event_group',
+    members: [{ type: 'article', id: 'https://example.com/ferries' }],
+    nested_issues: [],
+    parent_issues: [
+      { id: 'tr-auto', title: 'Storms of the autumn', kind: 'trend', origin: 'trend_link' },
+      { id: 'tr-1', title: 'League finances', kind: 'trend', origin: null },
+    ],
+  },
 }
 
 interface Calls {
@@ -659,4 +723,46 @@ test('an automatic event in several languages says so on the flag and in the col
     name: 'Open the event of Storm Warning, reported by 3 sources',
   })
   await expect(plain).not.toHaveClass(/dot-ring/)
+})
+
+test('an automatic trend lists its events in time, newest first', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/#/stream?open=issue:tr-auto')
+
+  await expect(panel(page).getByRole('heading', { name: 'Storms of the autumn' })).toBeVisible()
+  await expect(panel(page).getByTestId('automatic-trend')).toContainText('3 events')
+  await expect(panel(page).getByTestId('automatic-trend')).toContainText(
+    'linked automatically. The linking can be wrong.'
+  )
+
+  const entries = panel(page).getByTestId('trend-timeline').getByRole('listitem')
+  await expect(entries).toHaveCount(3)
+  await expect(entries.nth(0)).toContainText('Storm hits the coast')
+  await expect(entries.nth(0)).toContainText('3 sources · 2 languages')
+  await expect(entries.nth(1)).toContainText('Ferries cancelled')
+  await expect(entries.nth(1)).toContainText('2 sources · articles expired')
+  await expect(entries.nth(2)).toContainText('First storm of the season')
+  await expect(entries.nth(2)).toContainText('No longer kept')
+  await expect(entries.nth(0).locator('time')).toHaveAttribute(
+    'datetime',
+    '2026-12-01T08:00:00.000Z'
+  )
+
+  // An event that no longer exists is named, not opened.
+  await expect(entries.nth(2).getByRole('button')).toHaveCount(0)
+  // The others open in the same column.
+  await entries.nth(0).getByRole('button', { name: 'Storm hits the coast' }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Storm hits the coast' })).toBeVisible()
+  await expect(page).toHaveURL(/open=issue:ev-auto/)
+})
+
+test('an event names the trends that hold it, and opens them', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/#/stream?open=issue:ev-in-trends')
+
+  const parents = panel(page).getByTestId('parent-issues')
+  await expect(parents.getByRole('button')).toHaveCount(2)
+  await parents.getByRole('button', { name: 'Storms of the autumn' }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Storms of the autumn' })).toBeVisible()
+  await expect(panel(page).getByTestId('trend-timeline')).toBeVisible()
 })
