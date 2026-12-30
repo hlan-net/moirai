@@ -9,19 +9,52 @@ export interface AnswerPart {
   text: string
 }
 
-const FENCE = /^```[ \t]*(text|txt|plain|plaintext)?[ \t]*\r?\n([\s\S]*?)\r?\n?```[ \t]*$/gim
+// A fence line: three backticks and, when it opens a block, its language.
+const DRAFT_LANGUAGES = new Set(['', 'text', 'txt', 'plain', 'plaintext'])
+const fenceOf = (line: string): string | null => {
+  const trimmed = line.trim()
+  return trimmed.startsWith('```') ? trimmed.slice(3).trim().toLowerCase() : null
+}
 
+// Read line by line, not with one expression over the whole answer: an
+// answer is a model's text, and may open many blocks it never closes.
 export const answerParts = (content: string): AnswerPart[] => {
   const parts: AnswerPart[] = []
-  const push = (kind: AnswerPart['kind'], text: string) => {
+  const push = (kind: AnswerPart['kind'], lines: string[]) => {
+    const text = lines.join('\n')
     if (text.trim()) parts.push({ kind, text: kind === 'draft' ? text.trim() : text })
   }
-  let from = 0
-  for (const match of (content || '').matchAll(FENCE)) {
-    push('text', content.slice(from, match.index))
-    push('draft', match[2])
-    from = match.index + match[0].length
+  let text: string[] = []
+  // The lines of the block that is open, and whether it is a draft.
+  let block: string[] | null = null
+  let opener = ''
+  let isDraft = false
+  for (const line of (content || '').split(/\r?\n/)) {
+    const fence = fenceOf(line)
+    if (block === null) {
+      if (fence === null) {
+        text.push(line)
+      } else {
+        block = []
+        opener = line
+        isDraft = DRAFT_LANGUAGES.has(fence)
+      }
+    } else if (fence === '') {
+      if (isDraft) {
+        push('text', text)
+        push('draft', block)
+        text = []
+      } else {
+        // Code in a named language stays with the text, fences and all.
+        text.push(opener, ...block, line)
+      }
+      block = null
+    } else {
+      block.push(line)
+    }
   }
-  push('text', (content || '').slice(from))
+  // A block that was never closed is text as it was written.
+  if (block !== null) text.push(opener, ...block)
+  push('text', text)
   return parts
 }
