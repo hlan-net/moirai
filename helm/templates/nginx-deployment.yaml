@@ -15,7 +15,7 @@ spec:
     metadata:
       annotations:
         # A changed nginx.conf replaces the pod: nginx reads it only at start (#550).
-        checksum/nginx-config: {{ include (print $.Template.BasePath "/nginx-configmap.yaml") . | sha256sum }}
+        checksum/nginx-config: {{ include (print $.Template.BasePath "/nginx-configmap.yaml") . | sha256sum | quote }}
       labels:
         {{- include "moirai.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: nginx
