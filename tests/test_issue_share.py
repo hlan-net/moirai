@@ -20,6 +20,7 @@ os.environ.setdefault(
 
 from flask import g  # noqa: E402
 
+from api.bluesky_ops import _with_post_recorded  # noqa: E402
 from api.bluesky_ops import (  # noqa: E402
     BLUESKY_MAX_CHARS,
     existing_bluesky_post,
@@ -105,10 +106,17 @@ def _call(
         patch("api.routes.resolve_llm_config", return_value={}),
         patch("api.bluesky_ops._complete_post_text", **_answer(model)) as complete,
         patch("api.routes.post_to_bluesky", **_answer(posted)) as post,
-        patch("api.routes.update_couchdb_doc_safe", return_value=recorded) as update,
+        patch("api.routes.record_issue_share", return_value=recorded) as update,
     ):
         res = app.test_client().post(path, json=body)
     return res, Calls(post, complete, update)
+
+
+def _recorded_posts(record) -> dict:
+    """The ``social_posts`` that the one call of ``record_issue_share`` stores."""
+    record.assert_called_once()
+    claim, uri = record.call_args.args
+    return _with_post_recorded(claim.doc, uri)["social_posts"]
 
 
 # Access
@@ -217,9 +225,7 @@ def test_the_share_posts_exactly_the_text_sent_and_records_it(app, account) -> N
         "moirai.bsky.social", "app-pass", "Fish & chips after the storm"
     )
     calls.model.assert_not_called()
-    calls.update.assert_called_once_with(
-        "issues", "i1", {"social_posts": {"bluesky": URI}}
-    )
+    assert _recorded_posts(calls.update) == {"bluesky": URI}
 
 
 @pytest.mark.parametrize("text", ["", "   ", "<b></b>", "x" * 301])
@@ -271,11 +277,7 @@ def test_social_posts_that_is_not_an_object_does_not_fail_the_record(
     )
 
     assert res.status_code == 200
-    assert calls.update.call_args.args == (
-        "issues",
-        "i1",
-        {"social_posts": {"bluesky": URI}},
-    )
+    assert _recorded_posts(calls.update) == {"bluesky": URI}
 
 
 def test_other_social_posts_are_kept_and_the_issue_read_is_not_changed(
@@ -287,8 +289,9 @@ def test_other_social_posts_are_kept_and_the_issue_read_is_not_changed(
     )
 
     assert res.status_code == 200
-    assert calls.update.call_args.args[2] == {
-        "social_posts": {"mastodon": "https://m.example/1", "bluesky": URI}
+    assert _recorded_posts(calls.update) == {
+        "mastodon": "https://m.example/1",
+        "bluesky": URI,
     }
     assert issue["social_posts"] == {"mastodon": "https://m.example/1"}
 
@@ -343,6 +346,7 @@ def test_an_issue_already_shared_is_409_with_the_existing_post(
     assert res.status_code == 409
     assert res.get_json() == {
         "error": "This Issue was already shared to Bluesky",
+        "reason": "shared",
         "uri": EARLIER,
         "url": "https://bsky.app/profile/moirai.bsky.social/post/3kold",
     }

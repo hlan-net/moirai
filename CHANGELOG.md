@@ -13,6 +13,17 @@ A chat answer that calls tools is sent only when it is done, and in production o
 - The nginx pod is replaced when its config changes (a checksum of the ConfigMap on the pod), so the upgrade takes effect without a restart by hand; nginx reads the file only when it starts.
 - The 33 seconds that `search_articles` took of that turn are #387, not changed here.
 
+### Bluesky: two shares of one Issue at the same time post once (#506)
+Sharing an Issue checked whether it was shared, asked the model for the text, posted, and then recorded the post. Two shares that overlapped (an agent and an admin, or a client that retried) both passed the check and both posted; the second record replaced the first, and one public post was known to nobody. The same gap let an Issue be posted again when the post had gone out but could not be recorded.
+
+- A share claims its Issue before the model is asked: a marker in `social_posts` (`bluesky_pending`) written with the revision the Issue was read at, which CouchDB accepts from one of them only. A share checks that the claim is still its own before it posts and before it records the post. The other is refused: the routes answer 409 with `reason: "in_progress"`, the tool a validation error. The 409 of an Issue shared before now has `reason: "shared"`.
+- The claim is taken back when it is certain that nothing was posted (the model wrote nothing, or Bluesky refused the sign-in or the request), so a wrong app password does not hold the Issue.
+- When the post may be out (a timeout, or a post that could not be recorded), the claim stays. After 10 minutes the share counts as unfinished: `publish_to_bluesky` and a share without `text` are refused and say to check the account, the preview warns the reader, and a share with a reviewed text goes through. A crashed share does not keep the Issue forever, and nothing repeats a post unseen.
+- An Issue that carries such a marker from an unfinished share needs nothing done to it. `docs/social-export-bluesky.md` describes the states, and was rewritten to say only what the code does (#496): the sections on threads, digests, hashtags and a share button on detail views described things that do not exist and are now under "Planned".
+
+### Bluesky: the paragraphs of a link card's description are kept apart
+A feed's summary may be HTML, and the card's description is its text without the tags. Paragraphs that followed each other without a space in between were joined ("AB" from `<p>A</p><p>B</p>`); they now have a space between them. Tags inside a word are still removed without one.
+
 ### Bluesky: a post worked out in the chat goes to the share field
 A reader who refined a post in the side column's conversation had to copy it by hand, and the share field wrote a proposal of its own, knowing nothing of the conversation.
 

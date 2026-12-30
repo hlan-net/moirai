@@ -11,12 +11,27 @@ from api.bluesky_ops import (
     BLUESKY_MAX_CHARS,
     bluesky_credentials,
     bluesky_uri_to_url,
+    SHARE_CLAIM_FAILED_MESSAGE,
+    SHARE_CLAIMED,
+    SHARE_FAILED,
+    SHARE_IN_PROGRESS,
+    SHARE_IN_PROGRESS_MESSAGE,
+    SHARE_MISSING,
+    SHARE_SHARED,
+    SHARE_UNFINISHED,
+    SHARE_UNFINISHED_MESSAGE,
+    ShareClaim,
+    claim_issue_share,
     existing_bluesky_post,
+    post_was_refused,
+    record_issue_share,
+    release_issue_share,
+    renew_issue_share,
     post_to_bluesky,
     propose_issue_post_text,
 )
 from api.article_ops import articles_of_issue
-from api.db import fetch_from_couchdb, update_couchdb_doc_safe
+from api.db import fetch_from_couchdb
 from api.llm.catalog import PURPOSE_SOCIAL_EXPORT
 from api.llm.catalog import resolve_llm_config
 from mcp_service.core import admin_required, experimental_tool
@@ -34,6 +49,34 @@ from ..responses import (
 logger = logging.getLogger(__name__)
 
 
+# Why a share is refused, where no earlier post is to be named (#506).
+_REFUSALS = {
+    SHARE_IN_PROGRESS: SHARE_IN_PROGRESS_MESSAGE,
+    SHARE_UNFINISHED: SHARE_UNFINISHED_MESSAGE,
+    SHARE_FAILED: SHARE_CLAIM_FAILED_MESSAGE,
+}
+
+
+def _claim_refusal(claim: ShareClaim, issue_id: str, handle: str) -> dict:
+    """The answer to a share that could not claim its Issue."""
+    if claim.state == SHARE_MISSING:
+        return not_found_error("issue", issue_id).to_dict()
+    if claim.state != SHARE_SHARED:
+        refusal = validation_error(_REFUSALS[claim.state])
+        refusal.data = {"issue_id": issue_id, "reason": claim.state}
+        return refusal.to_dict()
+    # Once only (#494): a second post would leave the first one public and
+    # unknown to Moirai. No override has been decided.
+    posted = existing_bluesky_post(claim.issue or {}) or ""
+    posted_url = bluesky_uri_to_url(posted, handle) or posted
+    refusal = validation_error(
+        f"This Issue was already shared to Bluesky: {posted_url}. "
+        "It is not posted again."
+    )
+    refusal.data = {"post_url": posted_url, "post_uri": posted, "issue_id": issue_id}
+    return refusal.to_dict()
+
+
 @experimental_tool()
 @admin_required
 def publish_to_bluesky(issue_id: str) -> dict:
@@ -49,7 +92,9 @@ def publish_to_bluesky(issue_id: str) -> dict:
     from the side column, where the text is seen first.
 
     An Issue is posted once: one whose ``social_posts.bluesky`` is set is
-    refused, and nothing is written or posted. When the model fails or
+    refused, and nothing is written or posted. So is one that another share
+    is posting right now, and one whose earlier share did not finish (its
+    post may be out; a person looks at the account). When the model fails or
     answers with nothing, nothing is posted either: the Issue's title and
     description are never published in place of the model's text.
 
@@ -73,26 +118,18 @@ def publish_to_bluesky(issue_id: str) -> dict:
             "Bluesky credentials not configured (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD)."
         ).to_dict()
 
-    posted = existing_bluesky_post(issue)
-    if posted:
-        # Once only (#494): a second post would leave the first one public
-        # and unknown to Moirai. No override has been decided.
-        posted_url = bluesky_uri_to_url(posted, bluesky_handle) or posted
-        refusal = validation_error(
-            f"This Issue was already shared to Bluesky: {posted_url}. "
-            "It is not posted again."
-        )
-        refusal.data = {
-            "post_url": posted_url,
-            "post_uri": posted,
-            "issue_id": issue_id,
-        }
-        return refusal.to_dict()
+    # One share at a time (#506): the Issue is claimed before the model is
+    # asked. This path posts unseen, so it never takes over a share that
+    # did not finish: its post may be out.
+    claim = claim_issue_share(issue, reviewed=False)
+    if claim.state != SHARE_CLAIMED:
+        return _claim_refusal(claim, issue_id, bluesky_handle)
 
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
     if not proposal.generated:
         logger.error("The model could not write the post of issue %s", issue_id)
+        release_issue_share(claim)
         # Not retryable by itself (#495), as a failed post (#486): the agent
         # runtime would repeat the call without a new approval. Nothing was
         # posted; the title and description are not published in its place.
@@ -105,10 +142,19 @@ def publish_to_bluesky(issue_id: str) -> dict:
         ).to_dict()
     post_text = proposal.text[:BLUESKY_MAX_CHARS]
 
+    # The model may have been slow: post only while the claim is ours.
+    claim = renew_issue_share(claim)
+    if claim.state != SHARE_CLAIMED:
+        return _claim_refusal(claim, issue_id, bluesky_handle)
+
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
     except Exception as exc:
         logger.error("Bluesky post failed for issue %s: %s", issue_id, exc)
+        # The claim is given back only when Bluesky refused the request;
+        # otherwise the post may be out and the claim keeps the Issue (#506).
+        if post_was_refused(exc):
+            release_issue_share(claim)
         # Not retryable: a post whose answer was lost may be public already,
         # and the agent runtime repeats a retryable call by itself, without a
         # new approval. A human looks at the account before anyone posts again.
@@ -120,12 +166,8 @@ def publish_to_bluesky(issue_id: str) -> dict:
             next_action=NextAction.ESCALATE,
         ).to_dict()
 
-    # Store post URI on the issue document
-    social_posts = issue.get("social_posts") or {}
-    social_posts["bluesky"] = post_uri
-    recorded = update_couchdb_doc_safe(
-        "issues", issue_id, {"social_posts": social_posts}
-    )
+    # The post is out: the record replaces the claim.
+    recorded = record_issue_share(claim, post_uri)
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
     if not recorded:

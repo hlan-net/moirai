@@ -28,7 +28,23 @@ from .db import (
 from .bluesky_ops import (
     bluesky_credentials,
     bluesky_uri_to_url,
+    SHARE_CLAIM_FAILED_MESSAGE,
+    SHARE_CLAIMED,
+    SHARE_IN_PROGRESS,
+    SHARE_IN_PROGRESS_MESSAGE,
+    SHARE_MISSING,
+    SHARE_SHARED,
+    SHARE_UNFINISHED,
+    SHARE_UNFINISHED_MESSAGE,
+    SHARE_UNFINISHED_WARNING,
+    ShareClaim,
+    claim_issue_share,
     existing_bluesky_post,
+    issue_share_state,
+    post_was_refused,
+    record_issue_share,
+    release_issue_share,
+    renew_issue_share,
     fit_post_text,
     post_to_bluesky,
     propose_article_post_text,
@@ -1113,7 +1129,8 @@ def _issue_to_share(issue_id: str, model):
     Issue and the deployment's Bluesky credentials, or the error response.
 
     An Issue that was already shared is refused with 409 and the URL of its
-    post (#494): nothing is proposed and nothing is posted.
+    post (#494), and one that another share is posting right now with 409
+    and no post (#506): nothing is proposed and nothing is posted.
     """
     try:
         validated = model(**request_json_object())
@@ -1129,15 +1146,52 @@ def _issue_to_share(issue_id: str, model):
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
-    posted = existing_bluesky_post(issue)
-    if posted:
+    refusal = _share_refusal(issue_share_state(issue), issue, handle)
+    if refusal:
+        return None, None, None, refusal
+    return validated, issue, (handle, app_password), None
+
+
+def _share_refusal(state: str, issue: dict | None, handle: str):
+    """The 409 of an Issue that is not shared now, or None: it was shared
+    (with its post, #494), or another share of it is under way (#506).
+    ``reason`` tells the two apart. An unfinished share is the caller's to
+    decide: a reviewed text may take it over."""
+    if state == SHARE_SHARED:
+        posted = existing_bluesky_post(issue or {}) or ""
         error = {
             "error": "This Issue was already shared to Bluesky",
+            "reason": SHARE_SHARED,
             "uri": posted,
             "url": bluesky_uri_to_url(posted, handle) or posted,
         }
-        return None, None, None, (jsonify(error), 409)
-    return validated, issue, (handle, app_password), None
+        return jsonify(error), 409
+    if state == SHARE_IN_PROGRESS:
+        error = {"error": SHARE_IN_PROGRESS_MESSAGE, "reason": SHARE_IN_PROGRESS}
+        return jsonify(error), 409
+    return None
+
+
+def _claim_refusal(claim: ShareClaim, handle: str):
+    """The answer to a share that could not claim its Issue (#506), or None
+    when it did."""
+    if claim.state == SHARE_CLAIMED:
+        return None
+    if claim.state == SHARE_MISSING:
+        abort(404, description=ERROR_ISSUE_NOT_FOUND)
+    if claim.state == SHARE_UNFINISHED:
+        error = {"error": SHARE_UNFINISHED_MESSAGE, "reason": SHARE_UNFINISHED}
+        return jsonify(error), 409
+    refusal = _share_refusal(claim.state, claim.issue, handle)
+    return refusal or (jsonify({"error": SHARE_CLAIM_FAILED_MESSAGE}), 503)
+
+
+def _unseen_post_text(issue: dict) -> str | None:
+    """The model's post of an Issue, to send without a review; None when the
+    model did not write it (#495)."""
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
+    proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+    return proposal.text[:BLUESKY_MAX_CHARS] if proposal.generated else None
 
 
 @api_blueprint.route("/issues/<issue_id>/share/preview", methods=["POST"])
@@ -1161,11 +1215,18 @@ def share_issue_preview(issue_id: str):
         "generated": proposal.generated,
         "max_chars": BLUESKY_MAX_CHARS,
     }
+    warnings = []
     if not proposal.generated:
-        body["warning"] = (
+        warnings.append(
             "The model could not write the post. The text is the Issue's "
             "title and description."
         )
+    if issue_share_state(issue) == SHARE_UNFINISHED:
+        # The reader decides, having looked at the account (#506).
+        body["unfinished"] = True
+        warnings.append(SHARE_UNFINISHED_WARNING)
+    if warnings:
+        body["warning"] = " ".join(warnings)
     return jsonify(body)
 
 
@@ -1180,42 +1241,55 @@ def share_issue(issue_id: str):
     unseen; if the model fails, nothing is posted (502, #495). The post is
     text only: an Issue has no address a reader outside the deployment can
     open. The post's URI is recorded in the Issue's ``social_posts``.
+
+    One share of an Issue at a time (#506): the Issue is claimed before the
+    model is asked, and a second share that overlaps is refused with 409. A
+    share that did not finish may have posted, so only a reviewed ``text``
+    shares the Issue after it; without ``text`` the answer is 409.
     """
     validated, issue, credentials, error = _issue_to_share(issue_id, ShareIssueRequest)
     if error:
         return error
 
+    claim = claim_issue_share(issue, reviewed=validated.text is not None)
+    refusal = _claim_refusal(claim, credentials[0])
+    if refusal:
+        return refusal
+
     post_text = validated.text
     if post_text is None:
-        llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
-        proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
-        if not proposal.generated:
-            error = {"error": "The model could not write the post; nothing was posted"}
-            return jsonify(error), 502
-        post_text = proposal.text[:BLUESKY_MAX_CHARS]
+        post_text = _unseen_post_text(issue)
+    if post_text is None:
+        release_issue_share(claim)
+        error = {"error": "The model could not write the post; nothing was posted"}
+        return jsonify(error), 502
+
+    # The model may have been slow: post only while the claim is ours.
+    claim = renew_issue_share(claim)
+    refusal = _claim_refusal(claim, credentials[0])
+    if refusal:
+        return refusal
 
     try:
         post_uri = post_to_bluesky(*credentials, post_text)
-    except Exception:
+    except Exception as exc:
         # The post may be public already (a timeout after Bluesky accepted
-        # it), so the answer does not say that nothing was posted.
+        # it), so the answer does not say that nothing was posted. The claim
+        # stays then; it is given back only when Bluesky refused the request.
         logger.error("Bluesky post failed", exc_info=True)
+        if post_was_refused(exc):
+            release_issue_share(claim)
         return jsonify({"error": BLUESKY_POST_FAILED}), 502
 
-    # The post is out: a stored `social_posts` that is not an object (which
-    # existing_bluesky_post() reads as "not shared") must not fail the record.
-    stored = issue.get("social_posts")
-    social_posts = dict(stored) if isinstance(stored, dict) else {}
-    social_posts["bluesky"] = post_uri
-    recorded = update_couchdb_doc_safe(
-        "issues", issue_id, {"social_posts": social_posts}
-    )
+    # The post is out: the record replaces the claim.
+    recorded = record_issue_share(claim, post_uri)
 
     post_url = bluesky_uri_to_url(post_uri, credentials[0]) or post_uri
     body = {"status": "shared", "uri": post_uri, "url": post_url}
     if not recorded:
-        # The post is public; only the record is missing, so the next share
-        # would not be refused (#494). Said, so that nobody posts it again.
+        # The post is public; only the record is missing. The claim is still
+        # on the Issue, so a share that posts unseen is refused and a reader
+        # is warned (#506). Said here too, so that nobody posts it again.
         # The id logged is the stored document's, not the request path's.
         logger.error(
             "Issue %s was posted to Bluesky (%s) but not marked",

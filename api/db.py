@@ -272,6 +272,41 @@ def update_couchdb_doc_safe(
     return False
 
 
+def put_couchdb_doc_if_current(db_name: str, doc: dict) -> tuple[str, str | None]:
+    """Write a document only if its ``_rev`` is still the stored one.
+
+    One attempt, no merge and no retry: the caller wants to know that nobody
+    wrote the document in between (a claim, #506), which
+    ``update_couchdb_doc_safe`` hides by fetching the latest revision.
+
+    Returns ``("ok", <new _rev>)``, ``("conflict", None)`` when the document
+    was written by someone else since it was read, or ``("failed", None)``.
+    """
+    if db_name not in ALLOWED_DBS:
+        abort(400, description=ERROR_INVALID_DB_NAME)
+
+    safe_db_name = urllib.parse.quote(db_name, safe="")
+    safe_doc_id = urllib.parse.quote(str(doc.get("_id", "")), safe="")
+    try:
+        response = _request(
+            "PUT", f"{get_couchdb_uri()}{safe_db_name}/{safe_doc_id}", json=doc
+        )
+    except requests.exceptions.RequestException:
+        logger.exception("put_couchdb_doc_if_current: request error")
+        return "failed", None
+    if response.status_code in (200, 201):
+        try:
+            return "ok", response.json().get("rev")
+        except ValueError:
+            return "ok", None
+    if response.status_code == 409:
+        return "conflict", None
+    logger.error(
+        "put_couchdb_doc_if_current: unexpected status %d", response.status_code
+    )
+    return "failed", None
+
+
 def query_couchdb(
     db_name,
     selector,

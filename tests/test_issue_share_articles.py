@@ -180,7 +180,7 @@ def test_the_route_writes_the_post_from_the_issues_articles(articles, prompt):
         patch("api.auth.verify_request_auth", side_effect=_as_admin),
         patch("api.routes.fetch_from_couchdb", return_value=dict(ISSUE)),
         patch("api.routes.resolve_llm_config", return_value={"provider": "ollama"}),
-        patch("api.routes.update_couchdb_doc_safe"),
+        patch("api.routes.record_issue_share"),
     ):
         res = app.test_client().post(
             "/api/issues/i1/share", json={"platform": "bluesky"}
@@ -199,7 +199,7 @@ def test_the_mcp_tool_writes_the_post_from_the_issues_articles(articles, prompt)
             social_export, "resolve_llm_config", return_value={"provider": "ollama"}
         ),
         patch.object(social_export, "post_to_bluesky", return_value="at://did/post/1"),
-        patch.object(social_export, "update_couchdb_doc_safe"),
+        patch.object(social_export, "record_issue_share"),
     ):
         result = InProcessMCPClient(mcp).call_tool("publish_to_bluesky", issue_id="i1")
 
@@ -216,7 +216,7 @@ def test_an_issue_without_members_is_still_shared(articles, prompt):
             return_value={"_id": "i1", "title": "Storm", "members": []},
         ),
         patch("api.routes.resolve_llm_config", return_value={"provider": "ollama"}),
-        patch("api.routes.update_couchdb_doc_safe"),
+        patch("api.routes.record_issue_share"),
     ):
         res = app.test_client().post(
             "/api/issues/i1/share", json={"platform": "bluesky"}

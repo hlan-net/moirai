@@ -62,3 +62,24 @@ def no_pds_lookup(monkeypatch):
 
     monkeypatch.delenv("BLUESKY_PDS_URL", raising=False)
     monkeypatch.setattr(bluesky_ops, "_discovered_pds", lambda handle: None)
+
+
+@pytest.fixture(autouse=True)
+def share_claims(request, monkeypatch):
+    """The claims written for shares of an Issue (#506), instead of a CouchDB.
+
+    A share claims its Issue with a conditional write before anything else;
+    a unit test has no database for it, so the write succeeds and is kept
+    here. The tests of the claim itself give it a store that can conflict.
+    """
+    from api import bluesky_ops
+
+    written: list[dict] = []
+    if request.node.get_closest_marker("integration") is None:
+
+        def keep(db_name: str, doc: dict) -> tuple[str, str | None]:
+            written.append(doc)
+            return "ok", "2-claimed"
+
+        monkeypatch.setattr(bluesky_ops, "put_couchdb_doc_if_current", keep)
+    return written

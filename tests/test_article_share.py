@@ -384,6 +384,24 @@ def test_the_link_goes_out_as_a_card_of_the_article() -> None:
     assert len(card.description) <= 300
 
 
+@pytest.mark.parametrize(
+    "summary, shown",
+    [
+        ("<p>A storm.</p><p>Rain follows.</p>", "A storm. Rain follows."),
+        ("A storm.<br/>Rain follows.", "A storm. Rain follows."),
+        ("<UL><LI>Storm</LI><LI>Rain</LI></UL>", "Storm Rain"),
+        # A tag inside a word does not break it.
+        ("A <b>st</b>orm, <i>rain</i>.", "A storm, rain."),
+        ("<pre>Storm</pre>s", "Storms"),
+        ("5 < 6 and p > 1", "5 < 6 and p > 1"),
+    ],
+)
+def test_the_cards_description_keeps_paragraphs_apart(summary: str, shown: str) -> None:
+    from api.bluesky_ops import _link_card
+
+    assert _link_card(LINK, "Storm hits", summary).external.description == shown
+
+
 def test_a_card_without_a_title_is_named_by_its_link() -> None:
     client = MagicMock()
     client.send_post.return_value.uri = URI
