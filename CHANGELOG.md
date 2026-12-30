@@ -6,6 +6,9 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### About: the copied details name the deployment
+"Copy details" on the About tab of Settings copied the versions without saying where they were read. The copied text now has the address of the deployment (the origin of the page, such as `https://moirai.example.org`) on its second line. The page itself shows what it did.
+
 ### Event groups: one text on several sites is one source
 Papers of one owner publish each other's articles (Helsingin Sanomat and Aamulehti, for one), and many papers publish a news agency's article as it is. The grouping counted publishers by the domain of the link, so one article on two sites became an Event "reported by 2 sources", as weighty as an event two newsrooms wrote about. In production (1.0.1) at least 7 of 2 079 automatic Events rested on one text alone, and 11 showed more sources than they had texts.
 
