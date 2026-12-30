@@ -48,3 +48,17 @@ def history_entries(request, monkeypatch):
         # An Issue an entry refers to is looked up to be named; not found.
         monkeypatch.setattr(history, "fetch_from_couchdb", lambda db, doc_id: None)
     return written
+
+
+@pytest.fixture(autouse=True)
+def no_pds_lookup(monkeypatch):
+    """No test looks up a Bluesky account's server on the network (#562).
+
+    Without BLUESKY_PDS_URL the sign-in asks DNS and the PLC directory where
+    the handle lives; a unit test goes to the default instead. The tests of
+    the lookup itself patch the resolver.
+    """
+    from api import bluesky_ops
+
+    monkeypatch.delenv("BLUESKY_PDS_URL", raising=False)
+    monkeypatch.setattr(bluesky_ops, "_discovered_pds", lambda handle: None)

@@ -51,6 +51,11 @@ const authStore = useAuthStore()
 // only when the deployment has an account (#379, #474). Its handle is told to a
 // signed-in caller only (#483), and the dialog names it.
 const blueskyHandle = ref('')
+// A draft the reader took from the conversation to the share field.
+const postDraft = ref<{ text: string; n: number } | undefined>()
+const usePost = (text: string) => {
+  postDraft.value = { text, n: (postDraft.value?.n ?? 0) + 1 }
+}
 const canShare = computed(() => blueskyHandle.value !== '' && authStore.user?.role === 'admin')
 
 const closeButton = ref<HTMLButtonElement | null>(null)
@@ -222,6 +227,8 @@ onMounted(() => {
         :entity-id="article.link"
         :entity-data="articleContext"
         placeholder="Ask about this article…"
+        :can-share="canShare"
+        @use-post="usePost"
       >
         <div class="side-body side-intro">
           <p class="side-meta">
@@ -234,6 +241,7 @@ onMounted(() => {
             route="/api/articles/share"
             :subject="{ link: article.link }"
             :account="blueskyHandle"
+            :draft="postDraft"
           />
           <div v-if="articleIssues.length" class="side-refs">
             <span class="side-label">In</span>
@@ -262,7 +270,9 @@ onMounted(() => {
         :entity-id="issue._id"
         :entity-data="issue as unknown as Record<string, unknown>"
         :placeholder="`Ask about this ${issueKind.toLowerCase()}, or say how to change it…`"
+        :can-share="canShare"
         @tools-used="loadIssue"
+        @use-post="usePost"
       >
         <div class="side-body side-intro">
           <p v-if="automatic" class="side-meta" data-testid="automatic-event">
@@ -278,6 +288,7 @@ onMounted(() => {
             v-if="canShare"
             :route="`/api/issues/${encodeURIComponent(issue._id)}/share`"
             :account="blueskyHandle"
+            :draft="postDraft"
           />
           <div v-if="parentIssues.length" class="side-refs" data-testid="parent-issues">
             <span class="side-label">In</span>

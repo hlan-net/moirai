@@ -66,6 +66,46 @@ class TestChatRoutesHelpers(unittest.TestCase):
         self.assertEqual(openai_tools[0]["function"]["name"], "test")
         self.assertEqual(openai_tools[0]["function"]["parameters"], {"type": "object"})
 
+    def test_the_chat_is_not_given_the_tool_that_posts_to_bluesky(self):
+        # A post is public at once; the reader posts from the side column.
+        tools = [
+            SimpleNamespace(name=name, description="d", input_schema={})
+            for name in ("list_issues", "publish_to_bluesky")
+        ]
+
+        offered = self.chat_routes._convert_to_openai_tools(
+            SimpleNamespace(tools=tools)
+        )
+
+        self.assertEqual([t["function"]["name"] for t in offered], ["list_issues"])
+
+    def test_a_call_of_the_withheld_tool_is_refused_and_not_passed_on(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+
+        session = SimpleNamespace(call_tool=AsyncMock())
+        call = SimpleNamespace(
+            id="call_1",
+            function=SimpleNamespace(
+                name="publish_to_bluesky", arguments='{"issue_id": "i1"}'
+            ),
+        )
+        messages: list = []
+        trace = self.chat_routes._new_trace()
+
+        asyncio.run(
+            self.chat_routes._execute_tool_calls(session, [call], messages, trace)
+        )
+
+        session.call_tool.assert_not_called()
+        self.assertIn("Nothing was posted", messages[-1]["content"])
+
+    def test_the_system_prompt_tells_how_to_draft_a_post(self):
+        prompt = self.chat_routes.SYSTEM_PROMPT
+        self.assertIn("cannot post to Bluesky", prompt)
+        self.assertIn("code block", prompt)
+        self.assertIn("Do not state how many characters", prompt)
+
     def test_ensure_system_message_inserts(self):
         messages = [{"role": "user", "content": "hello"}]
         self.chat_routes._ensure_system_message(messages)

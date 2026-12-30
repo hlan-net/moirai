@@ -2,7 +2,9 @@
 
 Two routes, both for an admin: ``POST /api/articles/share/preview`` proposes
 a text and posts nothing; ``POST /api/articles/share`` posts exactly the text
-it is given. The article is named by its link, as the stream knows it.
+it is given, with the article's link as a link card beside it, so the link
+takes none of the 300 characters. The article is named by its link, as the
+stream knows it.
 """
 
 import os
@@ -140,7 +142,7 @@ def test_the_preview_posts_nothing_and_holds_the_link(app, account) -> None:
     post.assert_not_called()
     gen.assert_called_once()
     assert res.get_json() == {
-        "text": f"Storm hits\n{LINK}",
+        "text": "Storm hits",
         "link": LINK,
         "max_chars": 300,
         "generated": True,
@@ -158,12 +160,12 @@ def test_the_preview_says_when_the_model_did_not_write_the_text(app, account) ->
     body = res.get_json()
     assert res.status_code == 200
     assert body["generated"] is False
-    assert body["text"] == f"Storm hits\n{LINK}"
+    assert body["text"] == "Storm hits"
     assert "title" in body["warning"]
     post.assert_not_called()
 
 
-def test_the_preview_of_a_link_with_no_room_is_empty_and_says_so(app, account) -> None:
+def test_a_preview_with_nothing_to_propose_is_empty_and_says_so(app, account) -> None:
     res, _, _, _ = _call(
         app,
         PREVIEW,
@@ -175,7 +177,7 @@ def test_the_preview_of_a_link_with_no_room_is_empty_and_says_so(app, account) -
     assert res.status_code == 200
     assert body["text"] == ""
     assert body["generated"] is False
-    assert "no room" in body["warning"]
+    assert "write the post yourself" in body["warning"]
 
 
 @pytest.mark.parametrize("path", [PREVIEW, SHARE])
@@ -208,7 +210,14 @@ def test_the_share_posts_exactly_the_text_sent(app, account) -> None:
     assert res.status_code == 200
     # Nothing is generated, nothing is added: the reader's text goes out.
     gen.assert_not_called()
-    post.assert_called_once_with("moirai.bsky.social", "app-pass", text, link=LINK)
+    post.assert_called_once_with(
+        "moirai.bsky.social",
+        "app-pass",
+        text,
+        link=LINK,
+        link_title="Storm hits",
+        link_description="A storm.",
+    )
     assert res.get_json() == {
         "status": "shared",
         "uri": URI,
@@ -216,22 +225,23 @@ def test_the_share_posts_exactly_the_text_sent(app, account) -> None:
     }
 
 
-def test_the_share_adds_the_link_when_the_text_lacks_it(app, account) -> None:
+def test_the_link_is_not_added_to_the_text(app, account) -> None:
+    # It goes out as a card (link=...), so the text is the reader's alone.
     body = {"platform": "bluesky", "link": LINK, "text": "Just words"}
     res, post, _, _ = _call(app, SHARE, body)
 
     assert res.status_code == 200
-    assert post.call_args.args[2] == f"Just words\n{LINK}"
+    assert post.call_args.args[2] == "Just words"
+    assert post.call_args.kwargs["link"] == LINK
 
 
-def test_a_text_over_the_limit_with_the_link_is_refused(app, account) -> None:
-    # 290 characters fit alone; with the link appended they do not.
-    body = {"platform": "bluesky", "link": LINK, "text": "a" * 290}
+def test_the_whole_limit_is_the_texts(app, account) -> None:
+    # 300 characters and a link: the link is a card and is not counted.
+    body = {"platform": "bluesky", "link": LINK, "text": "a" * 300}
     res, post, _, _ = _call(app, SHARE, body)
 
-    assert res.status_code == 400
-    assert "300" in res.get_json()["error"]
-    post.assert_not_called()
+    assert res.status_code == 200
+    assert post.call_args.args[2] == "a" * 300
 
 
 @pytest.mark.parametrize("text", ["", "   ", "a" * 301])
@@ -296,17 +306,19 @@ def test_an_empty_answer_of_the_llm_falls_back_to_the_title(answer) -> None:
     assert proposal == ArticlePostProposal("Storm hits", False)
 
 
-def test_a_link_that_leaves_no_room_does_not_ask_the_llm() -> None:
+def test_a_long_link_leaves_the_text_its_room() -> None:
     article = {**ARTICLE, "link": "https://news.example/" + "a" * 290}
-    with patch("api.llm.factory.LLMProviderFactory.get_provider") as get_provider:
+    with patch(
+        "api.llm.factory.LLMProviderFactory.get_provider",
+        return_value=_provider_answering("A storm hit the coast."),
+    ):
         proposal = propose_article_post_text(article, {"provider": "ollama"})
 
-    assert proposal == ArticlePostProposal("", False)
-    get_provider.assert_not_called()
+    assert proposal == ArticlePostProposal("A storm hit the coast.", True)
 
 
 def test_a_long_answer_is_cut_between_words() -> None:
-    room = BLUESKY_MAX_CHARS - len(LINK) - 1
+    room = BLUESKY_MAX_CHARS
     answer = "word " * 100
     with patch(
         "api.llm.factory.LLMProviderFactory.get_provider",
@@ -319,7 +331,7 @@ def test_a_long_answer_is_cut_between_words() -> None:
     assert set(proposal.text.split(" ")) == {"word"}
 
 
-def test_the_generated_text_leaves_room_for_the_link() -> None:
+def test_the_generated_text_fits_the_limit() -> None:
     provider = MagicMock()
     provider.create_chat_completion.return_value.choices = [
         MagicMock(message=MagicMock(content="x" * 400))
@@ -329,7 +341,7 @@ def test_the_generated_text_leaves_room_for_the_link() -> None:
     ):
         text = propose_article_post_text(ARTICLE, {"provider": "ollama"}).text
 
-    assert len(fit_post_text(text, LINK)) <= BLUESKY_MAX_CHARS
+    assert len(fit_post_text(text)) <= BLUESKY_MAX_CHARS
     prompt = provider.create_chat_completion.call_args.kwargs["messages"][0]["content"]
     assert "Storm hits" in prompt
 
@@ -348,6 +360,40 @@ def test_the_link_is_posted_as_a_link() -> None:
     assert facet.index.byte_end == len("Read ") + len(LINK)
 
 
+def test_the_link_goes_out_as_a_card_of_the_article() -> None:
+    client = MagicMock()
+    client.send_post.return_value.uri = URI
+    with patch("atproto.Client", return_value=client):
+        post_to_bluesky(
+            "h",
+            "p",
+            "Just words",
+            link=LINK,
+            link_title="Storm hits",
+            link_description="<p>A&nbsp;storm &amp; rain.</p>\n<img src='x'>"
+            + "z" * 400,
+        )
+
+    # The text is untouched: the link is beside it, not in it.
+    assert client.send_post.call_args.args[0] == "Just words"
+    card = client.send_post.call_args.kwargs["embed"].external
+    assert card.uri == LINK
+    assert card.title == "Storm hits"
+    # Plain text, of a bounded length.
+    assert card.description.startswith("A storm & rain. zzz")
+    assert len(card.description) <= 300
+
+
+def test_a_card_without_a_title_is_named_by_its_link() -> None:
+    client = MagicMock()
+    client.send_post.return_value.uri = URI
+    with patch("atproto.Client", return_value=client):
+        post_to_bluesky("h", "p", "Words", link=LINK)
+
+    card = client.send_post.call_args.kwargs["embed"].external
+    assert (card.title, card.description) == (LINK, "")
+
+
 def test_without_a_link_the_text_is_posted_plain() -> None:
     client = MagicMock()
     client.send_post.return_value.uri = URI
@@ -355,6 +401,7 @@ def test_without_a_link_the_text_is_posted_plain() -> None:
         post_to_bluesky("h", "p", "Plain")
 
     assert client.send_post.call_args.args[0] == "Plain"
+    assert client.send_post.call_args.kwargs["embed"] is None
 
 
 @pytest.mark.parametrize(

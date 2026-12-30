@@ -55,6 +55,35 @@ AISA_NOT_CONFIGURED_MSG = (
 ERROR_ACCESS_DENIED = "Access denied"
 CHAT_EXPORT_VERBOSE_SETTING = "chat_export_verbose"
 
+# Tools the chat's model is not given. A post to Bluesky is public at once
+# and under the deployment's account, and the chat has no step where the
+# reader sees it first: the reader posts from "Share to Bluesky" in the side
+# column, with a text taken from the chat or written there.
+CHAT_WITHHELD_TOOLS: frozenset[str] = frozenset({"publish_to_bluesky"})
+
+CHAT_WITHHELD_TOOL_ANSWER = (
+    "Error: this tool is not available in the chat. Nothing was posted. "
+    "The reader posts from 'Share to Bluesky' in the side column; offer a "
+    "draft of the text instead."
+)
+
+# How the chat helps with a post it cannot send (see CHAT_WITHHELD_TOOLS).
+# A draft in a code block of its own gets a button in the side column that
+# takes it to the share field, which counts the characters.
+BLUESKY_DRAFT_RULES = (
+    " You cannot post to Bluesky or any other service, and you do not offer to. "
+    "When the user wants a Bluesky post, write drafts: each draft alone in its own "
+    "fenced code block with no language, at most 300 characters, without hashtags "
+    "and without the link (the page attaches the article's link as a card). "
+    "Write nothing else inside those code blocks. "
+    "Do not state how many characters a draft has: you cannot count them reliably, "
+    "and the page shows the count. "
+    "In a draft, state as fact only what the article or the Issue says; what is "
+    "your or the user's interpretation must read as an interpretation "
+    "(for example 'could', 'may', 'the risk is'), and say outside the code block "
+    "which claims go beyond the source."
+)
+
 SYSTEM_PROMPT = (
     "You are Moirai, a GenAI-native press review agent. "
     "You DO NOT have access to real-time information or the internet directly. "
@@ -64,7 +93,7 @@ SYSTEM_PROMPT = (
     "To fetch fresh articles from a specific feed, use `read_feed` with the feed URL. "
     "To see available feeds, use `list_feeds`. "
     "Some reliable Linux news feeds are: LWN (https://lwn.net/headlines/rss), Phoronix (https://www.phoronix.com/phoronix-rss.php), "
-    "and Kernel.org (https://www.kernel.org/feeds/kall.xml)."
+    "and Kernel.org (https://www.kernel.org/feeds/kall.xml)." + BLUESKY_DRAFT_RULES
 )
 
 logger = logging.getLogger(__name__)
@@ -1343,6 +1372,10 @@ async def _execute_tool_calls(session, tool_calls, messages, trace):
         args_for_trace = json.dumps(func_args, ensure_ascii=True, sort_keys=True)
 
         try:
+            if func_name in CHAT_WITHHELD_TOOLS:
+                # Not offered, so a call is a name the model knew of itself
+                # or read in the conversation: it is refused, not passed on.
+                raise PermissionError(CHAT_WITHHELD_TOOL_ANSWER)
             logger.info(f"Agent calling tool: {func_name} with args: {func_args}")
             result = await session.call_tool(func_name, func_args)
             result_text = result.content[0].text if result.content else "Success"
@@ -1403,6 +1436,8 @@ def _get_api_key(llm_endpoint, header_api_key):
 def _convert_to_openai_tools(mcp_tools):
     openai_tools = []
     for tool in mcp_tools.tools:
+        if tool.name in CHAT_WITHHELD_TOOLS:
+            continue
         openai_tools.append(
             {
                 "type": "function",
