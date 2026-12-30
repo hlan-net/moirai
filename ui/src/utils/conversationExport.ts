@@ -108,38 +108,48 @@ const issueRows = (conversation: ExportedConversation): Row[] => {
   ]
 }
 
-const toolLine = (message: ExportedMessage): string => {
-  const calls = records(message.tool_calls)
-  if (calls.length === 0) return ''
-  const names = calls.map((call) => {
-    const name = line(call.name) || 'tool'
-    return call.status === 'error' ? `${name} (failed)` : name
-  })
-  return `tools: ${names.join(', ')}`
+const PROVIDER_NAMES: Record<string, string> = {
+  ollama: 'Ollama',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  aisa: 'AISA',
 }
 
-const modelParts = (llm: NonNullable<ExportedMessage['llm']>): string[] => {
-  const model = llm.served_model || llm.model
-  const askedAs = llm.served_model && llm.model !== llm.served_model ? llm.model : ''
+/**
+ * What answered a message, as rows in the order one asks: what, where, how
+ * much. The "i" of an answer shows these rows, and the copy lists the same.
+ */
+export const answerDetails = (message: ExportedMessage): Row[] => {
+  const llm = message.llm
+  if (!llm) return []
+  const catalog = llm.catalog_entry === 'default' ? 'environment default' : llm.catalog_entry
   const tokens = llm.prompt_tokens || llm.completion_tokens
-  return [
-    model ? `model ${model}` : '',
-    askedAs ? `asked as ${askedAs}` : '',
-    llm.provider ? `provider ${llm.provider}` : '',
-    llm.catalog_entry ? `catalog ${llm.catalog_entry}` : '',
-    llm.llm_turns ? `${llm.llm_turns} model call(s)` : '',
-    tokens ? `tokens ${llm.prompt_tokens ?? 0} in, ${llm.completion_tokens ?? 0} out` : '',
+  const rows: Row[] = [
+    ['Model', llm.model],
+    ['Answered as', llm.served_model ?? ''],
+    ['Provider', PROVIDER_NAMES[llm.provider] || llm.provider],
+    ['Endpoint', llm.endpoint ?? ''],
+    ['Model catalog', catalog ?? ''],
+    ['Model calls', llm.llm_turns ? String(llm.llm_turns) : ''],
+    ['Tokens', tokens ? `${llm.prompt_tokens ?? 0} in, ${llm.completion_tokens ?? 0} out` : ''],
+    ['Time', message.timing_ms ? `${(message.timing_ms / 1000).toFixed(1)} s` : ''],
   ]
+  return rows.filter(([, value]) => value)
 }
 
-const answerLine = (message: ExportedMessage): string =>
-  [
-    ...(message.llm ? modelParts(message.llm) : []),
-    message.timing_ms ? `${(message.timing_ms / 1000).toFixed(1)} s` : '',
-    toolLine(message),
-  ]
-    .filter(Boolean)
-    .join(' · ')
+const toolNames = (message: ExportedMessage): string =>
+  records(message.tool_calls)
+    .map((call) => {
+      const name = line(call.name) || 'tool'
+      return call.status === 'error' ? `${name} (failed)` : name
+    })
+    .join(', ')
+
+// Under an answer in the copy: the rows of its "i", then the tools it called.
+const answerRows = (message: ExportedMessage): Row[] => [
+  ...answerDetails(message),
+  ['Tools', toolNames(message)],
+]
 
 const modelsOf = (messages: ExportedMessage[]): string =>
   [...new Set(messages.map((m) => m.llm?.served_model || m.llm?.model || '').filter(Boolean))].join(
@@ -149,13 +159,13 @@ const modelsOf = (messages: ExportedMessage[]): string =>
 const messageBlock = (message: ExportedMessage): string[] => {
   const who = message.role === 'user' ? 'You' : 'Moirai'
   const at = isoTime(message.at)
-  const details = message.role === 'assistant' ? answerLine(message) : ''
+  const details = message.role === 'assistant' ? listed(answerRows(message)) : []
   return [
     '',
     `### ${who}${at ? ` · ${at}` : ''}`,
     '',
     str(message.content),
-    ...(details ? ['', `_${details}_`] : []),
+    ...(details.length ? ['', ...details] : []),
   ]
 }
 

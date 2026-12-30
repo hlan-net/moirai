@@ -404,6 +404,7 @@ test('the conversation is copied as Markdown, with its subject and what answered
 
   await panel(page).getByRole('button', { name: 'Copy conversation' }).click()
   await expect(panel(page).getByRole('button', { name: 'Copied' })).toBeVisible()
+  await expect(panel(page).getByText('Copied', { exact: true })).toBeVisible()
 
   const copied = await page.evaluate(() => (window as unknown as { copied: string }).copied)
   expect(copied).toContain('# Derby Result')
@@ -419,8 +420,18 @@ test('the conversation is copied as Markdown, with its subject and what answered
   expect(copied).toMatch(/### You · \d{4}-\d\d-\d\dT[^\n]*\n\nHow did it end\?/)
   // The answer as the model wrote it, not as the page drew it.
   expect(copied).toContain('It ended **two–one**.')
+  // Under the answer, the rows its "i" shows.
   expect(copied).toContain(
-    '_model llama3.2:3b · asked as chat-default · provider aisa · catalog cluster-chat · 2 model call(s) · tokens 900 in, 40 out · 1.2 s_'
+    [
+      '- Model: chat-default',
+      '- Answered as: llama3.2:3b',
+      '- Provider: AISA',
+      '- Endpoint: http://aisa.example/v1',
+      '- Model catalog: cluster-chat',
+      '- Model calls: 2',
+      '- Tokens: 900 in, 40 out',
+      '- Time: 1.2 s',
+    ].join('\n')
   )
 })
 
