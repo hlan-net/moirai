@@ -1,0 +1,198 @@
+// A conversation of the side column as Markdown, for the clipboard: what was
+// said, and what one needs to judge it later. What it was about (with the
+// link or id that finds it again), when, and what answered each message.
+// Everything is read as text or a number: a stored conversation and the
+// subject's own data may hold anything.
+
+export interface ExportedMessage {
+  role: 'user' | 'assistant'
+  content: string
+  /** When the message was sent or answered (ISO 8601); older messages have none. */
+  at?: string
+  tool_calls?: unknown[]
+  tool_execution_errors?: number
+  timing_ms?: number
+  llm?: {
+    provider: string
+    model: string
+    catalog_entry?: string
+    endpoint?: string
+    served_model?: string
+    llm_turns?: number
+    prompt_tokens?: number
+    completion_tokens?: number
+  }
+}
+
+export interface ExportedConversation {
+  contextType: 'article' | 'issue'
+  entityId: string
+  entityData: Record<string, unknown>
+  messages: ExportedMessage[]
+  sessionId?: string | null
+  /** The address of the page with the subject open. */
+  pageUrl?: string
+  appVersion?: string
+  copiedAt: Date
+}
+
+const str = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
+
+// One line, whatever the value held: a list item must not break.
+const line = (value: unknown): string => str(value).replace(/\s+/g, ' ')
+
+// The summary of a feed is often HTML; the copy is text.
+const plain = (value: unknown): string =>
+  line(
+    str(value)
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+  )
+
+const isoTime = (value: unknown): string => {
+  const text = str(value)
+  if (!text) return ''
+  const time = new Date(text)
+  return Number.isNaN(time.getTime()) ? text : time.toISOString()
+}
+
+const records = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value)
+    ? value.filter((v): v is Record<string, unknown> => !!v && typeof v === 'object')
+    : []
+
+const named = (items: Record<string, unknown>[]): string =>
+  items
+    .map((item) => {
+      const title = line(item.title)
+      const id = line(item.id ?? item._id)
+      return title && id ? `${title} (\`${id}\`)` : title || (id ? `\`${id}\`` : '')
+    })
+    .filter(Boolean)
+    .join(', ')
+
+const subjectLines = (conversation: ExportedConversation): string[] => {
+  const data = conversation.entityData
+  const rows: [string, string][] = []
+  if (conversation.contextType === 'article') {
+    rows.push(['Subject', 'article'])
+    rows.push(['Source', line(data.feed_title)])
+    rows.push(['Published', isoTime(data.published)])
+    rows.push(['Link', line(data.link) || conversation.entityId])
+    rows.push(['Feed', line(data.feed_url)])
+    rows.push(['Events and trends', named(records(data.issues))])
+    rows.push(['Summary', plain(data.summary)])
+  } else {
+    const members = records(data.members)
+    const articles = members.filter((m) => m.type === 'article').length
+    const issues = members.filter((m) => m.type === 'issue').length
+    const origin = line(data.origin)
+    rows.push(['Subject', line(data.kind) || 'issue'])
+    rows.push(['Id', `\`${conversation.entityId}\``])
+    rows.push(['Status', line(data.status)])
+    rows.push(['Made', origin ? `automatically (\`${origin}\`)` : ''])
+    rows.push(['Created', isoTime(data.created_at)])
+    rows.push([
+      'Members',
+      [articles ? `${articles} article(s)` : '', issues ? `${issues} issue(s)` : '']
+        .filter(Boolean)
+        .join(', '),
+    ])
+    rows.push(['Part of', named(records(data.parent_issues))])
+    rows.push(['Description', plain(data.description)])
+  }
+  return rows.filter(([, value]) => value).map(([label, value]) => `- ${label}: ${value}`)
+}
+
+const toolLine = (message: ExportedMessage): string => {
+  const calls = records(message.tool_calls)
+  if (calls.length === 0) return ''
+  const names = calls.map((call) => {
+    const name = line(call.name) || 'tool'
+    return call.status === 'error' ? `${name} (failed)` : name
+  })
+  return `tools: ${names.join(', ')}`
+}
+
+const answerLine = (message: ExportedMessage): string => {
+  const parts: string[] = []
+  const llm = message.llm
+  if (llm) {
+    const model = llm.served_model || llm.model
+    if (model) parts.push(`model ${model}`)
+    if (llm.served_model && llm.model && llm.model !== llm.served_model) {
+      parts.push(`asked as ${llm.model}`)
+    }
+    if (llm.provider) parts.push(`provider ${llm.provider}`)
+    if (llm.catalog_entry) parts.push(`catalog ${llm.catalog_entry}`)
+    if (llm.llm_turns) parts.push(`${llm.llm_turns} model call(s)`)
+    if (llm.prompt_tokens || llm.completion_tokens) {
+      parts.push(`tokens ${llm.prompt_tokens ?? 0} in, ${llm.completion_tokens ?? 0} out`)
+    }
+  }
+  if (message.timing_ms) parts.push(`${(message.timing_ms / 1000).toFixed(1)} s`)
+  const tools = toolLine(message)
+  if (tools) parts.push(tools)
+  return parts.join(' · ')
+}
+
+const modelsOf = (messages: ExportedMessage[]): string =>
+  [...new Set(messages.map((m) => m.llm?.served_model || m.llm?.model || '').filter(Boolean))].join(
+    ', '
+  )
+
+/** The conversation as Markdown: its subject, its own details, then the messages. */
+export const conversationMarkdown = (conversation: ExportedConversation): string => {
+  const { messages } = conversation
+  const title = line(conversation.entityData.title) || conversation.entityId
+  const first = messages.find((m) => m.at)?.at
+  const about: [string, string][] = [
+    ['Started', isoTime(first)],
+    ['Copied', conversation.copiedAt.toISOString()],
+    ['Messages', String(messages.length)],
+    ['Models', modelsOf(messages)],
+    ['Conversation id', conversation.sessionId ? `\`${conversation.sessionId}\`` : ''],
+    ['Opened at', line(conversation.pageUrl)],
+    ['Moirai', conversation.appVersion ? `v${conversation.appVersion}` : ''],
+  ]
+
+  const out: string[] = [`# ${title}`, '', ...subjectLines(conversation), '', '## Conversation', '']
+  out.push(...about.filter(([, value]) => value).map(([label, value]) => `- ${label}: ${value}`))
+
+  for (const message of messages) {
+    const who = message.role === 'user' ? 'You' : 'Moirai'
+    const at = isoTime(message.at)
+    out.push('', `### ${who}${at ? ` · ${at}` : ''}`, '', message.content.trim())
+    if (message.role === 'assistant') {
+      const details = answerLine(message)
+      if (details) out.push('', `_${details}_`)
+    }
+  }
+  return `${out.join('\n')}\n`
+}
+
+/** Puts text on the clipboard; false when the browser refuses. */
+export const copyText = async (text: string): Promise<boolean> => {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // Without a secure context (plain http on a home network) there is no
+    // clipboard API; the older way still works there.
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    try {
+      return document.execCommand('copy')
+    } catch {
+      return false
+    } finally {
+      area.remove()
+    }
+  }
+}

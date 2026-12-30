@@ -7,6 +7,7 @@ import { nextTick, ref, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { authFetch } from '../utils/authFetch'
+import { conversationMarkdown, copyText } from '../utils/conversationExport'
 
 // What answered a message, as POST /api/chat tells it. Kept with the message,
 // so a conversation opened again still says what each answer came from.
@@ -24,6 +25,8 @@ interface AnsweredBy {
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  // When it was sent or answered; a message stored before the copy has none.
+  at?: string
   tool_calls?: unknown[]
   tool_execution_errors?: number
   timing_ms?: number
@@ -126,6 +129,27 @@ const toggleDetails = (index: number) => {
   openDetails.value = open
 }
 
+// The whole conversation to the clipboard, with what it was about and what
+// answered: something to keep beside one's notes, or to paste elsewhere.
+const copyState = ref<'idle' | 'copied' | 'failed'>('idle')
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+
+const copyConversation = async () => {
+  const text = conversationMarkdown({
+    contextType: props.contextType,
+    entityId: props.entityId,
+    entityData: props.entityData,
+    messages: messages.value,
+    sessionId: sessionId.value,
+    pageUrl: window.location.href,
+    appVersion: __APP_VERSION__,
+    copiedAt: new Date(),
+  })
+  copyState.value = (await copyText(text)) ? 'copied' : 'failed'
+  clearTimeout(copyTimer)
+  copyTimer = setTimeout(() => (copyState.value = 'idle'), 2500)
+}
+
 const scrollToEnd = async () => {
   await nextTick()
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
@@ -140,6 +164,7 @@ const restore = async () => {
   const mine = ++generation
   messages.value = []
   openDetails.value = new Set()
+  copyState.value = 'idle'
   sessionId.value = null
   input.value = ''
   loading.value = false
@@ -208,7 +233,7 @@ const send = async () => {
   const context = contextPayload()
   const history = messages.value.map(({ role, content }) => ({ role, content }))
   input.value = ''
-  messages.value.push({ role: 'user', content: text })
+  messages.value.push({ role: 'user', content: text, at: new Date().toISOString() })
   loading.value = true
   void scrollToEnd()
 
@@ -230,6 +255,7 @@ const send = async () => {
       messages.value.push({
         role: 'assistant',
         content: stripInternalReminders(payload.response || ''),
+        at: new Date().toISOString(),
         tool_calls: toolCalls,
         tool_execution_errors: Number(payload.tool_execution_errors || 0),
         timing_ms: Number(payload.timing_ms || 0),
@@ -312,6 +338,22 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
           </div>
         </div>
         <p v-if="loading" class="chat-hint">Thinking…</p>
+        <p v-else-if="messages.length > 0" class="chat-copy-row">
+          <button
+            type="button"
+            class="chat-copy"
+            title="Copy the conversation with its details, as Markdown"
+            @click="copyConversation"
+          >
+            {{
+              copyState === 'copied'
+                ? 'Copied'
+                : copyState === 'failed'
+                  ? 'Could not copy'
+                  : 'Copy conversation'
+            }}
+          </button>
+        </p>
       </div>
     </div>
 
@@ -475,6 +517,40 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
 .chat-llm dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* The copy of the conversation: a quiet line after its last message. */
+.chat-copy-row {
+  margin: 0 0 8px;
+}
+
+.chat-copy {
+  min-width: 0;
+  min-height: 0;
+  padding: 2px 4px;
+  box-shadow: none;
+  border: 0;
+  position: relative;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.75rem;
+  text-decoration: underline;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+/* Small text, but room for a finger around it. */
+.chat-copy::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.chat-copy:hover,
+.chat-copy:focus-visible {
+  opacity: 1;
+  background: transparent;
 }
 
 .chat-form {

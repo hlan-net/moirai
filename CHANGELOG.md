@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Chat: a conversation can be copied, with what it was about
+A conversation of the side column could only be taken elsewhere by selecting the page's text, which loses what it was about and what answered.
+
+- After the last message there is "Copy conversation": the whole conversation goes to the clipboard as Markdown. Before the messages it says what the subject is (an article's source, time, link and its Events and Trends; an Issue's id, kind, status and members), when the conversation began and was copied, its id in the chat history, the page's address and the UI's version. Each answer is followed by its model, provider, catalog entry, tokens, time and the tools it called, as the "i" shows them.
+- A message is stored with the time it was sent or answered (`at`), so the copy can say when. Messages stored before this have no time.
+- UI only: nothing is added to the API.
+
 ### Event groups: one text on several sites is one source
 Papers of one owner publish each other's articles (Helsingin Sanomat and Aamulehti, for one), and many papers publish a news agency's article as it is. The grouping counted publishers by the domain of the link, so one article on two sites became an Event "reported by 2 sources", as weighty as an event two newsrooms wrote about. In production (1.0.1) at least 7 of 2 079 automatic Events rested on one text alone, and 11 showed more sources than they had texts.
 
