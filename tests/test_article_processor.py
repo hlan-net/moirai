@@ -223,3 +223,17 @@ def test_an_answer_that_does_not_tell_stores_nothing():
 
     assert stored is False
     mock_requests.post.assert_not_called()
+
+
+def test_a_malformed_link_does_not_stop_the_article():
+    article = {
+        "title": "One",
+        "link": "https://[bad",
+        "feed_url": "https://x.example/feed",
+        "guid": "1",
+    }
+    (other,) = _articles(
+        "https://x.example/feed", [("One", "https://x.example/1", "1")]
+    )
+
+    assert article_id(article) == article_id(other)  # the feed's host stands in

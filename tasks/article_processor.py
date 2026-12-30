@@ -65,7 +65,10 @@ def _site(article: dict) -> str:
     narrow a name only stores an article twice; too wide a one loses one.
     """
     for url in (article.get("link"), article.get("feed_url")):
-        host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
+        try:
+            host = (urlsplit(url or "").hostname or "").lower().rstrip(".")
+        except ValueError:  # a malformed address, such as "https://[bad"
+            continue
         if host:
             return host[4:] if host.startswith("www.") else host
     return ""
