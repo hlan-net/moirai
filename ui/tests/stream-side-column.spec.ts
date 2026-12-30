@@ -424,6 +424,35 @@ test('the conversation is copied as Markdown, with its subject and what answered
   )
 })
 
+test('a copied conversation about an event names the event', async ({ page }) => {
+  // No clipboard API, as on a page served over plain http: the older way is used.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+    document.execCommand = () => {
+      const area = document.activeElement as HTMLTextAreaElement
+      ;(window as unknown as { copied: string }).copied = area.value
+      return true
+    }
+  })
+  await mockApi(page)
+  await page.goto('/#/stream?open=issue:ev-1')
+  await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
+
+  await panel(page).getByRole('textbox', { name: 'Message' }).fill('How did it end?')
+  await panel(page).getByRole('button', { name: 'Send' }).click()
+  await expect(panel(page).getByText('It ended two–one.')).toBeVisible()
+  await panel(page).getByRole('button', { name: 'Copy conversation' }).click()
+  await expect(panel(page).getByRole('button', { name: 'Copied' })).toBeVisible()
+
+  const copied = await page.evaluate(() => (window as unknown as { copied: string }).copied)
+  expect(copied).toContain('# Derby aftermath')
+  expect(copied).toContain('- Subject: event')
+  expect(copied).toContain('- Id: `ev-1`')
+  expect(copied).toContain('- Status: active')
+  expect(copied).toContain('- Members: 2 article(s)')
+  expect(copied).toContain('- Description: What followed the derby.')
+})
+
 test('a stored answer shows its model; one stored before that shows none', async ({ page }) => {
   await mockApi(page, {
     stored: [

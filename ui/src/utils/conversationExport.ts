@@ -154,7 +154,7 @@ const messageBlock = (message: ExportedMessage): string[] => {
     '',
     `### ${who}${at ? ` · ${at}` : ''}`,
     '',
-    message.content.trim(),
+    str(message.content),
     ...(details ? ['', `_${details}_`] : []),
   ]
 }
