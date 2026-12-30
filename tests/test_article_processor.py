@@ -206,3 +206,20 @@ def test_www_does_not_make_another_site():
     (b,) = _articles("https://x.example/g", [("One", "https://x.example/1", "1")])
 
     assert article_id(a) == article_id(b)
+
+
+def test_an_answer_that_does_not_tell_stores_nothing():
+    (article,) = _articles(
+        "https://www.hs.fi/rss/tuoreimmat.xml",
+        [("Otsikko", "https://www.hs.fi/art-1.html", "hs-1")],
+    )
+    old_id = legacy_article_id(article)
+
+    with patch("tasks.article_processor.requests") as mock_requests:
+        mock_requests.head.side_effect = lambda url, **_: type(
+            "R", (), {"status_code": 503 if url.endswith(old_id) else 404}
+        )()
+        stored = ArticleProcessor().store_article(article)
+
+    assert stored is False
+    mock_requests.post.assert_not_called()

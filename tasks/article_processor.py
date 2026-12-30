@@ -188,9 +188,22 @@ class ArticleProcessor:
             logger.error(f"Error parsing feed {feed_url}: {err}")
             return "Unknown Feed", []
 
-    def _is_stored(self, doc_id: str) -> bool:
+    def _is_stored(self, doc_id: str) -> Optional[bool]:
+        """Whether the document exists; None when CouchDB did not say.
+
+        Only 404 means it does not: after another answer a write could
+        store an article that is there already.
+        """
         response = requests.head(f"{self.couchdb_url}/{doc_id}", timeout=10)
-        return response.status_code == 200
+        if response.status_code == 200:
+            return True
+        if response.status_code == 404:
+            return False
+        logger.error(
+            f"Could not tell whether article {doc_id} is stored: "
+            f"HTTP {response.status_code}"
+        )
+        return None
 
     def store_article(self, article: dict) -> bool:
         """Stores the article in CouchDB if it doesn't already exist.
@@ -208,11 +221,13 @@ class ArticleProcessor:
             )
 
         try:
-            if self._is_stored(article_hash):
+            # Stored unless CouchDB says it is not: an answer that does not
+            # tell leaves the article for the next fetch.
+            if self._is_stored(article_hash) is not False:
                 return False
             # An article stored by an earlier release is under its old id.
             legacy = legacy_article_id(article)
-            if legacy != article_hash and self._is_stored(legacy):
+            if legacy != article_hash and self._is_stored(legacy) is not False:
                 return False
 
             response = requests.post(self.couchdb_url, json=article, timeout=10)
