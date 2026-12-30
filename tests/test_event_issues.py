@@ -3,6 +3,8 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+from dataclasses import replace
+
 import pytest
 
 from tasks import event_issues
@@ -948,8 +950,6 @@ def test_the_issue_that_goes_in_a_merge_is_told_under_its_own_id(
 
 
 def test_a_copy_is_marked_in_the_issue_and_one_text_alone_makes_none() -> None:
-    from dataclasses import replace
-
     text = {f"word{i}": 1 / 3 for i in range(9)}
     a = replace(_article("a", "hs.fi", 3), words=text)
     b = replace(_article("b", "aamulehti.fi", 2), words=text)

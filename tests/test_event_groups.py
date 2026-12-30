@@ -477,3 +477,14 @@ def test_one_publisher_repeating_itself_is_not_a_copy() -> None:
     ]
 
     assert copies(members) == {}
+
+
+def test_an_article_without_a_publisher_is_not_copied_from() -> None:
+    members = [
+        _article("a", 0, "", words=_STORY),
+        _article("b", 2, "hs.fi", hours=1, words=_STORY),
+        _article("c", 4, "yle.fi", hours=2, words=_OWN_STORY),
+    ]
+
+    assert copies(members) == {}
+    assert sources(members) == {"hs.fi", "yle.fi"}

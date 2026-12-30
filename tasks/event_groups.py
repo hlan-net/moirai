@@ -233,13 +233,18 @@ def copies(members: Iterable[Article]) -> dict[str, str]:
     The original is the earliest article with that text; a copy of a copy
     names the same original. An article of the original's own publisher is
     not a copy here: one publisher is one source however often it writes.
+    An article whose publisher is not known is neither a copy nor copied:
+    it is no source, so a copy of it would leave its text without one.
     """
     originals: list[Article] = []
     found: dict[str, str] = {}
     for article in sorted(members, key=lambda a: (a.published, a.id)):
         for original in originals:
-            if original.publisher != article.publisher and same_text(
-                article.words, original.words
+            if (
+                article.publisher
+                and original.publisher
+                and original.publisher != article.publisher
+                and same_text(article.words, original.words)
             ):
                 found[article.id] = original.id
                 break
