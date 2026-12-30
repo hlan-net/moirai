@@ -8,12 +8,26 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { authFetch } from '../utils/authFetch'
 
+// What answered a message, as POST /api/chat tells it. Kept with the message,
+// so a conversation opened again still says what each answer came from.
+interface AnsweredBy {
+  provider: string
+  model: string
+  catalog_entry?: string
+  endpoint?: string
+  served_model?: string
+  llm_turns?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+}
+
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
   tool_calls?: unknown[]
   tool_execution_errors?: number
   timing_ms?: number
+  llm?: AnsweredBy
 }
 
 const props = defineProps<{
@@ -50,6 +64,68 @@ const stripInternalReminders = (content: string) =>
 const renderMarkdown = (content: string) =>
   DOMPurify.sanitize(marked.parse(content || '') as string)
 
+// Only what the page shows is taken from the answer, and only as text or a
+// number: a stored conversation may hold anything.
+const str = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+const count = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+
+const answeredBy = (raw: unknown): AnsweredBy | undefined => {
+  if (!raw || typeof raw !== 'object') return undefined
+  const llm = raw as Record<string, unknown>
+  const provider = str(llm.provider)
+  const model = str(llm.model)
+  if (!provider && !model) return undefined
+  return {
+    provider,
+    model,
+    catalog_entry: str(llm.catalog_entry) || undefined,
+    endpoint: str(llm.endpoint) || undefined,
+    served_model: str(llm.served_model) || undefined,
+    llm_turns: count(llm.llm_turns),
+    prompt_tokens: count(llm.prompt_tokens),
+    completion_tokens: count(llm.completion_tokens),
+  }
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  ollama: 'Ollama',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  aisa: 'AISA',
+}
+
+// The rows of an answer's details, in the order one asks: what, where, how much.
+const detailRows = (message: ChatMessage): [string, string][] => {
+  const llm = message.llm
+  if (!llm) return []
+  const rows: [string, string][] = []
+  if (llm.model) rows.push(['Model', llm.model])
+  if (llm.served_model) rows.push(['Answered as', llm.served_model])
+  if (llm.provider) rows.push(['Provider', PROVIDER_NAMES[llm.provider] || llm.provider])
+  if (llm.endpoint) rows.push(['Endpoint', llm.endpoint])
+  if (llm.catalog_entry) {
+    rows.push([
+      'Model catalog',
+      llm.catalog_entry === 'default' ? 'environment default' : llm.catalog_entry,
+    ])
+  }
+  if (llm.llm_turns) rows.push(['Model calls', String(llm.llm_turns)])
+  if (llm.prompt_tokens || llm.completion_tokens) {
+    rows.push(['Tokens', `${llm.prompt_tokens ?? 0} in, ${llm.completion_tokens ?? 0} out`])
+  }
+  if (message.timing_ms) rows.push(['Time', `${(message.timing_ms / 1000).toFixed(1)} s`])
+  return rows
+}
+
+// The answers whose details are open, by their place in the conversation.
+const openDetails = ref(new Set<number>())
+const toggleDetails = (index: number) => {
+  const open = new Set(openDetails.value)
+  if (!open.delete(index)) open.add(index)
+  openDetails.value = open
+}
+
 const scrollToEnd = async () => {
   await nextTick()
   if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight
@@ -63,6 +139,7 @@ const scrollToStart = () => {
 const restore = async () => {
   const mine = ++generation
   messages.value = []
+  openDetails.value = new Set()
   sessionId.value = null
   input.value = ''
   loading.value = false
@@ -79,9 +156,9 @@ const restore = async () => {
     const latest = Array.isArray(sessions) ? sessions[0] : null
     if (!latest) return
     sessionId.value = latest._id
-    messages.value = (Array.isArray(latest.messages) ? latest.messages : []).filter(
-      (m: ChatMessage) => (m.role === 'user' || m.role === 'assistant') && m.content
-    )
+    messages.value = (Array.isArray(latest.messages) ? latest.messages : [])
+      .filter((m: ChatMessage) => (m.role === 'user' || m.role === 'assistant') && m.content)
+      .map((m: ChatMessage) => ({ ...m, llm: answeredBy(m.llm) }))
     void scrollToEnd()
   } catch (error) {
     if (mine === generation) console.error('Failed to load the conversation:', error)
@@ -103,13 +180,19 @@ const ensureSession = async (firstMessage: string, context: object, mine: number
   if (mine === generation) sessionId.value = created._id
 }
 
+const sessionModel = () => {
+  const llm = [...messages.value].reverse().find((m) => m.llm)?.llm
+  return llm ? { model: llm.served_model || llm.model, llm_endpoint: llm.provider } : {}
+}
+
 const persist = async (context: object) => {
   if (!sessionId.value) return
   try {
     await authFetch(`/api/chat/history/${sessionId.value}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: messages.value, context }),
+      // The session names the model of its latest answer, as the export shows it.
+      body: JSON.stringify({ messages: messages.value, context, ...sessionModel() }),
     })
   } catch (error) {
     console.error('Failed to save the conversation:', error)
@@ -150,6 +233,7 @@ const send = async () => {
         tool_calls: toolCalls,
         tool_execution_errors: Number(payload.tool_execution_errors || 0),
         timing_ms: Number(payload.timing_ms || 0),
+        llm: answeredBy(payload.llm),
       })
     } else {
       const body = await response.text()
@@ -193,7 +277,31 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
           class="chat-message"
           :class="message.role"
         >
-          <div class="chat-role">{{ message.role === 'user' ? 'You' : 'Moirai' }}</div>
+          <div class="chat-role">
+            {{ message.role === 'user' ? 'You' : 'Moirai' }}
+            <button
+              v-if="message.llm"
+              type="button"
+              class="chat-info"
+              aria-label="What answered this"
+              title="What answered this"
+              :aria-expanded="openDetails.has(index)"
+              :aria-controls="`chat-llm-${index}`"
+              @click="toggleDetails(index)"
+            >
+              i
+            </button>
+          </div>
+          <dl
+            v-if="message.llm && openDetails.has(index)"
+            :id="`chat-llm-${index}`"
+            class="chat-llm"
+          >
+            <template v-for="[label, value] in detailRows(message)" :key="label">
+              <dt>{{ label }}</dt>
+              <dd>{{ value }}</dd>
+            </template>
+          </dl>
           <div v-if="message.role === 'user'" class="chat-text">{{ message.content }}</div>
           <div v-else class="chat-text markdown" v-html="renderMarkdown(message.content)"></div>
           <div v-if="message.tool_calls?.length" class="chat-meta">
@@ -260,6 +368,9 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
   text-transform: uppercase;
   letter-spacing: 0.04em;
   opacity: 0.7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .chat-text {
@@ -306,6 +417,64 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
   margin-top: 2px;
   font-size: 0.75rem;
   opacity: 0.65;
+}
+
+/* What answered: a small "i" beside the name opens it; nothing else shows. */
+.chat-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  /* Smaller than the page's buttons on purpose; see ::after for the finger. */
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  box-shadow: none;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.7rem;
+  font-style: italic;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  position: relative;
+}
+
+/* A finger needs more than 16 px: the area around the circle counts too. */
+.chat-info::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+
+.chat-info:hover,
+.chat-info[aria-expanded='true'] {
+  background: var(--border-color);
+}
+
+.chat-llm {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 10px;
+  margin: 4px 0 6px;
+  padding: 4px 8px;
+  border-inline-start: 2px solid var(--border-color);
+  font-size: 0.75rem;
+}
+
+.chat-llm dt {
+  opacity: 0.65;
+}
+
+.chat-llm dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .chat-form {

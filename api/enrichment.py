@@ -109,6 +109,23 @@ def _member_rows(member_type, member_ids):
     )
 
 
+def issues_holding(issue_id):
+    """The Issues that have this one as a member: the Trends of an Event.
+
+    Read from the members view; empty when the view cannot answer, for this
+    is said beside the Issue and is no reason to fail its read.
+    """
+    rows = _member_rows("issue", [issue_id])
+    held_by = []
+    for row in rows or []:
+        summary = _summary_of_row(row)
+        if summary["title"] and all(e["id"] != summary["id"] for e in held_by):
+            held_by.append(
+                {key: summary[key] for key in ("id", "title", "kind", "origin")}
+            )
+    return held_by
+
+
 def _summary_of_row(row):
     value = row.get("value") or {}
     return {
@@ -221,12 +238,12 @@ def _issue_summary(issue):
         "kind": issue.get("kind"),
         "status": issue.get("status"),
         "origin": issue.get("origin"),
-        "sources": _source_count(issue),
-        "languages": _language_count(issue),
+        "sources": source_count(issue),
+        "languages": language_count(issue),
     }
 
 
-def _language_count(issue):
+def language_count(issue):
     """In how many languages an Event of the grouping is reported (#469).
 
     The same count as the members view makes: the distinct codes of
@@ -241,7 +258,7 @@ def _language_count(issue):
     return len({code for code in event["languages"] if isinstance(code, str) and code})
 
 
-def _source_count(issue):
+def source_count(issue):
     """How many publishers report an Event of the grouping; None for others.
 
     The same count as the members view makes (``ISSUE_MEMBERS_VIEWS``): only

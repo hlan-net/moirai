@@ -142,6 +142,70 @@ const ISSUES: Record<string, object> = {
       },
     ],
   },
+  // A Trend of the trend linking (#393): its events say when they were
+  // reported, one has lost its articles and one no longer exists.
+  'tr-auto': {
+    _id: 'tr-auto',
+    title: 'Storms of the autumn',
+    description: '',
+    kind: 'trend',
+    status: 'active',
+    origin: 'trend_link',
+    members: [
+      { type: 'issue', id: 'ev-first' },
+      { type: 'issue', id: 'ev-auto' },
+      { type: 'issue', id: 'ev-middle' },
+    ],
+    nested_issues: [
+      {
+        id: 'ev-first',
+        title: 'First storm of the season',
+        kind: 'event',
+        article_links: [],
+        first_published: '2026-10-03T08:00:00+00:00',
+        last_published: '2026-10-04T09:00:00+00:00',
+        gone: true,
+      },
+      {
+        id: 'ev-auto',
+        title: 'Storm hits the coast',
+        kind: 'event',
+        article_links: ['https://example.com/storm', 'https://news.example/storm'],
+        first_published: '2026-12-01T08:00:00+00:00',
+        last_published: '2026-12-02T09:00:00+00:00',
+        sources: 3,
+        languages: 2,
+        archived: false,
+      },
+      {
+        id: 'ev-middle',
+        title: 'Ferries cancelled',
+        kind: 'event',
+        article_links: [],
+        first_published: '2026-11-10T08:00:00+00:00',
+        last_published: '2026-11-10T19:00:00+00:00',
+        sources: 2,
+        languages: 1,
+        archived: true,
+      },
+    ],
+    parent_issues: [],
+  },
+  // An Event that two Trends hold.
+  'ev-in-trends': {
+    _id: 'ev-in-trends',
+    title: 'Ferries cancelled',
+    description: '',
+    kind: 'event',
+    status: 'active',
+    origin: 'event_group',
+    members: [{ type: 'article', id: 'https://example.com/ferries' }],
+    nested_issues: [],
+    parent_issues: [
+      { id: 'tr-auto', title: 'Storms of the autumn', kind: 'trend', origin: 'trend_link' },
+      { id: 'tr-1', title: 'League finances', kind: 'trend', origin: null },
+    ],
+  },
 }
 
 interface Calls {
@@ -196,7 +260,21 @@ const mockApi = async (
     if (url.pathname === '/api/chat' && method === 'POST') {
       calls.chatBodies.push(request.postDataJSON())
       return route.fulfill({
-        json: { response: 'It ended **two–one**.', tool_calls: [], timing_ms: 12 },
+        json: {
+          response: 'It ended **two–one**.',
+          tool_calls: [],
+          timing_ms: 1234,
+          llm: {
+            provider: 'aisa',
+            model: 'chat-default',
+            served_model: 'llama3.2:3b',
+            catalog_entry: 'cluster-chat',
+            endpoint: 'http://aisa.example/v1',
+            llm_turns: 2,
+            prompt_tokens: 900,
+            completion_tokens: 40,
+          },
+        },
       })
     }
     return route.fulfill({ json: [] })
@@ -255,6 +333,75 @@ test('a conversation is sent with its subject, shown and saved', async ({ page }
 
   await expect.poll(() => calls.saved.length).toBe(1)
   expect(calls.saved[0].messages as unknown[]).toHaveLength(2)
+})
+
+test('an answer says which model gave it, and the conversation keeps that', async ({ page }) => {
+  const calls = await mockApi(page)
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+
+  await panel(page).getByRole('textbox', { name: 'Message' }).fill('How did it end?')
+  await panel(page).getByRole('button', { name: 'Send' }).click()
+
+  // Nothing about the model shows until the small "i" of the answer is pressed.
+  const answeredBy = panel(page).locator('.chat-llm')
+  const info = panel(page).getByRole('button', { name: 'What answered this' })
+  await expect(panel(page).getByText('It ended two–one.')).toBeVisible()
+  await expect(answeredBy).toHaveCount(0)
+  await expect(info).toHaveAttribute('aria-expanded', 'false')
+  await info.click()
+  await expect(info).toHaveAttribute('aria-expanded', 'true')
+  const rows = await answeredBy
+    .locator('dt')
+    .evaluateAll((terms) => terms.map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]))
+  expect(rows).toEqual([
+    ['Model', 'chat-default'],
+    ['Answered as', 'llama3.2:3b'],
+    ['Provider', 'AISA'],
+    ['Endpoint', 'http://aisa.example/v1'],
+    ['Model catalog', 'cluster-chat'],
+    ['Model calls', '2'],
+    ['Tokens', '900 in, 40 out'],
+    ['Time', '1.2 s'],
+  ])
+
+  await info.click()
+  await expect(answeredBy).toHaveCount(0)
+
+  await expect.poll(() => calls.saved.length).toBe(1)
+  const saved = calls.saved[0] as { messages: any[]; model: string; llm_endpoint: string }
+  expect(saved.messages[1].llm.served_model).toBe('llama3.2:3b')
+  expect(saved.model).toBe('llama3.2:3b')
+  expect(saved.llm_endpoint).toBe('aisa')
+})
+
+test('a stored answer shows its model; one stored before that shows none', async ({ page }) => {
+  await mockApi(page, {
+    stored: [
+      {
+        _id: 'session-9',
+        messages: [
+          { role: 'user', content: 'Who scored?' },
+          { role: 'assistant', content: 'The captain.' },
+          { role: 'user', content: 'When?' },
+          {
+            role: 'assistant',
+            content: 'Late.',
+            llm: { provider: 'ollama', model: 'qwen3:1.7b', endpoint: { not: 'text' } },
+          },
+        ],
+      },
+    ],
+  })
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+
+  await expect(panel(page).getByText('Late.')).toBeVisible()
+  const info = panel(page).getByRole('button', { name: 'What answered this' })
+  await expect(info).toHaveCount(1)
+  await info.click()
+  await expect(panel(page).locator('.chat-llm dt')).toHaveText(['Model', 'Provider'])
+  await expect(panel(page).locator('.chat-llm dd')).toHaveText(['qwen3:1.7b', 'Ollama'])
 })
 
 test('an earlier conversation about the same subject continues', async ({ page }) => {
@@ -576,4 +723,46 @@ test('an automatic event in several languages says so on the flag and in the col
     name: 'Open the event of Storm Warning, reported by 3 sources',
   })
   await expect(plain).not.toHaveClass(/dot-ring/)
+})
+
+test('an automatic trend lists its events in time, newest first', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/#/stream?open=issue:tr-auto')
+
+  await expect(panel(page).getByRole('heading', { name: 'Storms of the autumn' })).toBeVisible()
+  await expect(panel(page).getByTestId('automatic-trend')).toContainText('3 events')
+  await expect(panel(page).getByTestId('automatic-trend')).toContainText(
+    'linked automatically. The linking can be wrong.'
+  )
+
+  const entries = panel(page).getByTestId('trend-timeline').getByRole('listitem')
+  await expect(entries).toHaveCount(3)
+  await expect(entries.nth(0)).toContainText('Storm hits the coast')
+  await expect(entries.nth(0)).toContainText('3 sources · 2 languages')
+  await expect(entries.nth(1)).toContainText('Ferries cancelled')
+  await expect(entries.nth(1)).toContainText('2 sources · articles expired')
+  await expect(entries.nth(2)).toContainText('First storm of the season')
+  await expect(entries.nth(2)).toContainText('No longer kept')
+  await expect(entries.nth(0).locator('time')).toHaveAttribute(
+    'datetime',
+    '2026-12-01T08:00:00.000Z'
+  )
+
+  // An event that no longer exists is named, not opened.
+  await expect(entries.nth(2).getByRole('button')).toHaveCount(0)
+  // The others open in the same column.
+  await entries.nth(0).getByRole('button', { name: 'Storm hits the coast' }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Storm hits the coast' })).toBeVisible()
+  await expect(page).toHaveURL(/open=issue:ev-auto/)
+})
+
+test('an event names the trends that hold it, and opens them', async ({ page }) => {
+  await mockApi(page)
+  await page.goto('/#/stream?open=issue:ev-in-trends')
+
+  const parents = panel(page).getByTestId('parent-issues')
+  await expect(parents.getByRole('button')).toHaveCount(2)
+  await parents.getByRole('button', { name: 'Storms of the autumn' }).click()
+  await expect(panel(page).getByRole('heading', { name: 'Storms of the autumn' })).toBeVisible()
+  await expect(panel(page).getByTestId('trend-timeline')).toBeVisible()
 })
