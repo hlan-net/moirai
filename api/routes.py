@@ -29,7 +29,9 @@ from .bluesky_ops import (
     bluesky_credentials,
     bluesky_uri_to_url,
     existing_bluesky_post,
+    fit_post_text,
     post_to_bluesky,
+    propose_article_post_text,
     propose_issue_post_text,
     BLUESKY_MAX_CHARS,
 )
@@ -45,6 +47,9 @@ from .validation import (
     ConfigUpdateRequest,
     IssueCreateRequest,
     request_json_object,
+    ShareArticlePreviewRequest,
+    ShareArticleRequest,
+    ShareIssuePreviewRequest,
     ShareIssueRequest,
 )
 from .validation import LlmCatalogUpdateRequest
@@ -1095,70 +1100,118 @@ def get_mythology():
     )
 
 
-@api_blueprint.route("/issues/<issue_id>/share", methods=["POST"])
-@jwt_required
-@limiter.limit("10/minute")
-def share_issue(issue_id: str):
-    """Share an issue to a social platform (currently Bluesky).
+# A failed call does not say the post is not out: the answer may have been
+# lost after Bluesky published it (#494).
+BLUESKY_POST_FAILED = (
+    "Bluesky post failed. It may still have been published; "
+    "check the account before trying again."
+)
 
-    An Issue already shared is refused with 409 and the URL of its post
-    (#494). When the model cannot write the post, nothing is posted (502,
-    #495). When Bluesky fails the answer is 502 too, but the post may have
-    gone out. A post that could not be recorded on the Issue is still 200,
-    with a ``warning`` not to post it again.
+
+def _issue_to_share(issue_id: str, model):
+    """Check a share request for an Issue (#474): the validated request, the
+    Issue and the deployment's Bluesky credentials, or the error response.
+
+    An Issue that was already shared is refused with 409 and the URL of its
+    post (#494): nothing is proposed and nothing is posted.
     """
+    try:
+        validated = model(**request_json_object())
+    except ValidationError as exc:
+        return None, None, None, (jsonify({"error": str(exc)}), 400)
+
+    handle, app_password = bluesky_credentials()
+    if not handle or not app_password:
+        error = {"error": "Bluesky credentials not configured"}
+        return None, None, None, (jsonify(error), 400)
+
     issue = fetch_from_couchdb("issues", issue_id)
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
-
-    try:
-        ShareIssueRequest(**request.json)
-    except (ValidationError, TypeError) as exc:
-        return jsonify({"error": str(exc)}), 400
-
-    bluesky_handle, bluesky_app_password = bluesky_credentials()
-    if not bluesky_handle or not bluesky_app_password:
-        return jsonify({"error": "Bluesky credentials not configured"}), 400
 
     posted = existing_bluesky_post(issue)
     if posted:
         error = {
             "error": "This Issue was already shared to Bluesky",
             "uri": posted,
-            "url": bluesky_uri_to_url(posted, bluesky_handle) or posted,
+            "url": bluesky_uri_to_url(posted, handle) or posted,
         }
-        return jsonify(error), 409
+        return None, None, None, (jsonify(error), 409)
+    return validated, issue, (handle, app_password), None
+
+
+@api_blueprint.route("/issues/<issue_id>/share/preview", methods=["POST"])
+@admin_required
+@limiter.limit("10/minute")
+def share_issue_preview(issue_id: str):
+    """Propose the text of a post about an Issue; nothing is posted.
+
+    ``generated`` is false when the model could not write it and the text is
+    the Issue's title and description (#495): the reader decides. The model's
+    text is not cut, so the reader sees all of it and shortens it to fit.
+    """
+    _, issue, _, error = _issue_to_share(issue_id, ShareIssuePreviewRequest)
+    if error:
+        return error
 
     llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
     proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+    body = {
+        "text": proposal.text,
+        "generated": proposal.generated,
+        "max_chars": BLUESKY_MAX_CHARS,
+    }
     if not proposal.generated:
-        error = {"error": "The model could not write the post; nothing was posted"}
-        return jsonify(error), 502
-    post_text = proposal.text[:BLUESKY_MAX_CHARS]
+        body["warning"] = (
+            "The model could not write the post. The text is the Issue's "
+            "title and description."
+        )
+    return jsonify(body)
+
+
+@api_blueprint.route("/issues/<issue_id>/share", methods=["POST"])
+@admin_required
+@limiter.limit("10/minute")
+def share_issue(issue_id: str):
+    """Share an Issue to Bluesky, from the deployment's account.
+
+    With ``text``, exactly that is posted (the review step of the side
+    column, #474). Without it the model writes the post and it is sent
+    unseen; if the model fails, nothing is posted (502, #495). The post is
+    text only: an Issue has no address a reader outside the deployment can
+    open. The post's URI is recorded in the Issue's ``social_posts``.
+    """
+    validated, issue, credentials, error = _issue_to_share(issue_id, ShareIssueRequest)
+    if error:
+        return error
+
+    post_text = validated.text
+    if post_text is None:
+        llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
+        proposal = propose_issue_post_text(issue, articles_of_issue(issue), llm_config)
+        if not proposal.generated:
+            error = {"error": "The model could not write the post; nothing was posted"}
+            return jsonify(error), 502
+        post_text = proposal.text[:BLUESKY_MAX_CHARS]
 
     try:
-        post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
+        post_uri = post_to_bluesky(*credentials, post_text)
     except Exception:
         # The post may be public already (a timeout after Bluesky accepted
         # it), so the answer does not say that nothing was posted.
         logger.error("Bluesky post failed", exc_info=True)
-        return (
-            jsonify(
-                {
-                    "error": "Bluesky post failed. It may still have been "
-                    "published; check the account before trying again."
-                }
-            ),
-            502,
-        )
+        return jsonify({"error": BLUESKY_POST_FAILED}), 502
 
-    social_posts = issue.get("social_posts") or {}
+    # The post is out: a stored `social_posts` that is not an object (which
+    # existing_bluesky_post() reads as "not shared") must not fail the record.
+    stored = issue.get("social_posts")
+    social_posts = dict(stored) if isinstance(stored, dict) else {}
     social_posts["bluesky"] = post_uri
     recorded = update_couchdb_doc_safe(
         "issues", issue_id, {"social_posts": social_posts}
     )
 
-    post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
+    post_url = bluesky_uri_to_url(post_uri, credentials[0]) or post_uri
     body = {"status": "shared", "uri": post_uri, "url": post_url}
     if not recorded:
         # The post is public; only the record is missing, so the next share
@@ -1174,6 +1227,91 @@ def share_issue(issue_id: str):
             "Do not post it again."
         )
     return jsonify(body)
+
+
+def _article_to_share(model):
+    """Check a share request for an article (#379): the validated request,
+    the article it names and the deployment's Bluesky credentials, or the
+    error response to return.
+
+    The stream knows an article by its link (its `_id` there is the feed
+    item's guid, which is the link), not by the CouchDB id, a hash that no
+    feed carries; so the article is named in the body, not in the path.
+    """
+    try:
+        validated = model(**request_json_object())
+    except ValidationError as exc:
+        return None, None, None, (jsonify({"error": str(exc)}), 400)
+
+    handle, app_password = bluesky_credentials()
+    if not handle or not app_password:
+        error = {"error": "Bluesky credentials not configured"}
+        return None, None, None, (jsonify(error), 400)
+
+    found = query_couchdb("articles", {"link": validated.link}, limit=1)
+    if not found:
+        abort(404, description="Article not found")
+    return validated, found[0], (handle, app_password), None
+
+
+@api_blueprint.route("/articles/share/preview", methods=["POST"])
+@admin_required
+@limiter.limit("10/minute")
+def share_article_preview():
+    """Propose the text of a post about an article; nothing is posted."""
+    validated, article, _, error = _article_to_share(ShareArticlePreviewRequest)
+    if error:
+        return error
+
+    link = article.get("link", validated.link)
+    llm_config = resolve_llm_config(PURPOSE_SOCIAL_EXPORT)
+    proposal = propose_article_post_text(article, llm_config)
+    try:
+        text = fit_post_text(proposal.text, link) if proposal.text else ""
+    except ValueError:
+        text = ""
+    body = {
+        "text": text,
+        "link": link,
+        "max_chars": BLUESKY_MAX_CHARS,
+        "generated": proposal.generated,
+    }
+    if not text:
+        # A link too long to leave room for any text: the reader writes it.
+        body["warning"] = (
+            "The article's link leaves no room for a text: write the post yourself."
+        )
+    elif not proposal.generated:
+        body["warning"] = (
+            "The model could not write the post: this is the article's title."
+        )
+    return jsonify(body)
+
+
+@api_blueprint.route("/articles/share", methods=["POST"])
+@admin_required
+@limiter.limit("10/minute")
+def share_article():
+    """Post exactly the text the reader reviewed (the link is added if the
+    text does not hold it). Nothing is stored on the article."""
+    validated, article, credentials, error = _article_to_share(ShareArticleRequest)
+    if error:
+        return error
+
+    link = article.get("link", validated.link)
+    try:
+        text = fit_post_text(validated.text, link)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    try:
+        post_uri = post_to_bluesky(*credentials, text, link=link)
+    except Exception:
+        logger.error("Bluesky post failed", exc_info=True)
+        return jsonify({"error": BLUESKY_POST_FAILED}), 502
+
+    post_url = bluesky_uri_to_url(post_uri, credentials[0]) or post_uri
+    return jsonify({"status": "shared", "uri": post_uri, "url": post_url})
 
 
 # --- Config ---
