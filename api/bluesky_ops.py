@@ -235,11 +235,23 @@ def existing_bluesky_post(issue: dict) -> Optional[str]:
 
 # The key in an Issue's ``social_posts`` that says a share is under way.
 SHARE_PENDING = "bluesky_pending"
-# A claim older than this counts as left by a share that did not finish. It is
-# longer than the API's default request limit (GUNICORN_TIMEOUT, 300 s). A share
-# that is slower still (that limit can be raised, and the MCP server has none)
-# renews its claim before it posts, and does not post if it was taken over.
-SHARE_CLAIM_MINUTES = 10
+
+
+def _share_claim_minutes() -> float:
+    """How long a claim lasts: 10 minutes, or twice the API's request limit
+    (GUNICORN_TIMEOUT, 300 s by default) when that is longer, so that a share
+    still running is not taken for one that did not finish."""
+    try:
+        limit = int(os.environ.get("GUNICORN_TIMEOUT", "300"))
+    except ValueError:
+        limit = 300
+    return max(10, 2 * limit / 60)
+
+
+# A claim older than this counts as left by a share that did not finish. A
+# share that is slower still (the MCP server has no request limit) renews its
+# claim before it posts, and does not post if it was taken over.
+SHARE_CLAIM_MINUTES = _share_claim_minutes()
 
 SHARE_FREE = "free"
 SHARE_SHARED = "shared"

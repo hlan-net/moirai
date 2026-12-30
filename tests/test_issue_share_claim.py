@@ -232,10 +232,16 @@ def test_where_an_issue_stands(issue: dict, expected: str) -> None:
     assert issue_share_state(issue) == expected
 
 
-def test_the_claim_outlasts_the_longest_request() -> None:
-    limit = int(os.environ.get("GUNICORN_TIMEOUT", 300))
+@pytest.mark.parametrize(
+    "limit, minutes",
+    [(None, 10), ("300", 10), ("60", 10), ("600", 20), ("0", 10), ("x", 10)],
+)
+def test_the_claim_outlasts_the_longest_request(monkeypatch, limit, minutes) -> None:
+    monkeypatch.delenv("GUNICORN_TIMEOUT", raising=False)
+    if limit is not None:
+        monkeypatch.setenv("GUNICORN_TIMEOUT", limit)
 
-    assert SHARE_CLAIM_MINUTES * 60 > limit
+    assert bluesky_ops._share_claim_minutes() == minutes
 
 
 # --- The claim ---

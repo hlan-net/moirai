@@ -61,7 +61,7 @@ A share now **claims** the Issue before the model is asked (`claim_issue_share()
 | The Issue | A share is |
 | --- | --- |
 | has `social_posts.bluesky` | refused, with the earlier post (`reason: "shared"`) |
-| has a claim younger than 10 minutes | refused: another share is under way (`reason: "in_progress"`; 409 from the routes, the preview too, a validation error from the tool) |
+| has a claim younger than 10 minutes (see below) | refused: another share is under way (`reason: "in_progress"`; 409 from the routes, the preview too, a validation error from the tool) |
 | has a claim older than that | **unfinished**, below |
 | has neither | claimed and posted |
 
@@ -69,9 +69,9 @@ How a claim ends:
 
 - **The post is recorded**: the record replaces the claim (`record_issue_share()`).
 - **Nothing was posted, for certain**: the model wrote no text, or Bluesky refused the request (a failed sign-in, a bad request, a rate limit; `post_was_refused()` tells by the type of the error). The claim is taken back and the Issue can be shared again at once.
-- **Otherwise the claim stays**: the post failed in a way that does not say whether it went out (a timeout, a lost connection, an error of the server), or it went out and could not be recorded, or the process died. After 10 minutes, which is longer than a request lives by default (`GUNICORN_TIMEOUT`, 300 s), the share reads as unfinished.
+- **Otherwise the claim stays**: the post failed in a way that does not say whether it went out (a timeout, a lost connection, an error of the server), or it went out and could not be recorded, or the process died. After 10 minutes, or twice the API's request limit (`GUNICORN_TIMEOUT`, 300 s by default) when that is longer, the share reads as unfinished.
 
-A share can still be slower than that: the limit can be raised, and a call of the MCP tool has none. So a share **renews its claim right before it posts** (`renew_issue_share()`), and does not post when another share has taken the Issue over. Releasing the claim and recording the post check the same thing by the id, so a late share never removes the claim of another or overwrites its post.
+A share can still be slower than that, since a call of the MCP tool has no limit. So a share **renews its claim right before it posts** (`renew_issue_share()`), and does not post when another share has taken the Issue over. Releasing the claim and recording the post check the same thing by the id, so a late share never removes the claim of another or overwrites its post.
 
 **An unfinished share** may have posted, so nothing shares that Issue unseen any more: `publish_to_bluesky` and the share route without `text` are refused (`reason: "unfinished"`) and say to check the account. A person can still share it, so that a crashed share does not keep the Issue forever: the preview answers with `unfinished: true` and a `warning` that the post may be out, the side column shows it above the text, and a share with a reviewed `text` takes the claim over and posts.
 
