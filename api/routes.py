@@ -42,8 +42,9 @@ from .bluesky_ops import (
     existing_bluesky_post,
     issue_share_state,
     post_was_refused,
-    recorded_social_posts,
+    record_issue_share,
     release_issue_share,
+    renew_issue_share,
     fit_post_text,
     post_to_bluesky,
     propose_article_post_text,
@@ -1263,6 +1264,12 @@ def share_issue(issue_id: str):
         error = {"error": "The model could not write the post; nothing was posted"}
         return jsonify(error), 502
 
+    # The model may have been slow: post only while the claim is ours.
+    claim = renew_issue_share(claim)
+    refusal = _claim_refusal(claim, credentials[0])
+    if refusal:
+        return refusal
+
     try:
         post_uri = post_to_bluesky(*credentials, post_text)
     except Exception as exc:
@@ -1275,9 +1282,7 @@ def share_issue(issue_id: str):
         return jsonify({"error": BLUESKY_POST_FAILED}), 502
 
     # The post is out: the record replaces the claim.
-    recorded = update_couchdb_doc_safe(
-        "issues", issue_id, {"social_posts": recorded_social_posts(issue, post_uri)}
-    )
+    recorded = record_issue_share(claim, post_uri)
 
     post_url = bluesky_uri_to_url(post_uri, credentials[0]) or post_uri
     body = {"status": "shared", "uri": post_uri, "url": post_url}

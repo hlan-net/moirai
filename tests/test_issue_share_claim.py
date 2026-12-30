@@ -30,7 +30,9 @@ from api.bluesky_ops import (  # noqa: E402
     claim_issue_share,
     issue_share_state,
     post_was_refused,
+    record_issue_share,
     release_issue_share,
+    renew_issue_share,
 )
 from mcp_service import main  # noqa: E402,F401  (imports the tool modules)
 from mcp_service.core import mcp  # noqa: E402
@@ -140,14 +142,10 @@ def world(monkeypatch, store):
         patch("api.routes.articles_of_issue", return_value=[]),
         patch("api.routes.resolve_llm_config", return_value=llm),
         patch("api.routes.post_to_bluesky", post),
-        patch("api.routes.update_couchdb_doc_safe", side_effect=store.update_safe),
         patch.object(social_export, "fetch_from_couchdb", side_effect=store.fetch),
         patch.object(social_export, "articles_of_issue", return_value=[]),
         patch.object(social_export, "resolve_llm_config", return_value=llm),
         patch.object(social_export, "post_to_bluesky", post),
-        patch.object(
-            social_export, "update_couchdb_doc_safe", side_effect=store.update_safe
-        ),
     ):
         store.provider = provider
         store.post = post
@@ -393,6 +391,93 @@ def test_the_preview_is_refused_while_a_share_is_under_way(world) -> None:
     world.provider.create_chat_completion.assert_not_called()
 
 
+# --- A share slower than its claim (the request limit can be raised) ---
+
+
+def _taken_over(store: Store) -> None:
+    """The claim grows old and a reviewed share takes the Issue over."""
+    store.age_claim(SHARE_CLAIM_MINUTES + 1)
+    assert claim_issue_share(store.fetch("issues", "i1"), True).state == "claimed"
+
+
+@pytest.mark.parametrize("call", [_share, _publish])
+def test_a_share_that_was_taken_over_does_not_post(world, call) -> None:
+    def write(*args, **kwargs):
+        _taken_over(world)
+        return _answer(WRITTEN)
+
+    world.provider.create_chat_completion.side_effect = write
+    answer = call()
+
+    world.post.assert_not_called()
+    if call is _share:
+        assert answer.status_code == 409
+        assert answer.get_json()["reason"] == "in_progress"
+    else:
+        assert answer["data"]["reason"] == "in_progress"
+    # The other share's claim is still there.
+    assert issue_share_state(world.doc) == "in_progress"
+
+
+def test_a_slow_share_that_nobody_took_over_posts(world) -> None:
+    def write(*args, **kwargs):
+        world.age_claim(SHARE_CLAIM_MINUTES + 1)
+        return _answer(WRITTEN)
+
+    def post(*args, **kwargs):
+        # Renewed: nobody can take the Issue over while the post goes out.
+        assert issue_share_state(world.doc) == "in_progress"
+        return URI
+
+    world.provider.create_chat_completion.side_effect = write
+    world.post.side_effect = post
+
+    assert _share().status_code == 200
+    assert world.posts == {"bluesky": URI}
+
+
+def test_a_late_share_leaves_the_claim_of_another(store) -> None:
+    late = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    _taken_over(store)
+    held = store.posts[SHARE_PENDING]
+
+    release_issue_share(late)
+    assert record_issue_share(late, URI) is False
+
+    assert store.posts == {SHARE_PENDING: held}
+
+
+def test_a_late_share_does_not_overwrite_the_post_of_another(store) -> None:
+    late = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    store.age_claim(SHARE_CLAIM_MINUTES + 1)
+    other = claim_issue_share(store.fetch("issues", "i1"), reviewed=True)
+    assert record_issue_share(other, EARLIER) is True
+
+    assert record_issue_share(late, URI) is False
+    assert renew_issue_share(late).state == "shared"
+    assert store.posts == {"bluesky": EARLIER}
+
+
+def test_the_record_keeps_what_was_written_during_the_share(store) -> None:
+    claim = claim_issue_share(store.fetch("issues", "i1"), reviewed=False)
+    store.update_safe("issues", "i1", {"title": "Storm at sea"})
+
+    assert record_issue_share(claim, URI) is True
+    assert store.doc["title"] == "Storm at sea"
+    assert store.posts == {"bluesky": URI}
+
+
+def test_a_claim_that_cannot_be_renewed_posts_nothing(world) -> None:
+    def write(*args, **kwargs):
+        world.put_answer = "failed"
+        return _answer(WRITTEN)
+
+    world.provider.create_chat_completion.side_effect = write
+
+    assert _share().status_code == 503
+    world.post.assert_not_called()
+
+
 # --- A share that ends without a post gives the Issue back ---
 
 
@@ -447,7 +532,7 @@ def test_a_post_that_may_be_out_is_not_repeated_unseen(world, call) -> None:
 
 
 def test_a_post_that_could_not_be_recorded_is_not_repeated_unseen(world) -> None:
-    with patch("api.routes.update_couchdb_doc_safe", return_value=False):
+    with patch("api.routes.record_issue_share", return_value=False):
         first = _share()
     assert first.status_code == 200
     assert "Do not post it again" in first.get_json()["warning"]

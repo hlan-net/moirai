@@ -56,7 +56,7 @@ The side column has the conversation about the subject and the share field in on
 ### One share of an Issue at a time (#506)
 Between the check of `social_posts.bluesky` and the record of the post, the model writes the text and Bluesky is asked: seconds to tens of seconds. Two shares of one Issue that overlapped both passed the check and both posted, and the second record replaced the first, so one public post was known to nobody.
 
-A share now **claims** the Issue before the model is asked (`claim_issue_share()` in `api/bluesky_ops.py`, for the route and the MCP tool). The claim is a marker, `social_posts.bluesky_pending` with the time, written with the `_rev` the Issue was read at (`put_couchdb_doc_if_current()` in `api/db.py`). CouchDB accepts one such write; the other share finds the Issue changed, reads it again and sees the claim. What `issue_share_state()` then says:
+A share now **claims** the Issue before the model is asked (`claim_issue_share()` in `api/bluesky_ops.py`, for the route and the MCP tool). The claim is a marker, `social_posts.bluesky_pending` with the time and an id of the share, written with the `_rev` the Issue was read at (`put_couchdb_doc_if_current()` in `api/db.py`). CouchDB accepts one such write; the other share finds the Issue changed, reads it again and sees the claim. What `issue_share_state()` then says:
 
 | The Issue | A share is |
 | --- | --- |
@@ -67,9 +67,11 @@ A share now **claims** the Issue before the model is asked (`claim_issue_share()
 
 How a claim ends:
 
-- **The post is recorded**: the record replaces the claim (`recorded_social_posts()`).
+- **The post is recorded**: the record replaces the claim (`record_issue_share()`).
 - **Nothing was posted, for certain**: the model wrote no text, or Bluesky refused the request (a failed sign-in, a bad request, a rate limit; `post_was_refused()` tells by the type of the error). The claim is taken back and the Issue can be shared again at once.
-- **Otherwise the claim stays**: the post failed in a way that does not say whether it went out (a timeout, a lost connection, an error of the server), or it went out and could not be recorded, or the process died. After 10 minutes, which is longer than any request lives (`GUNICORN_TIMEOUT`, 300 s), the share reads as unfinished.
+- **Otherwise the claim stays**: the post failed in a way that does not say whether it went out (a timeout, a lost connection, an error of the server), or it went out and could not be recorded, or the process died. After 10 minutes, which is longer than a request lives by default (`GUNICORN_TIMEOUT`, 300 s), the share reads as unfinished.
+
+A share can still be slower than that: the limit can be raised, and a call of the MCP tool has none. So a share **renews its claim right before it posts** (`renew_issue_share()`), and does not post when another share has taken the Issue over. Releasing the claim and recording the post check the same thing by the id, so a late share never removes the claim of another or overwrites its post.
 
 **An unfinished share** may have posted, so nothing shares that Issue unseen any more: `publish_to_bluesky` and the share route without `text` are refused (`reason: "unfinished"`) and say to check the account. A person can still share it, so that a crashed share does not keep the Issue forever: the preview answers with `unfinished: true` and a `warning` that the post may be out, the side column shows it above the text, and a share with a reviewed `text` takes the claim over and posts.
 

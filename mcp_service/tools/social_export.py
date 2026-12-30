@@ -24,13 +24,14 @@ from api.bluesky_ops import (
     claim_issue_share,
     existing_bluesky_post,
     post_was_refused,
-    recorded_social_posts,
+    record_issue_share,
     release_issue_share,
+    renew_issue_share,
     post_to_bluesky,
     propose_issue_post_text,
 )
 from api.article_ops import articles_of_issue
-from api.db import fetch_from_couchdb, update_couchdb_doc_safe
+from api.db import fetch_from_couchdb
 from api.llm.catalog import PURPOSE_SOCIAL_EXPORT
 from api.llm.catalog import resolve_llm_config
 from mcp_service.core import admin_required, experimental_tool
@@ -141,6 +142,11 @@ def publish_to_bluesky(issue_id: str) -> dict:
         ).to_dict()
     post_text = proposal.text[:BLUESKY_MAX_CHARS]
 
+    # The model may have been slow: post only while the claim is ours.
+    claim = renew_issue_share(claim)
+    if claim.state != SHARE_CLAIMED:
+        return _claim_refusal(claim, issue_id, bluesky_handle)
+
     try:
         post_uri = post_to_bluesky(bluesky_handle, bluesky_app_password, post_text)
     except Exception as exc:
@@ -161,9 +167,7 @@ def publish_to_bluesky(issue_id: str) -> dict:
         ).to_dict()
 
     # The post is out: the record replaces the claim.
-    recorded = update_couchdb_doc_safe(
-        "issues", issue_id, {"social_posts": recorded_social_posts(issue, post_uri)}
-    )
+    recorded = record_issue_share(claim, post_uri)
 
     post_url = bluesky_uri_to_url(post_uri, bluesky_handle) or post_uri
     if not recorded:

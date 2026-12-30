@@ -10,8 +10,10 @@ Used by the two Issue routes (POST /api/issues/<id>/share/preview and
 import logging
 import os
 import re
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
-from typing import NamedTuple, Optional
+from typing import Callable, NamedTuple, Optional
 
 from api.db import fetch_from_couchdb, put_couchdb_doc_if_current
 
@@ -233,8 +235,10 @@ def existing_bluesky_post(issue: dict) -> Optional[str]:
 
 # The key in an Issue's ``social_posts`` that says a share is under way.
 SHARE_PENDING = "bluesky_pending"
-# A share ends within the API's request limit (GUNICORN_TIMEOUT, 300 s). A
-# claim older than this was left by a share that did not finish.
+# A claim older than this counts as left by a share that did not finish. It is
+# longer than the API's default request limit (GUNICORN_TIMEOUT, 300 s). A share
+# that is slower still (that limit can be raised, and the MCP server has none)
+# renews its claim before it posts, and does not post if it was taken over.
 SHARE_CLAIM_MINUTES = 10
 
 SHARE_FREE = "free"
@@ -309,11 +313,15 @@ class ShareClaim(NamedTuple):
     doc: Optional[dict] = None
 
 
-def _with_share_claim(issue: dict) -> dict:
-    """The Issue with a claim made now; its other posts are kept."""
+def _with_share_claim(issue: dict, claim_id: Optional[str] = None) -> dict:
+    """The Issue with a claim made now; its other posts are kept. The id
+    tells one share's claim from another's."""
     stored = issue.get("social_posts")
     posts = dict(stored) if isinstance(stored, dict) else {}
-    posts[SHARE_PENDING] = {"at": datetime.now(timezone.utc).isoformat()}
+    posts[SHARE_PENDING] = {
+        "at": datetime.now(timezone.utc).isoformat(),
+        "id": claim_id or uuid.uuid4().hex,
+    }
     return {**issue, "social_posts": posts}
 
 
@@ -352,38 +360,87 @@ def claim_issue_share(issue: dict, reviewed: bool) -> ShareClaim:
     return ShareClaim(SHARE_FAILED, issue)
 
 
+def _holds_claim(doc: Optional[dict], claim: ShareClaim) -> bool:
+    """Whether the claim on the stored Issue is this share's own. A share
+    that took over an unfinished one has put its own in its place."""
+    pending = _pending_share(doc) if isinstance(doc, dict) else None
+    own = _pending_share(claim.doc or {})
+    return bool(pending and own and pending.get("id") == own.get("id"))
+
+
+def _write_as_holder(
+    claim: ShareClaim, change: Callable[[dict], dict]
+) -> tuple[str, Optional[dict]]:
+    """Write the Issue changed by ``change``, but only while this share holds
+    its claim: ``("ok", <as stored>)``, ``("lost", <the Issue now>)`` when it
+    does not, or ``("failed", None)``."""
+    doc = claim.doc
+    for attempt in range(1, 6):
+        if not _holds_claim(doc, claim):
+            return ("lost", doc) if isinstance(doc, dict) else ("failed", None)
+        changed = change(doc)
+        written, rev = put_couchdb_doc_if_current("issues", changed)
+        if written == "ok":
+            return "ok", {**changed, "_rev": rev or changed.get("_rev")}
+        if written != "conflict":
+            return "failed", None
+        time.sleep(0.05 * attempt)
+        doc = fetch_from_couchdb("issues", doc["_id"])
+    return "failed", None
+
+
+def _without_share_claim(issue: dict) -> dict:
+    posts = {k: v for k, v in issue["social_posts"].items() if k != SHARE_PENDING}
+    return {**issue, "social_posts": posts}
+
+
+def renew_issue_share(claim: ShareClaim) -> ShareClaim:
+    """Say that the share is still under way, right before it posts (#506).
+
+    The model may have taken longer than a claim lasts, and a reviewed share
+    may have taken the Issue over meanwhile. Only a share that still holds
+    its claim may post; the renewed claim covers the post itself. Anything
+    but ``claimed`` means that nothing may be posted.
+    """
+    pending = _pending_share(claim.doc or {}) or {}
+    written, doc = _write_as_holder(
+        claim, lambda issue: _with_share_claim(issue, pending.get("id"))
+    )
+    if written == "ok":
+        return ShareClaim(SHARE_CLAIMED, claim.issue, doc)
+    if written == "lost" and doc:
+        state = issue_share_state(doc)
+        return ShareClaim(SHARE_FAILED if state == SHARE_FREE else state, doc)
+    release_issue_share(claim)
+    return ShareClaim(SHARE_FAILED, claim.issue)
+
+
 def release_issue_share(claim: ShareClaim) -> None:
     """Take a claim back when it is certain that nothing was posted (#506):
     the model wrote no text, or Bluesky refused the request. The Issue can
-    then be shared again at once. Never after a post that may be out."""
-    doc = claim.doc
-    for _ in range(3):
-        if not isinstance(doc, dict) or _pending_share(doc) is None:
-            return
-        posts = {k: v for k, v in doc["social_posts"].items() if k != SHARE_PENDING}
-        written, _ = put_couchdb_doc_if_current(
-            "issues", {**doc, "social_posts": posts}
-        )
-        if written != "conflict":
-            if written != "ok":
-                # The claim stays and reads as unfinished after a while.
-                logger.error("The share claim of an Issue could not be released")
-            return
-        doc = fetch_from_couchdb("issues", doc["_id"])
+    then be shared again at once. Never after a post that may be out, and
+    never the claim of another share."""
+    written, _ = _write_as_holder(claim, _without_share_claim)
+    if written == "failed":
+        # The claim stays and reads as unfinished after a while.
+        logger.error("The share claim of an Issue could not be released")
 
 
-def recorded_social_posts(issue: dict, post_uri: str) -> dict:
-    """An Issue's ``social_posts`` with its Bluesky post recorded.
+def record_issue_share(claim: ShareClaim, post_uri: str) -> bool:
+    """Record the post on the Issue, in place of the share's claim. False
+    when it could not be, also when another share holds the Issue by now:
+    its claim or its post is not overwritten."""
+    written, _ = _write_as_holder(
+        claim, lambda issue: _with_post_recorded(issue, post_uri)
+    )
+    return written == "ok"
 
-    The other entries are kept and the claim is dropped: the record ends
-    the share. A stored value that is not an object (which
-    ``existing_bluesky_post()`` reads as "not shared") does not fail it.
-    """
-    stored = issue.get("social_posts")
-    posts = dict(stored) if isinstance(stored, dict) else {}
-    posts.pop(SHARE_PENDING, None)
-    posts["bluesky"] = post_uri
-    return posts
+
+def _with_post_recorded(issue: dict, post_uri: str) -> dict:
+    """A claimed Issue with its Bluesky post recorded: the other posts are
+    kept and the claim is dropped, since the record ends the share."""
+    freed = _without_share_claim(issue)
+    return {**freed, "social_posts": {**freed["social_posts"], "bluesky": post_uri}}
 
 
 def post_was_refused(exc: Exception) -> bool:

@@ -21,7 +21,10 @@ os.environ.setdefault(
 import pytest  # noqa: E402
 from flask import g  # noqa: E402
 
-from api.bluesky_ops import existing_bluesky_post  # noqa: E402
+from api.bluesky_ops import (  # noqa: E402
+    _with_post_recorded,
+    existing_bluesky_post,
+)
 from mcp_service import main  # noqa: E402,F401  (imports the tool modules)
 from mcp_service.core import mcp  # noqa: E402
 from mcp_service.local_client import InProcessMCPClient  # noqa: E402
@@ -83,14 +86,14 @@ def world(monkeypatch):
         patch("api.routes.articles_of_issue", return_value=[]),
         patch("api.routes.resolve_llm_config", return_value={"provider": "ollama"}),
         patch("api.routes.post_to_bluesky", return_value=URI) as route_post,
-        patch("api.routes.update_couchdb_doc_safe") as route_update,
+        patch("api.routes.record_issue_share") as route_update,
         patch.object(social_export, "fetch_from_couchdb", side_effect=fetch),
         patch.object(social_export, "articles_of_issue", return_value=[]),
         patch.object(
             social_export, "resolve_llm_config", return_value={"provider": "ollama"}
         ),
         patch.object(social_export, "post_to_bluesky", return_value=URI) as tool_post,
-        patch.object(social_export, "update_couchdb_doc_safe") as tool_update,
+        patch.object(social_export, "record_issue_share") as tool_update,
     ):
         state.update(
             provider=provider,
@@ -100,6 +103,13 @@ def world(monkeypatch):
             tool_update=tool_update,
         )
         yield state
+
+
+def _recorded_posts(record) -> dict:
+    """The ``social_posts`` that the one call of ``record_issue_share`` stores."""
+    record.assert_called_once()
+    claim, uri = record.call_args.args
+    return _with_post_recorded(claim.doc, uri)["social_posts"]
 
 
 def _share():
@@ -166,8 +176,8 @@ def test_the_route_refuses_an_issue_already_shared_with_409(world):
 
 
 def test_the_tool_posts_an_issue_once_and_records_it(world):
-    def record(db_name, doc_id, fields):
-        world["issue"].update(fields)
+    def record(claim, uri):
+        world["issue"] = _with_post_recorded(claim.doc, uri)
         return True
 
     world["tool_update"].side_effect = record
@@ -184,8 +194,8 @@ def test_the_tool_posts_an_issue_once_and_records_it(world):
 
 
 def test_the_route_posts_an_issue_once_and_records_it(world):
-    def record(db_name, doc_id, fields):
-        world["issue"].update(fields)
+    def record(claim, uri):
+        world["issue"] = _with_post_recorded(claim.doc, uri)
         return True
 
     world["route_update"].side_effect = record
@@ -206,11 +216,10 @@ def test_other_social_posts_are_kept_when_bluesky_is_recorded(world):
     world["issue"]["social_posts"] = {"mastodon": "https://example.social/1"}
 
     assert _share().status_code == 200
-    world["route_update"].assert_called_once_with(
-        "issues",
-        "i1",
-        {"social_posts": {"mastodon": "https://example.social/1", "bluesky": URI}},
-    )
+    assert _recorded_posts(world["route_update"]) == {
+        "mastodon": "https://example.social/1",
+        "bluesky": URI,
+    }
 
 
 # --- #495: nothing the model did not write -------------------------------

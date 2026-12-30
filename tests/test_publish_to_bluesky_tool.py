@@ -52,7 +52,7 @@ def backend(monkeypatch):
         patch.object(
             social_export, "post_to_bluesky", return_value="at://did:plc:x/post/1"
         ) as post,
-        patch.object(social_export, "update_couchdb_doc_safe") as update,
+        patch.object(social_export, "record_issue_share") as update,
     ):
         yield {"generate": generate, "post": post, "update": update}
 
@@ -90,9 +90,9 @@ def test_an_admin_or_an_agent_posts_and_the_issue_records_it(backend, who):
     assert result["status"] == "success", result
     assert result["data"]["post_uri"] == "at://did:plc:x/post/1"
     backend["post"].assert_called_once_with("moirai.bsky.social", "app-pass", "A post.")
-    backend["update"].assert_called_once_with(
-        "issues", "i1", {"social_posts": {"bluesky": "at://did:plc:x/post/1"}}
-    )
+    backend["update"].assert_called_once()
+    claim, uri = backend["update"].call_args.args
+    assert (claim.doc["_id"], uri) == ("i1", "at://did:plc:x/post/1")
 
 
 def test_without_credentials_the_tool_gives_a_validation_error(backend, monkeypatch):
