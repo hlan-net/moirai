@@ -31,6 +31,7 @@ ACCOUNT = {
     "display_name": "Moirai",
     "avatar": "https://cdn.bsky.app/img/avatar/plain/did:plc:abc/x@jpeg",
     "did": "did:plc:abc",
+    "service": "https://bsky.social",
 }
 
 
@@ -294,6 +295,7 @@ def test_without_a_profile_the_session_names_the_account() -> None:
         "display_name": None,
         "avatar": None,
         "did": "did:plc:abc",
+        "service": "https://bsky.social",
     }
 
 
@@ -307,6 +309,7 @@ def test_without_a_profile_or_session_the_handle_is_all_there_is() -> None:
         "display_name": None,
         "avatar": None,
         "did": None,
+        "service": "https://bsky.social",
     }
 
 
@@ -330,6 +333,7 @@ def test_the_session_of_a_real_client_reaches_the_helper() -> None:
         "display_name": None,
         "avatar": None,
         "did": "did:plc:abc",
+        "service": "https://bsky.social",
     }
 
 

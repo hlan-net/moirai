@@ -11,7 +11,11 @@ interface BlueskyAccountInfo {
   display_name: string | null
   avatar: string | null
   did: string | null
+  // Where the sign-in went (#562); bsky.social unless the account's server is its own.
+  service?: string | null
 }
+
+const BLUESKY_SERVICE = 'https://bsky.social'
 
 type TestState = 'idle' | 'testing' | 'success' | 'failure'
 
@@ -125,6 +129,13 @@ onMounted(() => {
             <div class="account-name">{{ account.display_name || account.handle }}</div>
             <div class="meta">@{{ account.handle }}</div>
             <div v-if="account.did" class="meta did">{{ account.did }}</div>
+            <div
+              v-if="account.service && account.service !== BLUESKY_SERVICE"
+              class="meta"
+              data-testid="bluesky-account-service"
+            >
+              Signed in at {{ account.service }}
+            </div>
           </div>
           <span class="notice">Signed in</span>
         </div>

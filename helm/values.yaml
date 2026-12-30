@@ -289,6 +289,12 @@ llm:
 # leaves sharing off. Until #438 the account was on the userspace document.
 bluesky:
   existingSecret: ""
+  # -- The address of the account's server, for an account on a self-hosted
+  # PDS (#562), such as "https://pds.example.org" or a Service in the cluster.
+  # Empty: the Secret's optional key BLUESKY_PDS_URL, and without that the
+  # server the handle's DID document names (bsky.social for an account that
+  # Bluesky hosts).
+  pdsUrl: ""
 
 # -- AISA: in-cluster OpenAI-compatible inference proxy (additive, direct
 # providers keep working). AISA reconciles a Secret into this namespace with

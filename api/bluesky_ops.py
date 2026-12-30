@@ -30,6 +30,80 @@ def bluesky_credentials() -> tuple[str, str]:
     )
 
 
+# Where an account is signed in when nothing says otherwise. bsky.social is
+# also the door to every server Bluesky itself runs (*.host.bsky.network),
+# which do not take a sign-in directly.
+BLUESKY_DEFAULT_SERVICE = "https://bsky.social"
+_BLUESKY_HOSTED_SUFFIXES = (".bsky.network", ".bsky.social")
+# Finding an account's server asks DNS, the handle's site and the PLC
+# directory; a deployment that reaches none of them should not wait long.
+_PDS_LOOKUP_TIMEOUT = 5.0
+
+
+def bluesky_pds_url() -> str:
+    """The server the deployment's account lives on, when set: BLUESKY_PDS_URL.
+
+    For an account on a self-hosted PDS (#562), and above all for one that
+    is reached by an address of its own, such as a Service in the same
+    cluster. Empty when not set; ``bluesky_service()`` then looks it up.
+    """
+    return os.environ.get("BLUESKY_PDS_URL", "").strip().rstrip("/")
+
+
+def _discovered_pds(handle: str) -> Optional[str]:
+    """The PDS that the handle's DID document names, or None.
+
+    None also when the lookup fails, when the handle is not a handle (an
+    email address signs in too) and when the address is not https: the app
+    password is sent there.
+    """
+    from urllib.parse import urlparse
+
+    name = handle.strip().lstrip("@").lower()
+    if not name or "@" in name or "." not in name:
+        return None
+    try:
+        from atproto import IdResolver
+
+        resolver = IdResolver(timeout=_PDS_LOOKUP_TIMEOUT)
+        did = resolver.handle.resolve(name)
+        if not did:
+            return None
+        pds = resolver.did.resolve_atproto_data(did).pds
+    except Exception as exc:
+        # The type only, as for a sign-in: nothing of the account is logged.
+        logger.warning("Bluesky PDS lookup failed: %s", type(exc).__name__)
+        return None
+    if not isinstance(pds, str):
+        return None
+    parsed = urlparse(pds.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    return pds.strip().rstrip("/")
+
+
+def bluesky_service(handle: str) -> str:
+    """The address the account is signed in at and posted through (#562).
+
+    BLUESKY_PDS_URL when set. Otherwise the PDS named by the handle's DID
+    document, so that an account on a self-hosted PDS works with no setting;
+    an account that Bluesky hosts, and one whose server cannot be found,
+    goes through bsky.social as before.
+    """
+    explicit = bluesky_pds_url()
+    if explicit:
+        return explicit
+    from urllib.parse import urlparse
+
+    found = _discovered_pds(handle)
+    if not found:
+        return BLUESKY_DEFAULT_SERVICE
+    host = urlparse(found).hostname or ""
+    if host == "bsky.social" or host.endswith(_BLUESKY_HOSTED_SUFFIXES):
+        return BLUESKY_DEFAULT_SERVICE
+    return found
+
+
 _OLLAMA_DEFAULT_ENDPOINT = "http://host.docker.internal:11434/v1"
 
 
@@ -244,7 +318,7 @@ def post_to_bluesky(
         before, _, after = text.partition(link)
         content = client_utils.TextBuilder().text(before).link(link, link).text(after)
 
-    client = Client()
+    client = Client(base_url=bluesky_service(handle))
     client.login(handle, app_password)
     response = client.send_post(content)
     return response.uri
@@ -256,13 +330,15 @@ def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
     Returns the handle, display name, avatar URL and DID of the profile. A
     server that does not serve the Bluesky profile still lets the sign-in
     through; the handle and DID then come from the session, which has them
-    without the profile. Raises on a failed sign-in (see
+    without the profile. ``service`` is the address the sign-in went to
+    (``bluesky_service()``, #562). Raises on a failed sign-in (see
     ``sign_in_failure()``); the caller must not pass the exception's text
     on, as it may quote the request.
     """
     from atproto import Client
 
-    client = Client()
+    service = bluesky_service(handle)
+    client = Client(base_url=service)
     session: dict[str, Optional[str]] = {}
 
     def remember(_event: object, created: object) -> None:
@@ -277,12 +353,14 @@ def bluesky_account(handle: str, app_password: str) -> dict[str, Optional[str]]:
             "display_name": None,
             "avatar": None,
             "did": session.get("did"),
+            "service": service,
         }
     return {
         "handle": profile.handle,
         "display_name": profile.display_name or None,
         "avatar": profile.avatar or None,
         "did": profile.did,
+        "service": service,
     }
 
 
@@ -301,7 +379,8 @@ def sign_in_failure(exc: Exception) -> tuple[str, str]:
         return (
             "credentials",
             "Bluesky refused the sign-in: check the handle and the app password "
-            "in the deployment's Secret",
+            "in the deployment's Secret, and BLUESKY_PDS_URL when the account "
+            "is on a server of its own",
         )
     if isinstance(exc, exceptions.RateLimitExceededError):
         return (

@@ -200,6 +200,19 @@ Values stored by a 0.13 release have no bluesky map at all (#504).
       name: {{ $secret | quote }}
       key: BLUESKY_APP_PASSWORD
       optional: true
+{{- /* The account's server, for one on a self-hosted PDS (#562): the value,
+or else the Secret's key of the same name. Neither: it is looked up. */}}
+- name: BLUESKY_PDS_URL
+{{- $pds := (.Values.bluesky | default dict).pdsUrl }}
+{{- if $pds }}
+  value: {{ $pds | quote }}
+{{- else }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $secret | quote }}
+      key: BLUESKY_PDS_URL
+      optional: true
+{{- end }}
 {{- end }}
 {{- end }}
 
