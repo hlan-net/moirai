@@ -196,6 +196,7 @@ export const copyText = async (text: string): Promise<boolean> => {
   } catch {
     // Without a secure context (plain http on a home network) there is no
     // clipboard API; the older way still works there.
+    const focused = document.activeElement
     const area = document.createElement('textarea')
     area.value = text
     area.setAttribute('readonly', '')
@@ -209,6 +210,8 @@ export const copyText = async (text: string): Promise<boolean> => {
       return false
     } finally {
       area.remove()
+      // The reader goes on from the button, not from the top of the page.
+      if (focused instanceof HTMLElement) focused.focus()
     }
   }
 }
