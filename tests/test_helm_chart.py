@@ -407,3 +407,31 @@ def test_couchdb_gets_no_section_it_ignores() -> None:
     rendered = yaml.safe_dump_all(docs)
 
     assert "databaseConfig" not in rendered
+
+
+def test_the_front_proxy_waits_for_a_long_chat_turn() -> None:
+    # nginx answers 504 after 60 s unless told otherwise (#550); a chat turn
+    # with tool calls answers nothing until it is done.
+    config = next(
+        doc["data"]["nginx.conf"]
+        for doc in _render()
+        if doc.get("kind") == "ConfigMap" and "nginx.conf" in doc.get("data", {})
+    )
+    api = config[config.index("location /api") :]
+
+    for directive in ("proxy_read_timeout", "proxy_send_timeout", "send_timeout"):
+        assert f"{directive} 300s;" in api
+    assert "proxy_connect_timeout 30s;" in api
+    # The limits are the API's, not the UI's.
+    assert "timeout" not in config[: config.index("location /api")]
+
+
+def test_the_front_proxy_keeps_the_limits_of_the_ui_image() -> None:
+    # docker-compose serves the same routes through ui/nginx.conf.
+    compose = (CHART.parent / "ui" / "nginx.conf").read_text()
+    chart = (CHART / "templates" / "nginx-configmap.yaml").read_text()
+
+    limits = re.findall(r"^\s*((?:proxy_\w+|send)_timeout \w+;)", compose, re.M)
+    assert len(limits) == 4
+    for limit in limits:
+        assert limit in chart
