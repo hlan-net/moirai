@@ -43,12 +43,7 @@ const line = (value: unknown): string => str(value).replaceAll(/\s+/g, ' ')
 
 // The summary of a feed is often HTML; the copy is text.
 const plain = (value: unknown): string =>
-  line(
-    str(value)
-      .replaceAll(/<[^>]*>/g, ' ')
-      .replaceAll('&nbsp;', ' ')
-      .replaceAll('&amp;', '&')
-  )
+  line(new DOMParser().parseFromString(str(value), 'text/html').body.textContent)
 
 const isoTime = (value: unknown): string => {
   const text = str(value)
@@ -164,11 +159,12 @@ const messageBlock = (message: ExportedMessage): string[] => {
 /** The conversation as Markdown: its subject, its own details, then the messages. */
 export const conversationMarkdown = (conversation: ExportedConversation): string => {
   const { messages } = conversation
+  // A conversation begun before messages had a time does not say when it began.
   const title = line(conversation.entityData.title) || conversation.entityId
   const subject =
     conversation.contextType === 'article' ? articleRows(conversation) : issueRows(conversation)
   const about: Row[] = [
-    ['Started', isoTime(messages.find((m) => m.at)?.at)],
+    ['Started', isoTime(messages[0]?.at)],
     ['Copied', conversation.copiedAt.toISOString()],
     ['Messages', String(messages.length)],
     ['Models', modelsOf(messages)],

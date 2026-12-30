@@ -263,11 +263,19 @@ const send = async () => {
       })
     } else {
       const body = await response.text()
-      messages.value.push({ role: 'assistant', content: `Error: ${body || response.statusText}` })
+      messages.value.push({
+        role: 'assistant',
+        content: `Error: ${body || response.statusText}`,
+        at: new Date().toISOString(),
+      })
     }
   } catch (error) {
     if (mine !== generation) return
-    messages.value.push({ role: 'assistant', content: `Error: ${String(error)}` })
+    messages.value.push({
+      role: 'assistant',
+      content: `Error: ${String(error)}`,
+      at: new Date().toISOString(),
+    })
   } finally {
     if (mine === generation) {
       loading.value = false
