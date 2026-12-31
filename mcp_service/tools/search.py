@@ -1,9 +1,20 @@
+import logging
 import re
+
+import requests
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from ..core import mcp
 from ..db import db_request
-from api.db_constants import MONGO_REGEX, MONGO_OR, without_automatic_events
+from api.db import fetch_docs_by_ids, query_couchdb
+from api.db_constants import (
+    ARTICLE_SEARCH_INDEX,
+    ARTICLE_SEARCH_TEXT_FIELDS,
+    MONGO_GT,
+    MONGO_OR,
+    MONGO_REGEX,
+    without_automatic_events,
+)
 from api.issue_fields import (
     KIND,
     MEMBERS,
@@ -15,6 +26,13 @@ from ..responses import (
     transient_error,
     internal_error,
 )
+
+logger = logging.getLogger(__name__)
+
+# An article search reads the whole search index (#387). One attempt with
+# room to finish: the default of 10 seconds and three attempts ran a search
+# that needed 11 to 14 seconds three times and answered none of them.
+ARTICLE_SEARCH_TIMEOUT_SECONDS = 30
 
 # Database names
 ISSUES_DB = "issues"
@@ -156,7 +174,7 @@ def search_articles(
     """
     Search articles by keyword across the shared global article corpus.
 
-    Searches title, description, and content fields. Multi-word queries
+    Searches title, summary, and content fields, newest first. Multi-word queries
     match documents containing ALL terms (in any field, in any order).
 
     Args:
@@ -179,83 +197,84 @@ def search_articles(
     # Split multi-word queries into individual terms so that e.g. "TPS ice hockey"
     # matches documents containing all three words (in any field, in any order),
     # rather than requiring the exact phrase "TPS ice hockey" to appear verbatim.
-    terms = query.strip().split()
-    term_selectors = []
-    for term in terms:
-        safe_term = re.escape(term)
-        term_selectors.append(
-            {
-                MONGO_OR: [
-                    {"title": {MONGO_REGEX: f"(?i){safe_term}"}},
-                    {"description": {MONGO_REGEX: f"(?i){safe_term}"}},
-                    {"content": {MONGO_REGEX: f"(?i){safe_term}"}},
-                ]
-            }
-        )
-
-    # All terms must match (AND), each across any of the three fields (OR)
-    text_selector = (
-        {"$and": term_selectors} if len(term_selectors) > 1 else term_selectors[0]
-    )
-
-    filters = [text_selector]
+    term_selectors = [
+        {
+            MONGO_OR: [
+                {field: {MONGO_REGEX: f"(?i){re.escape(term)}"}}
+                for field in ARTICLE_SEARCH_TEXT_FIELDS
+            ]
+        }
+        for term in query.strip().split()
+    ]
 
     try:
         date_filter = _build_date_filter(date_from, date_to)
-        if date_filter:
-            filters.append(date_filter)
     except ValueError:
         return validation_error(
             "Invalid date format - use ISO 8601 (YYYY-MM-DD)"
         ).to_dict()
 
+    # The selector reads only fields of the search index and names them all,
+    # so CouchDB answers from the index and loads no document (#387), as
+    # `GET /api/articles/search` does. `published` is always part of it, so
+    # the newest come first.
+    selector: dict[str, Any] = {
+        "published": date_filter.get("published", {MONGO_GT: None}),
+        "$and": term_selectors,
+    }
+    for field in ARTICLE_SEARCH_TEXT_FIELDS:
+        selector[field] = {MONGO_GT: None}
+
+    # Two steps: the ids of the matches from the index, then those documents.
     try:
-        selector = {"$and": filters} if len(filters) > 1 else filters[0]
-        query_payload = {
-            "selector": selector,
-            "limit": limit,
-            "sort": [{"published": "desc"}] if "published" in selector else None,
-            "fields": [
-                "_id",
-                "title",
-                "link",
-                "published",
-                "feed_title",
-                "description",
-                "summary",
-                "language",
-            ],
-        }
-
-        if "sort" in query_payload and not query_payload["sort"]:
-            del query_payload["sort"]
-
-        resp = db_request("POST", ARTICLES_DB, "/_find", json_data=query_payload)
-
-        if resp.status_code >= 500:
-            return transient_error(
-                message=f"Database error searching articles: HTTP {resp.status_code}",
-                retry_after_ms=2000,
-            ).to_dict()
-
-        if resp.status_code != 200:
-            return internal_error(message=f"Search failed: {resp.text}").to_dict()
-
-        results = _process_article_docs(resp.json().get("docs", []))
-
-        return success(
-            data={
-                "articles": results,
-                "count": len(results),
-                "query": query,
-                "date_from": date_from if date_from else None,
-                "date_to": date_to if date_to else None,
-            },
-            message=f"Found {len(results)} article(s) matching '{query}'",
+        hits = query_couchdb(
+            ARTICLES_DB,
+            selector=selector,
+            limit=limit,
+            sort=[{"published": "desc"}],
+            fields=["_id", "published"],
+            use_index=ARTICLE_SEARCH_INDEX,
+            timeout=ARTICLE_SEARCH_TIMEOUT_SECONDS,
+            retry=False,
+            raise_on_error=True,
+        )
+        docs = fetch_docs_by_ids(
+            ARTICLES_DB, [hit["_id"] for hit in hits], raise_on_error=True
+        )
+    except requests.exceptions.Timeout:
+        logger.warning(
+            "search_articles: no answer from the database in %s s",
+            ARTICLE_SEARCH_TIMEOUT_SECONDS,
+        )
+        # Not a transient error: asking again only runs the same scan again.
+        return internal_error(
+            message=(
+                "The article search took too long and was stopped. "
+                "This does not mean that nothing matches."
+            )
         ).to_dict()
-
+    except requests.exceptions.RequestException as e:
+        logger.warning("search_articles: the database request failed: %s", e)
+        return transient_error(
+            message="Database error searching articles",
+            retry_after_ms=2000,
+        ).to_dict()
     except Exception as e:
+        logger.exception("search_articles failed")
         return internal_error(message=f"Search execution error: {str(e)}").to_dict()
+
+    results = _process_article_docs(docs)
+
+    return success(
+        data={
+            "articles": results,
+            "count": len(results),
+            "query": query,
+            "date_from": date_from if date_from else None,
+            "date_to": date_to if date_to else None,
+        },
+        message=f"Found {len(results)} article(s) matching '{query}'",
+    ).to_dict()
 
 
 @mcp.tool()
