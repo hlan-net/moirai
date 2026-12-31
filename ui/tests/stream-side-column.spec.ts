@@ -742,6 +742,7 @@ test('the subject is read from the URL, and Back and Escape close a column', asy
   // Back takes away the column opened last.
   await page.goBack()
   await expect(panel(page)).toHaveCount(1)
+  await expect(closeIn(page, 'Derby aftermath')).toBeFocused()
   await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
   expect(calls.api.some((c) => c === 'GET /api/issues/ev-1?expand=issues')).toBe(true)
 

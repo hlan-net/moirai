@@ -507,14 +507,23 @@ const openSubjectRef = (subject: SubjectRef, event?: Event) => {
 const closeSubject = (subject: SubjectRef) => {
   const at = openSubjects.value.findIndex((open) => sameSubject(open, subject))
   if (at === -1) return
-  const rest = openSubjects.value.filter((_, index) => index !== at)
-  // The column before it, or the one that takes its place, is next in front
-  // and gets the focus the closed one had.
-  const next = rest[Math.max(0, at - 1)]
-  void router.push({ query: openQuery(rest) }).then(() => {
-    if (next) void bringToFront(formatSubject(next))
-  })
+  void router.push({ query: openQuery(openSubjects.value.filter((_, index) => index !== at)) })
 }
+
+// A column that goes while others stay (its button, Escape, or the browser's
+// Back) may take the focus with it. The column before it, or the one that
+// takes its place, is then next in front and gets the focus.
+watch(
+  () => shownSubjects.value.map((shown) => shown.key),
+  async (now, before) => {
+    const at = before.findIndex((key) => !now.includes(key))
+    if (at === -1 || now.length === 0) return
+    await nextTick()
+    const focused = document.activeElement
+    if (focused && focused !== document.body) return
+    void bringToFront(now[Math.max(0, Math.min(at, now.length) - 1)])
+  }
+)
 
 // However the last column closes (its button, Escape, or the browser's
 // Back), the control that opened it gets the focus back.
