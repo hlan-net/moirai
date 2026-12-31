@@ -4,6 +4,19 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## Unreleased
+
+### Chat: a search for a rare word finds its articles again (#387)
+The MCP tool `search_articles` still searched the way the Stream's search did before #387: a pattern over whole documents, with the database helper's 10 seconds and three attempts. In production (1.1.1, 34 483 articles) a search for a rare word needed 11 to 14 seconds, so each of the three attempts was cut off before its answer, the scan ran three times, and after 33 seconds the chat's model was told only that the search had failed. Nothing was logged.
+
+- The tool now searches as `GET /api/articles/search` does: the selector reads only the fields of the search index (`idx_search_text`), so CouchDB answers from the index and loads no document, and the matches are then read by id, without their bodies. One attempt, with 30 seconds to finish.
+- It searches `title`, `summary` and `content`. It used to name `description`, a field that articles do not have, so a word that stood only in the summary was not found.
+- The results are always newest first; until now only a search with a date range was sorted.
+- A search that is cut off answers that it took too long, which is not "nothing matches", and is not marked as worth trying again. That and a failed database request are logged by the MCP server.
+- Not changed: a search still reads the whole index. How long that takes with the articles of production is not measured here.
+
+---
+
 ## [v1.1.1] — 2026-12-31
 
 ### Upgrading to v1.1.1
