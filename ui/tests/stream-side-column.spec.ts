@@ -1053,5 +1053,10 @@ test('an address that names more subjects than the limit opens the last of them'
 
   await expect(page.locator('[data-subject]')).toHaveCount(12)
   await expect(page.locator('[data-subject="issue:none-39"]')).toBeVisible()
+  // One column and eleven tabs: the stream gives way, and nothing scrolls sideways.
+  await expect(page.getByRole('button', { name: /^Show / })).toHaveCount(11)
+  const sides = page.getByTestId('side-columns')
+  expect(await sides.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280)
   expect(calls.api.filter((c) => c.startsWith('GET /api/issues/'))).toHaveLength(12)
 })

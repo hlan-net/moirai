@@ -455,6 +455,7 @@ const frontSubjectKey = computed(() => columnsByUse.value[0] ?? null)
 // is on two (`tight`), as on a phone, and never breaks its title.
 const STREAM_EASY_WIDTH = 760
 const STREAM_MIN_WIDTH = 560
+const STREAM_LEAST_WIDTH = 360
 const COLUMN_MIN_WIDTH = 320
 const COLUMN_MAX_WIDTH = 480
 const TAB_WIDTH = 44
@@ -466,7 +467,7 @@ const columnFit = computed(() => {
   const count = shownSubjects.value.length
   // Where one column covers the stream, none is folded.
   if (viewportWidth.value < NARROW_BELOW) {
-    return { whole: count, width: COLUMN_MAX_WIDTH, tight: false }
+    return { whole: count, width: COLUMN_MAX_WIDTH, tight: false, streamMin: STREAM_MIN_WIDTH }
   }
   const room = layoutWidth.value - STREAM_MIN_WIDTH
   let whole = count
@@ -476,7 +477,10 @@ const columnFit = computed(() => {
   const each = Math.floor((layoutWidth.value - STREAM_EASY_WIDTH - tabs) / Math.max(whole, 1))
   const width = Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, each))
   const stream = layoutWidth.value - whole * width - tabs
-  return { whole, width, tight: count > 0 && stream < STREAM_EASY_WIDTH }
+  // One column and many tabs in a small window: the stream gives way, down
+  // to what a phone shows it in, before anything scrolls sideways.
+  const streamMin = Math.min(STREAM_MIN_WIDTH, Math.max(STREAM_LEAST_WIDTH, stream))
+  return { whole, width, tight: count > 0 && stream < STREAM_EASY_WIDTH, streamMin }
 })
 const wholeColumns = computed(() => new Set(columnsByUse.value.slice(0, columnFit.value.whole)))
 let layoutObserver: ResizeObserver | null = null
@@ -950,6 +954,7 @@ const toggleTheme = () => {
     :style="{
       '--side-columns': shownSubjects.length,
       '--side-column-width': `${columnFit.width}px`,
+      '--stream-min-width': `${columnFit.streamMin}px`,
     }"
     @keydown.esc="onEscape"
   >
@@ -1495,7 +1500,7 @@ const toggleTheme = () => {
 @media (min-width: 900px) {
   .has-panel .stream-page {
     box-sizing: border-box;
-    min-width: 560px;
+    min-width: var(--stream-min-width, 560px);
   }
 }
 
