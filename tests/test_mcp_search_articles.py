@@ -26,23 +26,22 @@ ARTICLE = {
 
 
 def _search(**kwargs):
+    """The tool with the database's two answers: the ids, then the articles."""
     with patch.object(
-        search, "query_couchdb", return_value=[{"_id": "a1"}]
-    ) as query, patch.object(
-        search, "fetch_docs_by_ids", return_value=[ARTICLE]
-    ) as fetch:
+        search, "query_couchdb", side_effect=[[{"_id": "a1"}], [ARTICLE]]
+    ) as query:
         result = search_articles(**kwargs)
-    return result, query, fetch
+    return result, query.call_args_list
 
 
 def test_the_search_is_answered_from_the_index_in_one_attempt():
-    result, query, fetch = _search(query="Tasanteen eritasoliittymä")
+    result, calls = _search(query="Tasanteen eritasoliittymä")
 
     assert result["status"] == "success"
     assert result["data"]["count"] == 1
     assert result["data"]["articles"][0]["description"] == "Puita on kaadettu."
 
-    args, kwargs = query.call_args
+    args, kwargs = calls[0]
     assert args == ("articles",)
     assert kwargs["use_index"] == ARTICLE_SEARCH_INDEX
     assert kwargs["retry"] is False
@@ -51,12 +50,17 @@ def test_the_search_is_answered_from_the_index_in_one_attempt():
     # Only ids are asked of the index; the documents come by id.
     assert kwargs["fields"] == ["_id", "published"]
     assert kwargs["sort"] == [{"published": "desc"}]
-    fetch.assert_called_once_with("articles", ["a1"], raise_on_error=True)
+    # ... without their bodies.
+    args, kwargs = calls[1]
+    assert kwargs["selector"] == {"_id": {"$in": ["a1"]}}
+    assert "content" not in kwargs["fields"]
+    assert kwargs["limit"] == 1
+    assert kwargs["raise_on_error"] is True
 
 
 def test_the_selector_names_every_field_of_the_index_and_each_word():
-    _, query, _ = _search(query="Tasanteen eritasoliittymä")
-    selector = query.call_args.kwargs["selector"]
+    _, calls = _search(query="Tasanteen eritasoliittymä")
+    selector = calls[0].kwargs["selector"]
 
     assert selector["published"] == {"$gt": None}
     for field in ARTICLE_SEARCH_TEXT_FIELDS:
@@ -71,8 +75,8 @@ def test_the_selector_names_every_field_of_the_index_and_each_word():
 
 
 def test_a_date_range_narrows_published():
-    _, query, _ = _search(query="x", date_from="2026-12-01", date_to="2026-12-31")
-    published = query.call_args.kwargs["selector"]["published"]
+    _, calls = _search(query="x", date_from="2026-12-01", date_to="2026-12-31")
+    published = calls[0].kwargs["selector"]["published"]
     assert published == {
         "$gte": "2026-12-01T00:00:00+00:00",
         "$lte": "2026-12-31T00:00:00+00:00",
@@ -80,9 +84,34 @@ def test_a_date_range_narrows_published():
 
 
 def test_a_bad_date_is_a_validation_error():
-    result, query, _ = _search(query="x", date_from="yesterday")
+    result, calls = _search(query="x", date_from="yesterday")
     assert result["error_code"] == "VALIDATION_ERROR"
-    query.assert_not_called()
+    assert calls == []
+
+
+def test_a_limit_below_one_asks_for_one():
+    for limit in (0, -5):
+        _, calls = _search(query="x", limit=limit)
+        assert calls[0].kwargs["limit"] == 1
+
+
+def test_the_articles_keep_the_order_of_the_search():
+    newer = dict(ARTICLE, _id="n")
+    older = dict(ARTICLE, _id="o")
+    with patch.object(
+        search,
+        "query_couchdb",
+        side_effect=[[{"_id": "n"}, {"_id": "gone"}, {"_id": "o"}], [older, newer]],
+    ):
+        result = search_articles(query="x")
+    assert [a["_id"] for a in result["data"]["articles"]] == ["n", "o"]
+
+
+def test_no_match_asks_the_database_once():
+    with patch.object(search, "query_couchdb", return_value=[]) as query:
+        result = search_articles(query="eiole")
+    assert result["data"]["count"] == 0
+    query.assert_called_once()
 
 
 def test_a_search_that_times_out_is_logged_and_not_called_empty(caplog):

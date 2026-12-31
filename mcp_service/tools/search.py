@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 from ..core import mcp
 from ..db import db_request
-from api.db import fetch_docs_by_ids, query_couchdb
+from api.db import query_couchdb
 from api.db_constants import (
     ARTICLE_SEARCH_INDEX,
     ARTICLE_SEARCH_TEXT_FIELDS,
@@ -59,6 +59,38 @@ def _process_article_docs(docs):
             }
         )
     return results
+
+
+# What `_process_article_docs` reads of an article.
+ARTICLE_OUTPUT_FIELDS = [
+    "_id",
+    "title",
+    "link",
+    "published",
+    "feed_title",
+    "description",
+    "summary",
+    "language",
+]
+
+
+def _articles_for_output(ids: list[str]) -> list[dict]:
+    """These articles in the order of the ids, without their `content`.
+
+    The answer shows a title and the start of a summary, so the bodies of up
+    to 200 articles are not sent from the database. A failed request raises.
+    """
+    if not ids:
+        return []
+    docs = query_couchdb(
+        ARTICLES_DB,
+        selector={"_id": {"$in": ids}},
+        limit=len(ids),
+        fields=ARTICLE_OUTPUT_FIELDS,
+        raise_on_error=True,
+    )
+    by_id = {doc["_id"]: doc for doc in docs}
+    return [by_id[doc_id] for doc_id in ids if doc_id in by_id]
 
 
 def _build_date_filter(date_from, date_to):
@@ -192,7 +224,9 @@ def search_articles(
     if not query.strip():
         return validation_error("Query cannot be empty").to_dict()
 
-    limit = min(limit, 200)
+    # At least one: a limit of 0 is left out of the query, which then answers
+    # CouchDB's default page.
+    limit = min(max(limit, 1), 200)
 
     # Split multi-word queries into individual terms so that e.g. "TPS ice hockey"
     # matches documents containing all three words (in any field, in any order),
@@ -238,9 +272,7 @@ def search_articles(
             retry=False,
             raise_on_error=True,
         )
-        docs = fetch_docs_by_ids(
-            ARTICLES_DB, [hit["_id"] for hit in hits], raise_on_error=True
-        )
+        docs = _articles_for_output([hit["_id"] for hit in hits])
     except requests.exceptions.Timeout:
         logger.warning(
             "search_articles: no answer from the database in %s s",
