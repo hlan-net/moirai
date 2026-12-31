@@ -4,7 +4,18 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
-## Unreleased
+## [v1.1.1] — 2026-12-31
+
+### Upgrading to v1.1.1
+A patch release: fixes for what 1.1.0 showed in production, and the Bluesky share made usable before it is turned on. No database is new, and the upgrade command of `docs/releasing.md` (step 6) works as it is.
+
+- **CouchDB builds one index again at the first start.** The `members` view of `issues` changed (#558), so the first reads of it after the upgrade wait for the index.
+- **The nginx pod is replaced by the upgrade** (#550): its config changed, and a checksum on the pod rolls it. Nothing is restarted by hand.
+- **One Helm value is new and optional**: `bluesky.pdsUrl`, for a Bluesky account on a self-hosted PDS (#562). It is empty by default, and an upgrade with `--reuse-values` that does not set it behaves as empty: the server is looked up from the handle.
+- **Articles stored before are kept as they are** (#559): an article of an earlier release is found under its old name, so nothing is stored again. The copies already stored leave with the article limit.
+- **The chat can no longer post to Bluesky by itself**: it writes drafts, and a person posts one from the share field. `publish_to_bluesky` is unchanged for MCP clients and agents.
+- **`POST /api/articles/share` no longer appends the link to the text** (experimental route): the link goes out as a link card.
+- Rollback to 1.1.0 needs nothing undone. 1.1.0 names an article by title, link and feed, so it may store once more an article that 1.1.1 stored under its feed's id; it does not read the fields this release adds (`guid`, `copy_of`, `social_posts.bluesky_pending`, `social_posts.bluesky_earlier`).
 
 ### Bluesky: an Issue can be posted again on purpose (#494)
 An Issue that was shared could not be shared again, also when it had changed much since. The side column's "Already shared" now has **Post again…**: the same review, which says that this is another post and links to the earlier one.
