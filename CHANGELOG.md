@@ -12,10 +12,10 @@ Opening another article, Event or Trend while a side column was open replaced it
 - The address names every open subject (`?open=…&open=…`), so a reload or a shared link opens the same columns; an address with one subject is as before. Back takes away the column opened last.
 - A subject that is already open is not opened twice: its column comes into view and gets the focus.
 - Each column holds its own conversation: an answer still on its way arrives in the column it was asked in.
-- When the columns do not all fit, the stream keeps its width and the columns scroll sideways.
+- No column is cut off. The columns share the room beside the stream, which keeps the width its header needs while they can be narrower; the ones that do not fit, those used longest ago, fold to narrow tabs that name them top to bottom, each where its column stands. A tab opens its column as it was left, and another folds in its turn. A stream made narrow has its header on two lines.
 - At most 12 columns are open: an address is something anyone can write, and one naming hundreds of subjects would make as many columns and requests. A subject opened past that takes the place of the one opened first.
 - Escape closes a column only with the focus in it; before, it closed the column from anywhere on the page.
-- On a narrow screen one column covers the stream, as before. A row above it has **‹ Stream**, which shows the stream without closing anything (a button on the stream leads back), and names the open conversations when there are several.
+- On a narrow screen one column covers the stream, as before. A row above it, drawn as the tabs of Settings, has **‹ Stream**, which shows the stream without closing anything (a button on the stream leads back), and names the open conversations when there are several.
 
 ## [v1.1.1] — 2026-12-31
 

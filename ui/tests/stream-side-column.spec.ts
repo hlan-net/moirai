@@ -613,7 +613,7 @@ test('an event opens from its dot, and from the article that lists it', async ({
   await expect(trend.getByRole('link', { name: 'Derby Result' })).toBeVisible()
   await trend.getByRole('button', { name: 'Derby aftermath' }).click()
   await expect(column(page, 'Derby aftermath')).toBeVisible()
-  await expect(panel(page)).toHaveCount(3)
+  await expect(page.locator('[data-subject]')).toHaveCount(3)
 })
 
 test('another subject opens beside the open one, and each closes by its own button', async ({
@@ -679,22 +679,51 @@ test('each column holds its own conversation', async ({ page }) => {
   expect(body.context.entity_id).toBe('https://example.com/derby')
 })
 
-test('more columns than fit scroll beside a stream that keeps its width', async ({ page }) => {
+test('columns that do not fit fold to tabs, and none is cut off', async ({ page }) => {
   await mockApi(page)
-  await page.setViewportSize({ width: 1200, height: 800 })
+  await page.setViewportSize({ width: 1280, height: 800 })
   await page.goto('/#/stream')
-  for (const title of ['Derby Result', 'Opera Premiere', 'Budget Vote', 'Storm Warning']) {
-    await discuss(page, title).click()
-  }
+  await discuss(page, 'Derby Result').click()
+  await column(page, 'Derby Result')
+    .getByRole('textbox', { name: 'Message' })
+    .fill('Half a thought')
+  await discuss(page, 'Opera Premiere').click()
+  // Two fit beside the stream.
+  await expect(panel(page)).toHaveCount(2)
 
-  await expect(panel(page)).toHaveCount(4)
+  await discuss(page, 'Budget Vote').click()
+
+  // The third takes the place of the one used longest ago, which is a tab.
+  await expect(panel(page)).toHaveCount(2)
+  await expect(column(page, 'Budget Vote')).toBeVisible()
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
+  const tab = page.getByRole('button', { name: 'Show Derby Result' })
+  await expect(tab).toBeVisible()
+  // Nothing is cut off and nothing scrolls sideways.
   const stream = await page.locator('.stream-page').boundingBox()
   expect(stream!.width).toBeGreaterThanOrEqual(560)
-  // The newest is in view; an earlier one is brought back by asking for it.
-  await expect(column(page, 'Storm Warning').getByRole('heading')).toBeInViewport()
-  await discuss(page, 'Derby Result').click()
-  await expect(column(page, 'Derby Result').getByRole('heading')).toBeInViewport()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1200)
+  const last = await column(page, 'Budget Vote').boundingBox()
+  expect(last!.x + last!.width).toBeLessThanOrEqual(1280)
+  const sides = page.getByTestId('side-columns')
+  expect(await sides.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  // The tab stands where its column stood: before the other two.
+  const tabBox = await tab.boundingBox()
+  const opera = await column(page, 'Opera Premiere').boundingBox()
+  expect(tabBox!.x).toBeLessThan(opera!.x)
+
+  // The tab opens its column as it was left; another folds in its turn.
+  await tab.click()
+  await expect(column(page, 'Derby Result').getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Half a thought'
+  )
+  await expect(closeIn(page, 'Derby Result')).toBeFocused()
+  await expect(page.getByRole('button', { name: 'Show Opera Premiere' })).toBeVisible()
+  await expect(panel(page)).toHaveCount(2)
+
+  // A wider window has room for all three again.
+  await page.setViewportSize({ width: 1700, height: 800 })
+  await expect(panel(page)).toHaveCount(3)
+  await expect(page.getByRole('button', { name: /^Show / })).toHaveCount(0)
 })
 
 test('on a narrow screen one column covers the stream, and the others are a tap away', async ({
@@ -1022,7 +1051,7 @@ test('an address that names more subjects than the limit opens the last of them'
   const many = Array.from({ length: 40 }, (_, index) => `open=issue:none-${index}`).join('&')
   await page.goto(`/#/stream?${many}`)
 
-  await expect(panel(page)).toHaveCount(12)
+  await expect(page.locator('[data-subject]')).toHaveCount(12)
   await expect(page.locator('[data-subject="issue:none-39"]')).toBeVisible()
   expect(calls.api.filter((c) => c.startsWith('GET /api/issues/'))).toHaveLength(12)
 })

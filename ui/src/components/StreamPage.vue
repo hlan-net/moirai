@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { nextTick, onDeactivated, onMounted, onUnmounted, ref, computed, watch } from 'vue'
+import {
+  nextTick,
+  onActivated,
+  onDeactivated,
+  onMounted,
+  onUnmounted,
+  ref,
+  computed,
+  watch,
+} from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   EVENT_GROUP_ORIGIN,
@@ -422,13 +431,71 @@ const showSidePanel = computed(() => shownSubjects.value.length > 0)
 // Where there is no room for columns beside the stream, one column covers it
 // at a time: the one in front. The reader can put the columns aside to get
 // to the stream, and open another subject from it, without closing any.
-const frontKey = ref<string | null>(null)
 const columnsAside = ref(false)
-const frontSubjectKey = computed(() => {
+// The columns the reader opened or asked for, the latest first.
+const recentKeys = ref<string[]>([])
+const touchColumn = (key: string) => {
+  recentKeys.value = [key, ...recentKeys.value.filter((other) => other !== key)]
+}
+// The open columns from the one used last to the one used longest ago; a
+// column the reader has not touched (opened by the address) counts by its
+// place, the last named first.
+const columnsByUse = computed(() => {
   const keys = shownSubjects.value.map((shown) => shown.key)
-  if (frontKey.value !== null && keys.includes(frontKey.value)) return frontKey.value
-  return keys.length ? keys[keys.length - 1] : null
+  const used = recentKeys.value.filter((key) => keys.includes(key))
+  return [...used, ...keys.filter((key) => !used.includes(key)).reverse()]
 })
+const frontSubjectKey = computed(() => columnsByUse.value[0] ?? null)
+
+// Beside the stream a column is never cut off: the columns that fit are
+// shown whole, those used last, and each of the others is folded to a narrow
+// tab that names it, top to bottom, in its place among them. A tab opens its
+// column, and the one used longest ago folds in its turn.
+// The stream's header is on one line from this width; below it the header
+// is on two (`tight`), as on a phone, and never breaks its title.
+const STREAM_EASY_WIDTH = 760
+const STREAM_MIN_WIDTH = 560
+const COLUMN_MIN_WIDTH = 320
+const COLUMN_MAX_WIDTH = 480
+const TAB_WIDTH = 44
+const NARROW_BELOW = 900
+const layout = ref<HTMLElement | null>(null)
+const layoutWidth = ref(globalThis.innerWidth)
+const viewportWidth = ref(globalThis.innerWidth)
+const columnFit = computed(() => {
+  const count = shownSubjects.value.length
+  // Where one column covers the stream, none is folded.
+  if (viewportWidth.value < NARROW_BELOW) {
+    return { whole: count, width: COLUMN_MAX_WIDTH, tight: false }
+  }
+  const room = layoutWidth.value - STREAM_MIN_WIDTH
+  let whole = count
+  while (whole > 1 && whole * COLUMN_MIN_WIDTH + (count - whole) * TAB_WIDTH > room) whole--
+  // The columns are as wide as leaves the stream its easy width, if they can.
+  const tabs = (count - whole) * TAB_WIDTH
+  const each = Math.floor((layoutWidth.value - STREAM_EASY_WIDTH - tabs) / Math.max(whole, 1))
+  const width = Math.min(COLUMN_MAX_WIDTH, Math.max(COLUMN_MIN_WIDTH, each))
+  const stream = layoutWidth.value - whole * width - tabs
+  return { whole, width, tight: count > 0 && stream < STREAM_EASY_WIDTH }
+})
+const wholeColumns = computed(() => new Set(columnsByUse.value.slice(0, columnFit.value.whole)))
+let layoutObserver: ResizeObserver | null = null
+const watchLayoutWidth = () => {
+  if (layoutObserver || !layout.value) return
+  layoutObserver = new ResizeObserver(() => {
+    layoutWidth.value = layout.value?.clientWidth ?? globalThis.innerWidth
+    viewportWidth.value = globalThis.innerWidth
+  })
+  layoutObserver.observe(layout.value)
+}
+const unwatchLayoutWidth = () => {
+  layoutObserver?.disconnect()
+  layoutObserver = null
+}
+onMounted(watchLayoutWidth)
+onActivated(watchLayoutWidth)
+onDeactivated(unwatchLayoutWidth)
+onUnmounted(unwatchLayoutWidth)
 // What a column is about, for the row that names the open columns: an
 // article's title; for an event or a trend the title its column loaded, and
 // until then the name the stream gives it, if the stream has it.
@@ -467,7 +534,7 @@ const putColumnsAside = async () => {
   sidesReturn.value?.focus()
 }
 const bringToFront = async (key: string) => {
-  frontKey.value = key
+  touchColumn(key)
   columnsAside.value = false
   await nextTick()
   sidePanels.get(key)?.reveal()
@@ -499,7 +566,7 @@ const openSubjectRef = (subject: SubjectRef, event?: Event) => {
     void bringToFront(formatSubject(subject))
     return
   }
-  frontKey.value = formatSubject(subject)
+  touchColumn(formatSubject(subject))
   columnsAside.value = false
   void router.push({ query: openQuery([...openSubjects.value, subject]) })
 }
@@ -877,12 +944,16 @@ const toggleTheme = () => {
 
 <template>
   <div
+    ref="layout"
     class="stream-layout"
     :class="{ 'has-panel': showSidePanel }"
-    :style="{ '--side-columns': shownSubjects.length }"
+    :style="{
+      '--side-columns': shownSubjects.length,
+      '--side-column-width': `${columnFit.width}px`,
+    }"
     @keydown.esc="onEscape"
   >
-    <div class="stream-page">
+    <div class="stream-page" :class="{ tight: columnFit.tight }">
       <header class="page-header">
         <div class="header-left">
           <h2>Aggregated Stream</h2>
@@ -1301,20 +1372,31 @@ const toggleTheme = () => {
           </button>
         </div>
       </nav>
-      <StreamSidePanel
-        v-for="shown in shownSubjects"
-        :key="shown.key"
-        :ref="(panel) => setSidePanel(shown.key, panel)"
-        class="stream-side"
-        :class="{ front: shown.key === frontSubjectKey }"
-        :data-subject="shown.key"
-        :subject="shown.subject"
-        :article="articleOf(shown.subject)"
-        :articles-by-link="articlesByLink"
-        @close="closeSubject(shown.subject)"
-        @open="openSubjectRef"
-        @named="onIssueNamed"
-      />
+      <template v-for="shown in shownSubjects" :key="shown.key">
+        <button
+          v-if="!wholeColumns.has(shown.key)"
+          type="button"
+          class="side-tab"
+          :aria-label="`Show ${subjectName(shown.subject)}`"
+          :title="subjectName(shown.subject)"
+          @click="bringToFront(shown.key)"
+        >
+          <span class="side-tab-name">{{ subjectName(shown.subject) }}</span>
+        </button>
+        <StreamSidePanel
+          v-show="wholeColumns.has(shown.key)"
+          :ref="(panel) => setSidePanel(shown.key, panel)"
+          class="stream-side"
+          :class="{ front: shown.key === frontSubjectKey }"
+          :data-subject="shown.key"
+          :subject="shown.subject"
+          :article="articleOf(shown.subject)"
+          :articles-by-link="articlesByLink"
+          @close="closeSubject(shown.subject)"
+          @open="openSubjectRef"
+          @named="onIssueNamed"
+        />
+      </template>
     </div>
     <button
       v-if="showSidePanel && columnsAside"
@@ -1354,8 +1436,9 @@ const toggleTheme = () => {
   flex-direction: column;
 }
 
-/* The columns side by side, each beside the one opened before it. When they
-   do not all fit, the stream keeps its width and the columns scroll. */
+/* The columns side by side, each beside the one opened before it. The
+   script gives them the width that fits and folds the rest to tabs, so that
+   none is cut off; the scrolling is only for a window too small for that. */
 .stream-sides {
   display: flex;
   flex: 0 1 auto;
@@ -1364,9 +1447,44 @@ const toggleTheme = () => {
 }
 
 .stream-side {
-  flex: 0 0 clamp(320px, 34vw, 480px);
+  box-sizing: border-box;
+  flex: 0 0 var(--side-column-width, 480px);
   padding-block: 20px;
   padding-inline-end: 20px;
+}
+
+/* A folded column: its name down a narrow strip, where the column stands. */
+.side-tab {
+  box-sizing: border-box;
+  flex: 0 0 44px;
+  min-width: 0;
+  padding: 20px 0;
+  border: none;
+  border-inline-start: 1px solid var(--border-color);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-color);
+  font-size: 0.85rem;
+  font-weight: 700;
+  box-shadow: none;
+  cursor: pointer;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.side-tab:hover,
+.side-tab:focus-visible {
+  background: var(--button-bg);
+  color: var(--primary-hover);
+}
+
+.side-tab-name {
+  writing-mode: vertical-rl;
+  max-height: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sides-bar,
@@ -1376,8 +1494,31 @@ const toggleTheme = () => {
 
 @media (min-width: 900px) {
   .has-panel .stream-page {
+    box-sizing: border-box;
     min-width: 560px;
   }
+}
+
+/* A stream made narrow by the columns beside it: the header on two lines,
+   the title on the first and the search and its buttons on the second. */
+.stream-page.tight .page-header {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.stream-page.tight .header-actions {
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.stream-page.tight .search-form {
+  flex: 1;
+  min-width: 0;
+}
+
+.stream-page.tight .search-input {
+  width: 100%;
 }
 
 /* No room for two columns: one column covers the stream, the one in front. */
@@ -1406,52 +1547,66 @@ const toggleTheme = () => {
     display: none;
   }
 
+  /* As the tabs of Settings: names on a line, the one in front marked on it. */
   .sides-bar {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    border-bottom: 1px solid var(--border-color);
+    align-items: stretch;
+    gap: 16px;
+    padding: 0 16px;
+    border-bottom: 2px solid var(--border-color);
   }
 
   .sides-stream,
-  .sides-tab,
-  .sides-return {
-    min-height: 32px;
-    padding: 4px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 16px;
+  .sides-tab {
+    min-width: 0;
+    padding: 10px 0;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
     background: transparent;
     color: var(--text-color);
-    font-size: 0.8rem;
-    font-weight: 400;
+    font-size: 0.95rem;
+    font-weight: 500;
+    white-space: nowrap;
     box-shadow: none;
+    opacity: 0.7;
     cursor: pointer;
   }
 
   .sides-stream {
     flex-shrink: 0;
+    opacity: 1;
   }
 
   .sides-tabs {
     display: flex;
-    gap: 6px;
+    gap: 16px;
     min-width: 0;
     overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .sides-tab {
     flex: 0 1 auto;
-    min-width: 4.5em;
+    min-width: 3.5em;
     max-width: 11em;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .sides-tab.front {
-    border-color: var(--primary-color);
-    font-weight: 700;
+    border-bottom-color: var(--accent-text);
+    opacity: 1;
+  }
+
+  .sides-return {
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    color: var(--text-color);
+    font-size: 0.8rem;
+    cursor: pointer;
   }
 
   /* The way back to the columns put aside, over the stream's lower edge. */
