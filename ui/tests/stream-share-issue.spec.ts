@@ -428,18 +428,19 @@ test('an error keeps the text for another try', async ({ page }) => {
   expect(calls.share).toHaveLength(1)
 })
 
-test('changing the subject of the side column discards the review', async ({ page }) => {
+test('another subject opens beside the review and leaves it as it is', async ({ page }) => {
   const calls = await mockApi(page)
   await open(page, 'tr-1')
   await shareButton(page).click()
   await textbox(page).fill('About the season')
 
-  // The trend holds the event: open it in the same column.
+  // The trend holds the event: it opens in a column of its own.
   await panel(page).getByRole('button', { name: 'Derby Day', exact: true }).click()
-  await expect(panel(page).getByRole('heading', { name: 'Derby Day' })).toBeVisible()
+  const event = page.getByRole('complementary', { name: 'Derby Day' })
+  await expect(event.getByRole('heading', { name: 'Derby Day' })).toBeVisible()
 
-  await expect(textbox(page)).toHaveCount(0)
-  await expect(shareButton(page)).toBeVisible()
+  await expect(textbox(page)).toHaveValue('About the season')
+  await expect(event.getByRole('button', { name: 'Share to Bluesky' })).toBeVisible()
   expect(calls.share).toHaveLength(0)
 })
 

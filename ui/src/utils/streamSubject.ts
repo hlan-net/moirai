@@ -27,3 +27,23 @@ export const formatSubject = (subject: SubjectRef): string =>
 
 export const sameSubject = (a: SubjectRef | null, b: SubjectRef | null): boolean =>
   (a === null && b === null) || (a !== null && b !== null && formatSubject(a) === formatSubject(b))
+
+// More columns than a reader opens by hand. An address is something anyone
+// can write: without a limit, one naming hundreds of subjects would make as
+// many columns, each with its own requests.
+export const MAX_OPEN_SUBJECTS = 12
+
+/**
+ * Reads every `open` query value: the address names one subject, or several
+ * when conversations are open beside each other. Each subject once, in order,
+ * and no more than the limit: of more, those named last are kept, so that a
+ * subject opened past the limit takes the place of the one opened first.
+ */
+export const parseSubjects = (value: unknown): SubjectRef[] => {
+  const subjects: SubjectRef[] = []
+  for (const one of Array.isArray(value) ? value : [value]) {
+    const subject = parseSubject(one)
+    if (subject && !subjects.some((other) => sameSubject(other, subject))) subjects.push(subject)
+  }
+  return subjects.slice(-MAX_OPEN_SUBJECTS)
+}

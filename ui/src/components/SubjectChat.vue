@@ -3,7 +3,7 @@
 // an article or an issue. The subject is the chat's context, so the reader
 // never names it. The conversation is stored in the chat history and found
 // again by its subject, so opening the same subject continues it.
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { authFetch } from '../utils/authFetch'
@@ -51,6 +51,8 @@ const emit = defineEmits<{
   usePost: [text: string]
 }>()
 
+// Several conversations can be on the page; each names its own parts.
+const chatId = useId()
 const messages = ref<ChatMessage[]>([])
 const input = ref('')
 const loading = ref(false)
@@ -301,7 +303,7 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
               aria-label="What answered this"
               title="What answered this"
               :aria-expanded="openDetails.has(index)"
-              :aria-controls="`chat-llm-${index}`"
+              :aria-controls="`chat-llm-${chatId}-${index}`"
               @click="toggleDetails(index)"
             >
               i
@@ -309,7 +311,7 @@ watch(() => `${props.contextType}:${props.entityId}`, restore, { immediate: true
           </div>
           <dl
             v-if="message.llm && openDetails.has(index)"
-            :id="`chat-llm-${index}`"
+            :id="`chat-llm-${chatId}-${index}`"
             class="chat-llm"
           >
             <template v-for="[label, value] in answerDetails(message)" :key="label">
