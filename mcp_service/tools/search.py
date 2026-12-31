@@ -273,7 +273,7 @@ def search_articles(
             raise_on_error=True,
         )
         docs = _articles_for_output([hit["_id"] for hit in hits])
-    except requests.exceptions.Timeout:
+    except requests.exceptions.ReadTimeout:
         logger.warning(
             "search_articles: no answer from the database in %s s",
             ARTICLE_SEARCH_TIMEOUT_SECONDS,

@@ -134,3 +134,14 @@ def test_a_database_error_is_logged(caplog):
 
     assert result["status"] == "error"
     assert "search_articles" in caplog.text
+
+
+def test_a_database_that_cannot_be_reached_in_time_is_worth_another_try():
+    with patch.object(
+        search, "query_couchdb", side_effect=requests.exceptions.ConnectTimeout()
+    ):
+        result = search_articles(query="sana")
+
+    assert result["status"] == "error"
+    assert "took too long" not in result["message"]
+    assert result["error_code"] != "INTERNAL_ERROR"
