@@ -4,8 +4,11 @@
 // (nothing is posted), or the reader brings one from the conversation; the
 // reader edits it; Post sends exactly that text. Cancel discards it and
 // calls nothing.
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, useId, watch } from 'vue'
 import { authFetch } from '../utils/authFetch'
+
+// Several columns can each hold a share field; each names its own parts.
+const shareId = useId()
 
 const props = defineProps<{
   // The share route: `${route}/preview` proposes, `route` posts.
@@ -258,7 +261,7 @@ const cancel = () => {
     </template>
 
     <template v-else-if="state === 'editing' || state === 'sending'">
-      <label class="share-label" for="share-text">Post to Bluesky</label>
+      <label class="share-label" :for="`share-text-${shareId}`">Post to Bluesky</label>
       <p class="share-account">Posting as @{{ account }}</p>
       <p v-if="repostOf" class="share-notice">
         This will be another post. The
@@ -266,19 +269,19 @@ const cancel = () => {
       </p>
       <p v-if="notice" class="share-notice" role="status">{{ notice }}</p>
       <textarea
-        id="share-text"
+        :id="`share-text-${shareId}`"
         ref="field"
         v-model="text"
         rows="6"
         :disabled="state === 'sending'"
-        aria-describedby="share-count"
+        :aria-describedby="`share-count-${shareId}`"
       ></textarea>
       <p v-if="hasCard" class="share-card-note">
         The article's link is attached as a card and does not count.
       </p>
       <div class="share-row">
         <span
-          id="share-count"
+          :id="`share-count-${shareId}`"
           class="share-count"
           :class="{ over: remaining < 0 }"
           aria-live="polite"

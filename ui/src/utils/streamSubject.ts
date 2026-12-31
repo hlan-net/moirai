@@ -27,3 +27,16 @@ export const formatSubject = (subject: SubjectRef): string =>
 
 export const sameSubject = (a: SubjectRef | null, b: SubjectRef | null): boolean =>
   (a === null && b === null) || (a !== null && b !== null && formatSubject(a) === formatSubject(b))
+
+/**
+ * Reads every `open` query value: the address names one subject, or several
+ * when conversations are open beside each other. Each subject once, in order.
+ */
+export const parseSubjects = (value: unknown): SubjectRef[] => {
+  const subjects: SubjectRef[] = []
+  for (const one of Array.isArray(value) ? value : [value]) {
+    const subject = parseSubject(one)
+    if (subject && !subjects.some((other) => sameSubject(other, subject))) subjects.push(subject)
+  }
+  return subjects
+}

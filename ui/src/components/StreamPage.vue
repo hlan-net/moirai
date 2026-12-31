@@ -16,7 +16,7 @@ import { useTheme } from '../composables/useTheme'
 import { useAuthStore } from '../stores/auth'
 import StreamViewMenu from './StreamViewMenu.vue'
 import StreamSidePanel from './StreamSidePanel.vue'
-import { type SubjectRef, formatSubject, parseSubject, sameSubject } from '../utils/streamSubject'
+import { type SubjectRef, formatSubject, parseSubjects, sameSubject } from '../utils/streamSubject'
 import { SEARCH_LIMIT, SEARCH_MAX_LENGTH, parseSearchQuery, searchUrl } from '../utils/streamSearch'
 import {
   DEFAULT_SECTIONS,
@@ -362,64 +362,115 @@ const fetchStream = async (isManual = false) => {
   }
 }
 
-// The side column (#376): one subject, an article or an issue, named by the
-// `open` query parameter. Logged-in users only: without a login the page
-// makes no request other than the stream's, and the parameter is ignored.
-const openSubject = computed<SubjectRef | null>(() =>
-  isAuthenticated.value ? parseSubject(route.query.open) : null
+// The side columns (#376): each is open on one subject, an article or an
+// issue, and holds the conversation about it. Opening another subject puts
+// its column beside those already open; a column closes only when the reader
+// closes it. The subjects are the `open` query parameters, in order.
+// Logged-in users only: without a login the page makes no request other than
+// the stream's, and the parameter is ignored.
+const openSubjects = computed<SubjectRef[]>(() =>
+  isAuthenticated.value ? parseSubjects(route.query.open) : []
 )
 // The stream and the search results together: an open article stays known
 // when the list under it changes from one to the other.
 const articlesByLink = computed(
   () => new Map([...streamArticles.value, ...searchResults.value].map((a) => [a.link, a]))
 )
-const listedSubjectArticle = computed(() => {
-  const subject = openSubject.value
-  return subject?.type === 'article' ? (articlesByLink.value.get(subject.link) ?? null) : null
-})
-// A request that may still bring the open article: the stream's first load,
+// A request that may still bring an open article: the stream's first load,
 // or a search in flight.
 const listsPending = computed(
   () => loading.value || (searchQuery.value !== '' && searchLoading.value)
 )
-// The open article is held for as long as it is the subject: clearing or
-// changing the search that listed it must not empty the column.
-const heldArticle = ref<Article | null>(null)
+// An open article is held for as long as it is open: clearing or changing
+// the search that listed it must not empty its column.
+const heldArticles = ref(new Map<string, Article>())
 // An article subject waits until it is found or nothing more is on its way,
 // so that a shared link does not flash "no longer in the stream". Once shown
-// the column stays: a later search or Refresh must not rebuild it, and lose
+// its column stays: a later search or Refresh must not rebuild it, and lose
 // the message being written in it.
-const settledArticleLink = ref<string | null>(null)
+const settledArticleLinks = ref(new Set<string>())
 watch(
-  [openSubject, listedSubjectArticle, listsPending],
-  ([subject, listed, pending]) => {
-    if (subject?.type !== 'article') {
-      heldArticle.value = null
-      settledArticleLink.value = null
-      return
+  [openSubjects, articlesByLink, listsPending],
+  ([subjects, listedByLink, pending]) => {
+    const held = new Map<string, Article>()
+    const settled = new Set<string>()
+    for (const subject of subjects) {
+      if (subject.type !== 'article') continue
+      const listed = listedByLink.get(subject.link)
+      const article = listed ?? heldArticles.value.get(subject.link)
+      if (article) held.set(subject.link, article)
+      if (listed || !pending || settledArticleLinks.value.has(subject.link)) {
+        settled.add(subject.link)
+      }
     }
-    if (listed) heldArticle.value = listed
-    else if (heldArticle.value?.link !== subject.link) heldArticle.value = null
-    if (listed || !pending) settledArticleLink.value = subject.link
+    heldArticles.value = held
+    settledArticleLinks.value = settled
   },
   { immediate: true }
 )
-const subjectArticle = computed(() => {
-  const subject = openSubject.value
-  if (subject?.type !== 'article') return null
-  if (listedSubjectArticle.value) return listedSubjectArticle.value
-  return heldArticle.value?.link === subject.link ? heldArticle.value : null
-})
-const showSidePanel = computed(() => {
-  const subject = openSubject.value
-  if (subject === null) return false
-  return subject.type !== 'article' || settledArticleLink.value === subject.link
-})
+const articleOf = (subject: SubjectRef): Article | null => {
+  if (subject.type !== 'article') return null
+  return articlesByLink.value.get(subject.link) ?? heldArticles.value.get(subject.link) ?? null
+}
+const shownSubjects = computed(() =>
+  openSubjects.value
+    .filter((subject) => subject.type !== 'article' || settledArticleLinks.value.has(subject.link))
+    .map((subject) => ({ subject, key: formatSubject(subject) }))
+)
+const showSidePanel = computed(() => shownSubjects.value.length > 0)
 
-// The control of the stream that last opened the column gets the focus back
-// when it closes. The column's own controls come without an event, so moving
-// on inside the column keeps the row it was opened from.
+// Where there is no room for columns beside the stream, one column covers it
+// at a time: the one in front. The reader can put the columns aside to get
+// to the stream, and open another subject from it, without closing any.
+const frontKey = ref<string | null>(null)
+const columnsAside = ref(false)
+const frontSubjectKey = computed(() => {
+  const keys = shownSubjects.value.map((shown) => shown.key)
+  if (frontKey.value !== null && keys.includes(frontKey.value)) return frontKey.value
+  return keys.length ? keys[keys.length - 1] : null
+})
+// What a column is about, for the row that names the open columns: an
+// article's title, or the name the stream gives an event or a trend.
+const issueNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const article of articlesByLink.value.values()) {
+    for (const issueRef of article.issueRefs || []) {
+      if (issueRef.id && issueRef.name) names.set(issueRef.id, issueRef.name)
+    }
+  }
+  return names
+})
+const subjectName = (subject: SubjectRef) =>
+  subject.type === 'article'
+    ? articleOf(subject)?.title || 'Article'
+    : issueNames.value.get(subject.id) || 'Event or trend'
+
+const sidePanels = new Map<string, { reveal: () => void }>()
+const setSidePanel = (key: string, panel: unknown) => {
+  if (panel) sidePanels.set(key, panel as { reveal: () => void })
+  else sidePanels.delete(key)
+}
+const bringToFront = async (key: string) => {
+  frontKey.value = key
+  columnsAside.value = false
+  await nextTick()
+  sidePanels.get(key)?.reveal()
+}
+
+// The control of the stream that last opened a column gets the focus back
+// when the last column closes. A column's own controls come without an event,
+// so moving on inside a column keeps the row it was opened from.
 let subjectOpener: HTMLElement | null = null
+
+const openQuery = (subjects: SubjectRef[]) => {
+  const query = { ...route.query }
+  if (subjects.length === 0) delete query.open
+  // One subject is written as before, so an address with one column is the
+  // address earlier releases shared.
+  else if (subjects.length === 1) query.open = formatSubject(subjects[0])
+  else query.open = subjects.map(formatSubject)
+  return query
+}
 
 const openSubjectRef = (subject: SubjectRef, event?: Event) => {
   if (!isAuthenticated.value) return
@@ -427,31 +478,51 @@ const openSubjectRef = (subject: SubjectRef, event?: Event) => {
     subjectOpener = event.currentTarget
   }
   hideDotDetails()
-  if (sameSubject(subject, openSubject.value)) return
-  void router.push({ query: { ...route.query, open: formatSubject(subject) } })
+  // A subject already open is brought to the front, not opened twice.
+  if (openSubjects.value.some((open) => sameSubject(open, subject))) {
+    void bringToFront(formatSubject(subject))
+    return
+  }
+  frontKey.value = formatSubject(subject)
+  columnsAside.value = false
+  void router.push({ query: openQuery([...openSubjects.value, subject]) })
 }
 
-const closeSubject = () => {
-  if (!openSubject.value) return
-  const query = { ...route.query }
-  delete query.open
-  void router.push({ query })
+const closeSubject = (subject: SubjectRef) => {
+  const at = openSubjects.value.findIndex((open) => sameSubject(open, subject))
+  if (at === -1) return
+  const rest = openSubjects.value.filter((_, index) => index !== at)
+  // The column before it, or the one that takes its place, is next in front
+  // and gets the focus the closed one had.
+  const next = rest[Math.max(0, at - 1)]
+  void router.push({ query: openQuery(rest) }).then(() => {
+    if (next) void bringToFront(formatSubject(next))
+  })
 }
 
-// However the column closes (its button, Escape, or the browser's Back),
-// the control that opened it gets the focus back.
-watch(openSubject, async (now, before) => {
-  if (now || !before) return
-  await nextTick()
-  if (subjectOpener?.isConnected) subjectOpener.focus()
-  subjectOpener = null
-})
+// However the last column closes (its button, Escape, or the browser's
+// Back), the control that opened it gets the focus back.
+watch(
+  () => openSubjects.value.length,
+  async (now, before) => {
+    if (now || !before) return
+    columnsAside.value = false
+    await nextTick()
+    if (subjectOpener?.isConnected) subjectOpener.focus()
+    subjectOpener = null
+  }
+)
 
+// Escape closes one column: the one the focus is in, else the one in front.
 const onEscape = (event: KeyboardEvent) => {
   // The menu handles its own Escape first.
-  if (event.defaultPrevented || !openSubject.value) return
+  if (event.defaultPrevented || shownSubjects.value.length === 0) return
+  const column = event.target instanceof Element ? event.target.closest('[data-subject]') : null
+  const key = column?.getAttribute('data-subject') ?? frontSubjectKey.value
+  const shown = shownSubjects.value.find((one) => one.key === key)
+  if (!shown) return
   event.preventDefault()
-  closeSubject()
+  closeSubject(shown.subject)
 }
 
 // A dot of an event or a trend: straight to the issue when the article has
@@ -778,7 +849,12 @@ const toggleTheme = () => {
 </script>
 
 <template>
-  <div class="stream-layout" :class="{ 'has-panel': showSidePanel }" @keydown.esc="onEscape">
+  <div
+    class="stream-layout"
+    :class="{ 'has-panel': showSidePanel }"
+    :style="{ '--side-columns': shownSubjects.length }"
+    @keydown.esc="onEscape"
+  >
     <div class="stream-page">
       <header class="page-header">
         <div class="header-left">
@@ -1174,15 +1250,53 @@ const toggleTheme = () => {
         </div>
       </Teleport>
     </div>
-    <StreamSidePanel
-      v-if="showSidePanel && openSubject"
-      class="stream-side"
-      :subject="openSubject"
-      :article="subjectArticle"
-      :articles-by-link="articlesByLink"
-      @close="closeSubject"
-      @open="openSubjectRef"
-    />
+    <div
+      v-if="showSidePanel"
+      class="stream-sides"
+      :class="{ aside: columnsAside }"
+      data-testid="side-columns"
+    >
+      <!-- Only where a column covers the stream: back to the stream without
+           closing anything, and the open columns by name. -->
+      <nav class="sides-bar" aria-label="Open conversations">
+        <button type="button" class="sides-stream" @click="columnsAside = true">‹ Stream</button>
+        <div v-if="shownSubjects.length > 1" class="sides-tabs">
+          <button
+            v-for="shown in shownSubjects"
+            :key="shown.key"
+            type="button"
+            class="sides-tab"
+            :class="{ front: shown.key === frontSubjectKey }"
+            :aria-current="shown.key === frontSubjectKey ? 'true' : undefined"
+            @click="bringToFront(shown.key)"
+          >
+            {{ subjectName(shown.subject) }}
+          </button>
+        </div>
+      </nav>
+      <StreamSidePanel
+        v-for="shown in shownSubjects"
+        :key="shown.key"
+        :ref="(panel) => setSidePanel(shown.key, panel)"
+        class="stream-side"
+        :class="{ front: shown.key === frontSubjectKey }"
+        :data-subject="shown.key"
+        :subject="shown.subject"
+        :article="articleOf(shown.subject)"
+        :articles-by-link="articlesByLink"
+        @close="closeSubject(shown.subject)"
+        @open="openSubjectRef"
+      />
+    </div>
+    <button
+      v-if="showSidePanel && columnsAside"
+      type="button"
+      class="sides-return"
+      @click="frontSubjectKey && bringToFront(frontSubjectKey)"
+    >
+      {{ shownSubjects.length === 1 ? '1 conversation' : `${shownSubjects.length} conversations` }}
+      open ›
+    </button>
   </div>
 </template>
 
@@ -1197,8 +1311,9 @@ const toggleTheme = () => {
   min-height: 0;
 }
 
+/* Room for the stream and for each column at its widest. */
 .stream-layout.has-panel {
-  max-width: 1400px;
+  max-width: calc(920px + var(--side-columns, 1) * 480px);
 }
 
 .stream-page {
@@ -1210,21 +1325,117 @@ const toggleTheme = () => {
   flex-direction: column;
 }
 
+/* The columns side by side, each beside the one opened before it. When they
+   do not all fit, the stream keeps its width and the columns scroll. */
+.stream-sides {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
 .stream-side {
-  flex: 0 0 clamp(320px, 38%, 480px);
+  flex: 0 0 clamp(320px, 34vw, 480px);
   padding-block: 20px;
   padding-inline-end: 20px;
 }
 
-/* No room for two columns: the side column covers the stream. */
+.sides-bar,
+.sides-return {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .has-panel .stream-page {
+    min-width: 560px;
+  }
+}
+
+/* No room for two columns: one column covers the stream, the one in front. */
 @media (max-width: 899px) {
-  .stream-side {
+  .stream-sides {
     position: fixed;
     inset: 0;
     z-index: 1800;
-    padding: 16px;
-    border: none;
+    flex-direction: column;
+    overflow: hidden;
     background: var(--bg-color);
+  }
+
+  .stream-sides.aside {
+    display: none;
+  }
+
+  .stream-side {
+    flex: 1 1 0;
+    min-height: 0;
+    padding: 10px 16px 16px;
+    border: none;
+  }
+
+  .stream-side:not(.front) {
+    display: none;
+  }
+
+  .sides-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border-color);
+  }
+
+  .sides-stream,
+  .sides-tab,
+  .sides-return {
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 16px;
+    background: transparent;
+    color: var(--text-color);
+    font-size: 0.8rem;
+    font-weight: 400;
+    box-shadow: none;
+    cursor: pointer;
+  }
+
+  .sides-stream {
+    flex-shrink: 0;
+  }
+
+  .sides-tabs {
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .sides-tab {
+    flex: 0 1 auto;
+    min-width: 4.5em;
+    max-width: 11em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sides-tab.front {
+    border-color: var(--primary-color);
+    font-weight: 700;
+  }
+
+  /* The way back to the columns put aside, over the stream's lower edge. */
+  .sides-return {
+    display: block;
+    position: fixed;
+    inset-block-end: 16px;
+    inset-inline-end: 16px;
+    z-index: 1700;
+    background: var(--bg-color);
+    border-color: var(--primary-color);
+    font-weight: 700;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
   }
 }
 

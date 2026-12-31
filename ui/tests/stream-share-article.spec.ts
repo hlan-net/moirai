@@ -169,7 +169,7 @@ test('the link is a card and takes none of the 300 characters', async ({ page })
   await expect(post).toBeDisabled()
 })
 
-test('an answer to an article that was left and opened again is not used', async ({ page }) => {
+test('an answer to an article that was closed and opened again is not used', async ({ page }) => {
   let release = () => {}
   const holdPreview = new Promise<void>((done) => (release = done))
   const calls = await mockApi(page, { holdPreview })
@@ -177,11 +177,11 @@ test('an answer to an article that was left and opened again is not used', async
   await shareButton(page).click()
   await expect.poll(() => calls.preview.length).toBe(1)
 
-  // The column stays open while another article and then the first again
-  // are shown in it: the link is the same as when the request left, and its
-  // answer must still not fill in the fresh form.
-  await page.getByRole('button', { name: 'Discuss Budget Vote', exact: true }).click()
-  await expect(panel(page).getByRole('heading', { name: 'Budget Vote' })).toBeVisible()
+  // The column is closed and the same article opened again: the link is the
+  // same as when the request left, and its answer must still not fill in
+  // the fresh form.
+  await panel(page).getByRole('button', { name: 'Close the side column' }).click()
+  await expect(panel(page)).toHaveCount(0)
   await page.getByRole('button', { name: 'Discuss Derby Result', exact: true }).click()
   await expect(panel(page).getByRole('heading', { name: 'Derby Result' })).toBeVisible()
   release()

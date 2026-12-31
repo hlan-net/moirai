@@ -1,8 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
 
-// The Stream page's side column (#376): opens beside the stream on an article
-// or on an event/trend, holds the conversation about it, changes subject and
-// closes without a reload or a refetch of the stream. Logged-in users only.
+// The Stream page's side columns (#376): one opens beside the stream on an
+// article or on an event/trend and holds the conversation about it; another
+// subject opens in a column of its own beside it, and each closes only when
+// the reader closes it. No reload or refetch of the stream. Logged-in users only.
 
 const NS = 'https://github.com/hlan-net/moirai/ns/rss'
 
@@ -285,6 +286,10 @@ const mockApi = async (
 }
 
 const panel = (page: Page) => page.getByRole('complementary')
+// One column among several, by the heading that names it.
+const column = (page: Page, name: string) => page.getByRole('complementary', { name })
+const closeIn = (page: Page, name: string) =>
+  column(page, name).getByRole('button', { name: 'Close the side column' })
 const discuss = (page: Page, title: string) =>
   page.getByRole('button', { name: `Discuss ${title}`, exact: true })
 
@@ -563,9 +568,10 @@ test('the summary scrolls with the conversation, as its beginning', async ({ pag
 
   // Another subject, without a conversation yet, starts from its own text.
   await discuss(page, 'Opera Premiere').click()
-  await expect(panel(page).getByRole('log')).toHaveText('Ask about this article…')
-  await expect(panel(page).getByText('Opera Premiere summary')).toBeInViewport()
-  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(0)
+  const opera = column(page, 'Opera Premiere')
+  await expect(opera.getByRole('log')).toHaveText('Ask about this article…')
+  await expect(opera.getByText('Opera Premiere summary')).toBeInViewport()
+  expect(await opera.locator('.chat-scroll').evaluate((element) => element.scrollTop)).toBe(0)
 })
 
 test('an event opens from its dot, and from the article that lists it', async ({ page }) => {
@@ -586,38 +592,165 @@ test('an event opens from its dot, and from the article that lists it', async ({
   ).toBeVisible()
   await expect(page).toHaveURL(/open=issue:ev-1/)
 
+  await closeIn(page, 'Derby aftermath').click()
+
   // Two events on the article: the dot opens the article, which lists both.
   await page.getByRole('button', { name: 'Open the event of Budget Vote' }).click()
   await expect(panel(page).getByRole('heading', { name: 'Budget Vote' })).toBeVisible()
   await expect(panel(page).getByRole('button', { name: 'Budget talks' })).toBeVisible()
   await expect(panel(page).getByRole('button', { name: 'Coalition row' })).toBeVisible()
+  await closeIn(page, 'Budget Vote').click()
 
-  // From an article to its trend, in the same column.
+  // From an article to its trend, in a column beside it.
   await discuss(page, 'Derby Result').click()
   await panel(page).getByRole('button', { name: 'League finances' }).click()
-  await expect(panel(page).getByRole('heading', { name: 'League finances' })).toBeVisible()
-  await expect(panel(page).getByText('Trend', { exact: true })).toBeVisible()
-  await expect(panel(page).getByText('No description yet.')).toBeVisible()
+  const trend = column(page, 'League finances')
+  await expect(trend.getByRole('heading', { name: 'League finances' })).toBeVisible()
+  await expect(trend.getByText('Trend', { exact: true })).toBeVisible()
+  await expect(trend.getByText('No description yet.')).toBeVisible()
   // The trend's articles are those of the event it holds.
-  await expect(panel(page).getByText('2 articles')).toBeVisible()
-  await expect(panel(page).getByRole('link', { name: 'Derby Result' })).toBeVisible()
-  await panel(page).getByRole('button', { name: 'Derby aftermath' }).click()
-  await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
+  await expect(trend.getByText('2 articles')).toBeVisible()
+  await expect(trend.getByRole('link', { name: 'Derby Result' })).toBeVisible()
+  await trend.getByRole('button', { name: 'Derby aftermath' }).click()
+  await expect(column(page, 'Derby aftermath')).toBeVisible()
+  await expect(panel(page)).toHaveCount(3)
 })
 
-test('the subject is read from the URL, and Back and Escape close the column', async ({ page }) => {
+test('another subject opens beside the open one, and each closes by its own button', async ({
+  page,
+}) => {
+  const calls = await mockApi(page)
+  await page.setViewportSize({ width: 1600, height: 800 })
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+  await column(page, 'Derby Result')
+    .getByRole('textbox', { name: 'Message' })
+    .fill('Half a thought')
+
+  await discuss(page, 'Opera Premiere').click()
+
+  // Both are open, the new one beside the old one, and the stream beside them.
+  await expect(panel(page)).toHaveCount(2)
+  await expect(closeIn(page, 'Opera Premiere')).toBeFocused()
+  const derby = await column(page, 'Derby Result').boundingBox()
+  const opera = await column(page, 'Opera Premiere').boundingBox()
+  expect(opera!.x).toBeGreaterThanOrEqual(derby!.x + derby!.width)
+  await expect(page.getByRole('link', { name: 'Budget Vote' })).toBeVisible()
+  // The first column was not rebuilt: what was being written is still there.
+  await expect(column(page, 'Derby Result').getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Half a thought'
+  )
+
+  // A subject that is open is not opened twice; its column gets the focus.
+  await discuss(page, 'Derby Result').click()
+  await expect(panel(page)).toHaveCount(2)
+  await expect(closeIn(page, 'Derby Result')).toBeFocused()
+
+  // The address names both, so a reload or a shared link opens both.
+  await page.reload()
+  await expect(column(page, 'Derby Result')).toBeVisible()
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
+
+  // Closing one leaves the other, and the focus goes to it.
+  await closeIn(page, 'Derby Result').click()
+  await expect(panel(page)).toHaveCount(1)
+  await expect(closeIn(page, 'Opera Premiere')).toBeFocused()
+  await closeIn(page, 'Opera Premiere').click()
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page).not.toHaveURL(/open=/)
+  expect(calls.stream).toBe(2)
+})
+
+test('each column holds its own conversation', async ({ page }) => {
+  const calls = await mockApi(page)
+  await page.setViewportSize({ width: 1600, height: 800 })
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+  await discuss(page, 'Opera Premiere').click()
+
+  await column(page, 'Derby Result').getByRole('textbox', { name: 'Message' }).fill('The derby?')
+  await column(page, 'Derby Result').getByRole('button', { name: 'Send' }).click()
+
+  await expect(column(page, 'Derby Result').getByText('It ended two–one.')).toBeVisible()
+  await expect(column(page, 'Opera Premiere').getByRole('log')).toHaveText(
+    'Ask about this article…'
+  )
+  const body = calls.chatBodies[0] as { context: Record<string, any> }
+  expect(body.context.entity_id).toBe('https://example.com/derby')
+})
+
+test('more columns than fit scroll beside a stream that keeps its width', async ({ page }) => {
+  await mockApi(page)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await page.goto('/#/stream')
+  for (const title of ['Derby Result', 'Opera Premiere', 'Budget Vote', 'Storm Warning']) {
+    await discuss(page, title).click()
+  }
+
+  await expect(panel(page)).toHaveCount(4)
+  const stream = await page.locator('.stream-page').boundingBox()
+  expect(stream!.width).toBeGreaterThanOrEqual(560)
+  // The newest is in view; an earlier one is brought back by asking for it.
+  await expect(column(page, 'Storm Warning').getByRole('heading')).toBeInViewport()
+  await discuss(page, 'Derby Result').click()
+  await expect(column(page, 'Derby Result').getByRole('heading')).toBeInViewport()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1200)
+})
+
+test('on a narrow screen one column covers the stream, and the others are a tap away', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 412, height: 800 })
+  await mockApi(page)
+  await page.goto('/#/stream')
+  await discuss(page, 'Derby Result').click()
+  await expect(column(page, 'Derby Result')).toBeVisible()
+  const bar = page.getByRole('navigation', { name: 'Open conversations' })
+
+  // Back to the stream without closing the conversation, to open another.
+  await bar.getByRole('button', { name: 'Stream' }).click()
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '1 conversation open' })).toBeVisible()
+  await discuss(page, 'Opera Premiere').click()
+
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
+  await expect(panel(page)).toHaveCount(1)
+  // The open conversations are named above the one in front.
+  await bar.getByRole('button', { name: 'Derby Result' }).click()
+  await expect(column(page, 'Derby Result')).toBeVisible()
+  await expect(panel(page)).toHaveCount(1)
+
+  // Closing the one in front shows the other; nothing else closed.
+  await closeIn(page, 'Derby Result').click()
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
+  await bar.getByRole('button', { name: 'Stream' }).click()
+  await page.getByRole('button', { name: '1 conversation open' }).click()
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
+})
+
+test('the subject is read from the URL, and Back and Escape close a column', async ({ page }) => {
   const calls = await mockApi(page)
   await page.goto('/#/stream?open=issue:ev-1')
 
   await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
 
   await discuss(page, 'Opera Premiere').click()
-  await expect(panel(page).getByRole('heading', { name: 'Opera Premiere' })).toBeVisible()
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
+  await expect(panel(page)).toHaveCount(2)
 
+  // Back takes away the column opened last.
   await page.goBack()
+  await expect(panel(page)).toHaveCount(1)
   await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
   expect(calls.api.some((c) => c === 'GET /api/issues/ev-1?expand=issues')).toBe(true)
 
+  // Escape closes the column the focus is in, and only that one.
+  await discuss(page, 'Opera Premiere').click()
+  await expect(closeIn(page, 'Opera Premiere')).toBeFocused()
+  await closeIn(page, 'Derby aftermath').focus()
+  await page.keyboard.press('Escape')
+  await expect(panel(page)).toHaveCount(1)
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(panel(page)).toHaveCount(0)
   expect(calls.stream).toBe(1)
@@ -682,18 +815,22 @@ test('a member that is not a web address is shown as text, not as a link', async
   await expect(panel(page).getByRole('link', { name: /javascript/ })).toHaveCount(0)
 })
 
-test('closing returns the focus to the row the column was last opened from', async ({ page }) => {
+test('closing the last column returns the focus to the row a column was last opened from', async ({
+  page,
+}) => {
   await mockApi(page)
   await page.goto('/#/stream')
   await discuss(page, 'Opera Premiere').click()
   await discuss(page, 'Derby Result').click()
-  await expect(panel(page).getByRole('heading', { name: 'Derby Result' })).toBeVisible()
+  await expect(column(page, 'Derby Result')).toBeVisible()
 
-  // Moving on inside the column keeps the row.
-  await panel(page).getByRole('button', { name: 'League finances' }).click()
-  await expect(panel(page).getByRole('heading', { name: 'League finances' })).toBeVisible()
+  // Moving on from inside a column keeps the row.
+  await column(page, 'Derby Result').getByRole('button', { name: 'League finances' }).click()
+  await expect(column(page, 'League finances')).toBeVisible()
 
-  await page.getByRole('button', { name: 'Close the side column' }).click()
+  for (const name of ['League finances', 'Derby Result', 'Opera Premiere']) {
+    await closeIn(page, name).click()
+  }
 
   await expect(panel(page)).toHaveCount(0)
   await expect(discuss(page, 'Derby Result')).toBeFocused()
@@ -711,11 +848,11 @@ test('Back returns the focus to the control that opened the column', async ({ pa
   await expect(discuss(page, 'Opera Premiere')).toBeFocused()
 })
 
-test('a message is not sent to another subject chosen while its session is created', async ({
+test('a message sent before another subject was opened is answered in its own column', async ({
   page,
 }) => {
   const calls = await mockApi(page)
-  // Hold the session creation until the reader has moved on.
+  // Hold the session creation until the reader has opened another subject.
   let release: () => void = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
   await page.route('**/api/chat/history', async (route) => {
@@ -730,20 +867,23 @@ test('a message is not sent to another subject chosen while its session is creat
   await panel(page).getByRole('button', { name: 'Send' }).click()
 
   await discuss(page, 'Opera Premiere').click()
-  await expect(panel(page).getByRole('heading', { name: 'Opera Premiere' })).toBeVisible()
+  await expect(column(page, 'Opera Premiere')).toBeVisible()
   const created = page.waitForResponse(
     (response) =>
       response.url().endsWith('/api/chat/history') && response.request().method() === 'POST'
   )
   release()
   await created
-  // Any request the late session might still have set off has gone out by now.
-  await page.waitForLoadState('networkidle')
 
-  await expect(panel(page).getByText('Ask about this article…').first()).toBeVisible()
-  expect(calls.chatBodies).toEqual([])
-  expect(calls.saved).toEqual([])
-  await expect(panel(page).getByText('About the derby')).toHaveCount(0)
+  // The answer arrives where it was asked, and only there.
+  await expect(column(page, 'Derby Result').getByText('It ended two–one.')).toBeVisible()
+  await expect(column(page, 'Opera Premiere').getByRole('log')).toHaveText(
+    'Ask about this article…'
+  )
+  expect(calls.chatBodies).toHaveLength(1)
+  const body = calls.chatBodies[0] as { context: Record<string, any> }
+  expect(body.context.entity_id).toBe('https://example.com/derby')
+  await expect.poll(() => calls.saved.length).toBe(1)
 })
 
 test('an automatic event shows its sources on the flag and says it was grouped', async ({
@@ -776,8 +916,8 @@ test('an automatic event shows its sources on the flag and says it was grouped',
 
   // A hand-made event carries no such mark.
   await page.getByRole('button', { name: 'Open the event of Derby Result' }).click()
-  await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
-  await expect(panel(page).getByTestId('automatic-event')).toHaveCount(0)
+  await expect(column(page, 'Derby aftermath').getByText('What followed the derby.')).toBeVisible()
+  await expect(column(page, 'Derby aftermath').getByTestId('automatic-event')).toHaveCount(0)
 })
 
 test('an automatic event in several languages says so on the flag and in the column', async ({

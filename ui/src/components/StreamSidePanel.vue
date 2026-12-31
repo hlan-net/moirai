@@ -1,9 +1,9 @@
 <script setup lang="ts">
-// The Stream page's side column (#376): one subject at a time, picked up from
-// the flow. An article shows its summary; an issue (an event or a trend) its
+// A side column of the Stream page (#376): one subject, picked up from the
+// flow; the page puts the columns of several subjects side by side. An article shows its summary; an issue (an event or a trend) its
 // description and articles, a trend its events in time (#393). Below either
 // is the conversation about it.
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, useId, watch } from 'vue'
 import BlueskyShare from './BlueskyShare.vue'
 import SubjectChat from './SubjectChat.vue'
 import { authFetch } from '../utils/authFetch'
@@ -58,6 +58,8 @@ const usePost = (text: string) => {
 }
 const canShare = computed(() => blueskyHandle.value !== '' && authStore.user?.role === 'admin')
 
+const headingId = `side-panel-heading-${useId()}`
+const root = ref<HTMLElement | null>(null)
 const closeButton = ref<HTMLButtonElement | null>(null)
 const issue = ref<Issue | null>(null)
 const issueState = ref<'idle' | 'loading' | 'missing' | 'error'>('idle')
@@ -192,9 +194,16 @@ const formatTime = (value: string) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
+// Into view among the columns beside it, and the focus into it.
+const reveal = () => {
+  root.value?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  closeButton.value?.focus()
+}
+defineExpose({ reveal })
+
 // Focus moves into the column when it opens; the page returns it on close.
 onMounted(() => {
-  closeButton.value?.focus()
+  reveal()
   void loadAuthConfig().then((config) => {
     blueskyHandle.value = typeof config.bluesky_handle === 'string' ? config.bluesky_handle : ''
   })
@@ -202,11 +211,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <aside class="side-panel" aria-labelledby="side-panel-heading">
+  <aside ref="root" class="side-panel" :aria-labelledby="headingId">
     <header class="side-header">
       <div class="side-heading">
         <span class="side-kind">{{ kindLabel }}</span>
-        <h3 id="side-panel-heading">{{ heading }}</h3>
+        <h3 :id="headingId">{{ heading }}</h3>
       </div>
       <button
         ref="closeButton"

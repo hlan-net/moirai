@@ -4,6 +4,17 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ---
 
+## Unreleased
+
+### Stream: conversations stay open beside each other
+Opening another article, Event or Trend while a side column was open replaced it: the conversation in it went away, and with it a message being written. Now the new subject opens in a column of its own beside the ones already open, and a column closes only when the reader closes it (its ×, or Escape with the focus in it).
+
+- The address names every open subject (`?open=…&open=…`), so a reload or a shared link opens the same columns; an address with one subject is as before. Back takes away the column opened last.
+- A subject that is already open is not opened twice: its column comes into view and gets the focus.
+- Each column holds its own conversation: an answer still on its way arrives in the column it was asked in.
+- When the columns do not all fit, the stream keeps its width and the columns scroll sideways.
+- On a narrow screen one column covers the stream, as before. A row above it has **‹ Stream**, which shows the stream without closing anything (a button on the stream leads back), and names the open conversations when there are several.
+
 ## [v1.1.1] — 2026-12-31
 
 ### Upgrading to v1.1.1
