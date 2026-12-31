@@ -517,8 +517,9 @@ watch(
 const onEscape = (event: KeyboardEvent) => {
   // The menu handles its own Escape first.
   if (event.defaultPrevented || shownSubjects.value.length === 0) return
-  const column = event.target instanceof Element ? event.target.closest('[data-subject]') : null
-  const key = column?.getAttribute('data-subject') ?? frontSubjectKey.value
+  const column =
+    event.target instanceof Element ? event.target.closest<HTMLElement>('[data-subject]') : null
+  const key = column?.dataset.subject ?? frontSubjectKey.value
   const shown = shownSubjects.value.find((one) => one.key === key)
   if (!shown) return
   event.preventDefault()
