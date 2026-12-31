@@ -1599,16 +1599,6 @@ const toggleTheme = () => {
     opacity: 1;
   }
 
-  .sides-return {
-    min-height: 32px;
-    padding: 4px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 16px;
-    color: var(--text-color);
-    font-size: 0.8rem;
-    cursor: pointer;
-  }
-
   /* The way back to the columns put aside, over the stream's lower edge. */
   .sides-return {
     display: block;
@@ -1616,10 +1606,16 @@ const toggleTheme = () => {
     inset-block-end: 16px;
     inset-inline-end: 16px;
     z-index: 1700;
+    min-height: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--primary-color);
+    border-radius: 16px;
     background: var(--bg-color);
-    border-color: var(--primary-color);
+    color: var(--text-color);
+    font-size: 0.8rem;
     font-weight: 700;
     box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+    cursor: pointer;
   }
 }
 
