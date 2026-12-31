@@ -28,6 +28,15 @@ const notice = ref('')
 const postUrl = ref('')
 // An Issue is posted once (#494): the server names the earlier post.
 const alreadyShared = ref(false)
+// The latest post's URI, from that refusal. Posting again is a choice of its
+// own: `repostOf` is set by "Post again…" and names the post it follows, so a
+// request that is sent twice still posts once.
+const earlierUri = ref('')
+const repostOf = ref('')
+// The reader has been told that an earlier share did not finish and its post
+// may be out (#506): by the preview, or by the refusal of a text from the
+// conversation, which had no preview. The server posts only after that.
+const toldUnfinished = ref(false)
 
 // Counted as the server counts: in characters, not UTF-16 units, of the text
 // without the blanks around it. An article's link is not in the count: it
@@ -55,6 +64,9 @@ watch(subjectKey, () => {
   notice.value = ''
   postUrl.value = ''
   alreadyShared.value = false
+  earlierUri.value = ''
+  repostOf.value = ''
+  toldUnfinished.value = false
 })
 
 // A text from the conversation goes into the field as it is: no proposal is
@@ -71,6 +83,8 @@ watch(
     text.value = brought
     error.value = ''
     notice.value = 'From the conversation. Nothing is posted until you press Post.'
+    // This text replaces the warning of a preview: it is said again.
+    toldUnfinished.value = false
     state.value = 'editing'
     await nextTick()
     field.value?.scrollIntoView({ block: 'center' })
@@ -87,67 +101,92 @@ const errorOf = async (response: Response, fallback: string) => {
   }
 }
 
-const post = async (path: string, extra: Record<string, string> = {}) =>
+const post = async (path: string, extra: Record<string, string | boolean> = {}) =>
   authFetch(`${props.route}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ platform: 'bluesky', ...props.subject, ...extra }),
+    body: JSON.stringify({
+      platform: 'bluesky',
+      ...props.subject,
+      ...(repostOf.value ? { repost_of: repostOf.value } : {}),
+      ...extra,
+    }),
   })
 
 // 409: shared before, and the earlier post is shown instead of a new one.
 // Or another share of the Issue is under way, or one did not finish (#506):
 // that is said, and the reader stays where they were (`back`).
-const showEarlierPost = async (response: Response, mine: number, back: 'idle' | 'editing') => {
-  let body: { url?: string; reason?: string; error?: string } = {}
+const showEarlierPost = async (
+  response: Response,
+  mine: number,
+  back: 'idle' | 'editing' | 'shared'
+) => {
+  let body: { url?: string; uri?: string; reason?: string; error?: string } = {}
   try {
     body = await response.json()
   } catch {
     // No body: "Already shared" still says it.
   }
   if (mine !== latest) return
-  if (body.reason === 'in_progress' || body.reason === 'unfinished') {
+  if (body.reason && body.reason !== 'shared') {
+    if (body.reason === 'unfinished') toldUnfinished.value = true
     error.value = body.error || 'This is being shared right now.'
     state.value = back
     return
   }
+  // A text the reader was about to post is kept for "Post again…".
+  if (back === 'idle') text.value = ''
   postUrl.value = body.url || ''
+  earlierUri.value = body.uri || ''
+  repostOf.value = ''
   alreadyShared.value = true
-  text.value = ''
   notice.value = ''
   state.value = 'shared'
 }
 
 const propose = async () => {
   const mine = ++latest
+  // Where to go when there is no proposal: back to the earlier post, or start.
+  const back = repostOf.value ? 'shared' : 'idle'
   state.value = 'loading'
   error.value = ''
   notice.value = ''
   try {
     const response = await post('/preview')
     if (mine !== latest) return
-    if (response.status === 409) return showEarlierPost(response, mine, 'idle')
+    if (response.status === 409) return showEarlierPost(response, mine, back)
     if (!response.ok) {
       const message = await errorOf(response, 'The post could not be proposed.')
       if (mine !== latest) return
       error.value = message
-      state.value = 'idle'
+      state.value = back
       return
     }
     const body = await response.json()
     if (mine !== latest) return
-    text.value = body.text || ''
+    toldUnfinished.value = Boolean(body.unfinished)
+    const kept = repostOf.value ? text.value.trim() : ''
+    text.value = kept || body.text || ''
     maxChars.value = body.max_chars || 300
     // The model did not write the text (#495), or an earlier share did not
     // finish and its post may be out (#506): the server says which.
     notice.value =
       body.warning || (body.generated === false ? 'The model did not write this text.' : '')
+    // The reader's own text is not the model's to excuse.
+    if (kept && !body.unfinished) notice.value = ''
     state.value = 'editing'
   } catch (failure) {
     console.error('Failed to propose a post:', failure)
     if (mine !== latest) return
     error.value = 'The post could not be proposed.'
-    state.value = 'idle'
+    state.value = back
   }
+}
+
+// Another post about an Issue shared before (#494): the same review again.
+const proposeAgain = () => {
+  repostOf.value = earlierUri.value
+  return propose()
 }
 
 const send = async () => {
@@ -156,7 +195,10 @@ const send = async () => {
   state.value = 'sending'
   error.value = ''
   try {
-    const response = await post('', { text: text.value })
+    const response = await post('', {
+      text: text.value,
+      ...(toldUnfinished.value ? { after_unfinished: true } : {}),
+    })
     if (mine !== latest) return
     if (response.status === 409) return showEarlierPost(response, mine, 'editing')
     if (!response.ok) {
@@ -173,6 +215,8 @@ const send = async () => {
     // Posted but not recorded on the Issue: said, so that nobody posts again.
     error.value = body.warning || ''
     notice.value = ''
+    alreadyShared.value = false
+    repostOf.value = ''
     state.value = 'shared'
   } catch (failure) {
     console.error('Failed to share:', failure)
@@ -188,6 +232,8 @@ const cancel = () => {
   text.value = ''
   error.value = ''
   notice.value = ''
+  repostOf.value = ''
+  toldUnfinished.value = false
 }
 </script>
 
@@ -201,11 +247,23 @@ const cancel = () => {
           <a :href="postUrl" target="_blank" rel="noopener">Open the post</a>
         </template>
       </p>
+      <button
+        v-if="alreadyShared && earlierUri"
+        type="button"
+        class="share-open share-again"
+        @click="proposeAgain"
+      >
+        Post again…
+      </button>
     </template>
 
     <template v-else-if="state === 'editing' || state === 'sending'">
       <label class="share-label" for="share-text">Post to Bluesky</label>
       <p class="share-account">Posting as @{{ account }}</p>
+      <p v-if="repostOf" class="share-notice">
+        This will be another post. The
+        <a :href="postUrl" target="_blank" rel="noopener">earlier one</a> stays on Bluesky.
+      </p>
       <p v-if="notice" class="share-notice" role="status">{{ notice }}</p>
       <textarea
         id="share-text"
@@ -230,7 +288,7 @@ const cancel = () => {
           Cancel
         </button>
         <button type="button" class="share-post" :disabled="!canPost" @click="send">
-          {{ state === 'sending' ? 'Posting…' : 'Post' }}
+          {{ state === 'sending' ? 'Posting…' : repostOf ? 'Post again' : 'Post' }}
         </button>
       </div>
     </template>
@@ -347,6 +405,10 @@ button:disabled {
   padding: 4px 8px;
   border-inline-start: 3px solid var(--primary-color);
   font-size: 0.85rem;
+}
+
+.share-again {
+  margin-top: 6px;
 }
 
 .share-done {

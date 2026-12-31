@@ -6,6 +6,13 @@ Notable design decisions and significant changes to the Moirai project, in rever
 
 ## Unreleased
 
+### Bluesky: an Issue can be posted again on purpose (#494)
+An Issue that was shared could not be shared again, also when it had changed much since. The side column's "Already shared" now has **Post again…**: the same review, which says that this is another post and links to the earlier one.
+
+- The preview and share routes take `repost_of`, the URI of the Issue's latest post. A request that names an older one is refused with 409, so the same request sent twice posts once. The share needs a reviewed `text` with it.
+- Both posts are kept: the latest in `social_posts.bluesky`, as before, and those before it in `social_posts.bluesky_earlier`.
+- `publish_to_bluesky`, a share without `text` and a plain **Share to Bluesky** still post an Issue once.
+
 ### Helm: a chat turn longer than a minute is no longer cut off (#550)
 A chat answer that calls tools is sent only when it is done, and in production one took 62 seconds: the chart's front proxy answered `504 Gateway Time-out` at 60, two seconds before the API finished. `ui/nginx.conf` (docker-compose) had been given longer limits; the chart's nginx had not, and ran on nginx's default.
 
@@ -18,7 +25,7 @@ Sharing an Issue checked whether it was shared, asked the model for the text, po
 
 - A share claims its Issue before the model is asked: a marker in `social_posts` (`bluesky_pending`) written with the revision the Issue was read at, which CouchDB accepts from one of them only. A share checks that the claim is still its own before it posts and before it records the post. The other is refused: the routes answer 409 with `reason: "in_progress"`, the tool a validation error. The 409 of an Issue shared before now has `reason: "shared"`.
 - The claim is taken back when it is certain that nothing was posted (the model wrote nothing, or Bluesky refused the sign-in or the request), so a wrong app password does not hold the Issue.
-- When the post may be out (a timeout, or a post that could not be recorded), the claim stays. After 10 minutes the share counts as unfinished: `publish_to_bluesky` and a share without `text` are refused and say to check the account, the preview warns the reader, and a share with a reviewed text goes through. A crashed share does not keep the Issue forever, and nothing repeats a post unseen.
+- When the post may be out (a timeout, or a post that could not be recorded), the claim stays. After 10 minutes the share counts as unfinished: `publish_to_bluesky` and a share without `text` are refused and say to check the account, the preview warns the reader, and a share with a reviewed text and `after_unfinished: true` goes through. A text taken from the conversation has had no preview, so its reader is warned when they press **Post**, and nothing is posted until they press it again. A crashed share does not keep the Issue forever, and nothing repeats a post unseen.
 - An Issue that carries such a marker from an unfinished share needs nothing done to it. `docs/social-export-bluesky.md` describes the states, and was rewritten to say only what the code does (#496): the sections on threads, digests, hashtags and a share button on detail views described things that do not exist and are now under "Planned".
 
 ### Bluesky: the paragraphs of a link card's description are kept apart

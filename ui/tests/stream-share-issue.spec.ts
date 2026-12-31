@@ -56,6 +56,10 @@ interface Options {
   preview?: 'written' | 'fallback' | 'shared' | 'busy' | 'unfinished'
   // The share route refuses because another share took the Issue meanwhile.
   shareBusy?: boolean
+  // The share route refuses unless the request names the earlier post (#494).
+  shareShared?: boolean
+  // The share route refuses until the reader has been told (#506).
+  shareUnfinished?: boolean
   // What the share route answers; a refusal keeps the text.
   shareStatus?: number
   // Said by a share that went out but could not be recorded on the Issue.
@@ -94,10 +98,15 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
     }
     if (/^\/api\/issues\/[^/]+\/share\/preview$/.test(path)) {
       calls.preview.push({ path, body: request.postDataJSON() })
-      if (preview === 'shared') {
+      if (preview === 'shared' && request.postDataJSON().repost_of !== 'at://x') {
         return route.fulfill({
           status: 409,
-          json: { error: 'This Issue was already shared to Bluesky', uri: 'at://x', url: POST_URL },
+          json: {
+            error: 'This Issue was already shared to Bluesky',
+            reason: 'shared',
+            uri: 'at://x',
+            url: POST_URL,
+          },
         })
       }
       if (preview === 'busy') {
@@ -129,6 +138,15 @@ const mockApi = async (page: Page, options: Options = {}): Promise<Calls> => {
     }
     if (/^\/api\/issues\/[^/]+\/share$/.test(path)) {
       calls.share.push({ path, body: request.postDataJSON() })
+      if (options.shareShared && request.postDataJSON().repost_of !== 'at://x') {
+        return route.fulfill({
+          status: 409,
+          json: { error: 'Shared', reason: 'shared', uri: 'at://x', url: POST_URL },
+        })
+      }
+      if (options.shareUnfinished && !request.postDataJSON().after_unfinished) {
+        return route.fulfill({ status: 409, json: { error: UNFINISHED, reason: 'unfinished' } })
+      }
       if (options.shareBusy) {
         return route.fulfill({ status: 409, json: { error: BUSY, reason: 'in_progress' } })
       }
@@ -249,6 +267,65 @@ test('an Issue shared before shows the earlier post and offers no text', async (
   expect(calls.share).toHaveLength(0)
 })
 
+test('an Issue shared before is posted again only by a choice of its own', async ({ page }) => {
+  const calls = await mockApi(page, { preview: 'shared' })
+  await open(page)
+  await shareButton(page).click()
+
+  await panel(page).getByRole('button', { name: 'Post again…' }).click()
+
+  // The same review, and it says that this is another post.
+  await expect(textbox(page)).toHaveValue(PROPOSED)
+  await expect(panel(page).getByText('This will be another post.', { exact: false })).toBeVisible()
+  await expect(panel(page).getByRole('link', { name: 'earlier one' })).toHaveAttribute(
+    'href',
+    POST_URL
+  )
+  await expect(postButton(page)).toHaveCount(0)
+  expect(calls.share).toHaveLength(0)
+
+  await textbox(page).fill('It went on')
+  await panel(page).getByRole('button', { name: 'Post again', exact: true }).click()
+
+  await expect(panel(page).getByRole('status')).toHaveText(/^\s*Shared/)
+  await expect(panel(page).getByRole('button', { name: 'Post again…' })).toHaveCount(0)
+  expect(calls.share).toEqual([
+    {
+      path: '/api/issues/ev-1/share',
+      body: { platform: 'bluesky', repost_of: 'at://x', text: 'It went on' },
+    },
+  ])
+})
+
+test('a text refused because the Issue was shared meanwhile is kept for posting again', async ({
+  page,
+}) => {
+  await mockApi(page, { shareShared: true })
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill('My own words')
+  await postButton(page).click()
+  await expect(panel(page).getByText('Already shared')).toBeVisible()
+
+  await panel(page).getByRole('button', { name: 'Post again…' }).click()
+
+  await expect(textbox(page)).toHaveValue('My own words')
+})
+
+test('a cancelled second post is not carried into the next share', async ({ page }) => {
+  const calls = await mockApi(page, { preview: 'shared' })
+  await open(page)
+  await shareButton(page).click()
+  await panel(page).getByRole('button', { name: 'Post again…' }).click()
+  await panel(page).getByRole('button', { name: 'Cancel' }).click()
+
+  await shareButton(page).click()
+
+  await expect(panel(page).getByText('Already shared')).toBeVisible()
+  expect(calls.preview.at(-1)?.body).toEqual({ platform: 'bluesky' })
+  expect(calls.share).toHaveLength(0)
+})
+
 test('a post that went out but was not recorded is shown as shared, with the warning', async ({
   page,
 }) => {
@@ -302,14 +379,39 @@ test('a share that another one overtook keeps the text and says why', async ({ p
 })
 
 test('a share that did not finish is said before the reader posts', async ({ page }) => {
-  await mockApi(page, { preview: 'unfinished' })
+  const calls = await mockApi(page, { preview: 'unfinished' })
   await open(page)
 
   await shareButton(page).click()
 
   await expect(textbox(page)).toHaveValue(PROPOSED)
   await expect(panel(page).getByText(UNFINISHED)).toBeVisible()
-  await expect(postButton(page)).toBeEnabled()
+
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('status')).toHaveText(/^\s*Shared/)
+  expect(calls.share.map((call) => call.body)).toEqual([
+    { platform: 'bluesky', text: PROPOSED, after_unfinished: true },
+  ])
+})
+
+test('a reader who was not told of an unfinished share is told before it posts', async ({
+  page,
+}) => {
+  // As with a text from the conversation: there was no warning before Post.
+  const calls = await mockApi(page, { shareUnfinished: true })
+  await open(page)
+  await shareButton(page).click()
+  await textbox(page).fill('Mine')
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('alert')).toHaveText(UNFINISHED)
+  await expect(textbox(page)).toHaveValue('Mine')
+
+  await postButton(page).click()
+
+  await expect(panel(page).getByRole('status')).toHaveText(/^\s*Shared/)
+  expect(calls.share.map((call) => call.body.after_unfinished)).toEqual([undefined, true])
 })
 
 test('an error keeps the text for another try', async ({ page }) => {

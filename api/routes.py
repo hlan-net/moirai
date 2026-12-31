@@ -33,6 +33,8 @@ from .bluesky_ops import (
     SHARE_IN_PROGRESS,
     SHARE_IN_PROGRESS_MESSAGE,
     SHARE_MISSING,
+    SHARE_NOT_SHARED,
+    SHARE_NOT_SHARED_MESSAGE,
     SHARE_SHARED,
     SHARE_UNFINISHED,
     SHARE_UNFINISHED_MESSAGE,
@@ -1130,7 +1132,8 @@ def _issue_to_share(issue_id: str, model):
 
     An Issue that was already shared is refused with 409 and the URL of its
     post (#494), and one that another share is posting right now with 409
-    and no post (#506): nothing is proposed and nothing is posted.
+    and no post (#506): nothing is proposed and nothing is posted. With
+    ``repost_of``, the latest post, the reader wants another one (#494).
     """
     try:
         validated = model(**request_json_object())
@@ -1146,7 +1149,8 @@ def _issue_to_share(issue_id: str, model):
     if not issue:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
 
-    refusal = _share_refusal(issue_share_state(issue), issue, handle)
+    state = issue_share_state(issue, repost_of=validated.repost_of)
+    refusal = _share_refusal(state, issue, handle)
     if refusal:
         return None, None, None, refusal
     return validated, issue, (handle, app_password), None
@@ -1166,21 +1170,26 @@ def _share_refusal(state: str, issue: dict | None, handle: str):
             "url": bluesky_uri_to_url(posted, handle) or posted,
         }
         return jsonify(error), 409
+    if state == SHARE_NOT_SHARED:
+        error = {"error": SHARE_NOT_SHARED_MESSAGE, "reason": SHARE_NOT_SHARED}
+        return jsonify(error), 409
     if state == SHARE_IN_PROGRESS:
         error = {"error": SHARE_IN_PROGRESS_MESSAGE, "reason": SHARE_IN_PROGRESS}
         return jsonify(error), 409
     return None
 
 
-def _claim_refusal(claim: ShareClaim, handle: str):
+def _claim_refusal(claim: ShareClaim, handle: str, reviewed: bool):
     """The answer to a share that could not claim its Issue (#506), or None
-    when it did."""
+    when it did. A reader with a text (``reviewed``) is told what to check
+    before posting; a share that posts unseen, that a person is needed."""
     if claim.state == SHARE_CLAIMED:
         return None
     if claim.state == SHARE_MISSING:
         abort(404, description=ERROR_ISSUE_NOT_FOUND)
     if claim.state == SHARE_UNFINISHED:
-        error = {"error": SHARE_UNFINISHED_MESSAGE, "reason": SHARE_UNFINISHED}
+        message = SHARE_UNFINISHED_WARNING if reviewed else SHARE_UNFINISHED_MESSAGE
+        error = {"error": message, "reason": SHARE_UNFINISHED}
         return jsonify(error), 409
     refusal = _share_refusal(claim.state, claim.issue, handle)
     return refusal or (jsonify({"error": SHARE_CLAIM_FAILED_MESSAGE}), 503)
@@ -1204,7 +1213,7 @@ def share_issue_preview(issue_id: str):
     the Issue's title and description (#495): the reader decides. The model's
     text is not cut, so the reader sees all of it and shortens it to fit.
     """
-    _, issue, _, error = _issue_to_share(issue_id, ShareIssuePreviewRequest)
+    validated, issue, _, error = _issue_to_share(issue_id, ShareIssuePreviewRequest)
     if error:
         return error
 
@@ -1221,7 +1230,8 @@ def share_issue_preview(issue_id: str):
             "The model could not write the post. The text is the Issue's "
             "title and description."
         )
-    if issue_share_state(issue) == SHARE_UNFINISHED:
+    state = issue_share_state(issue, repost_of=validated.repost_of)
+    if state == SHARE_UNFINISHED:
         # The reader decides, having looked at the account (#506).
         body["unfinished"] = True
         warnings.append(SHARE_UNFINISHED_WARNING)
@@ -1244,15 +1254,21 @@ def share_issue(issue_id: str):
 
     One share of an Issue at a time (#506): the Issue is claimed before the
     model is asked, and a second share that overlaps is refused with 409. A
-    share that did not finish may have posted, so only a reviewed ``text``
-    shares the Issue after it; without ``text`` the answer is 409.
+    share that did not finish may have posted, so the answer after it is 409
+    until a reader who was told so sends ``text`` with ``after_unfinished``.
+
+    An Issue that was shared is posted again only with a reviewed ``text``
+    and ``repost_of``, the URI of its latest post (#494).
     """
     validated, issue, credentials, error = _issue_to_share(issue_id, ShareIssueRequest)
     if error:
         return error
 
-    claim = claim_issue_share(issue, reviewed=validated.text is not None)
-    refusal = _claim_refusal(claim, credentials[0])
+    claim = claim_issue_share(
+        issue, take_over=validated.after_unfinished, repost_of=validated.repost_of
+    )
+    reviewed = validated.text is not None
+    refusal = _claim_refusal(claim, credentials[0], reviewed)
     if refusal:
         return refusal
 
@@ -1266,7 +1282,7 @@ def share_issue(issue_id: str):
 
     # The model may have been slow: post only while the claim is ours.
     claim = renew_issue_share(claim)
-    refusal = _claim_refusal(claim, credentials[0])
+    refusal = _claim_refusal(claim, credentials[0], reviewed)
     if refusal:
         return refusal
 
