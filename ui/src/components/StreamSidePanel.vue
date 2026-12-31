@@ -44,6 +44,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: []
   open: [subject: SubjectRef]
+  // The issue was loaded: what it is called, for whatever names the column.
+  named: [id: string, title: string]
 }>()
 
 const authStore = useAuthStore()
@@ -101,6 +103,10 @@ watch(
   () => void loadIssue(),
   { immediate: true }
 )
+
+watch(issue, (loaded) => {
+  if (loaded?.title) emit('named', loaded._id, loaded.title)
+})
 
 const issueKind = computed(() => (issue.value?.kind === 'event' ? 'Event' : 'Trend'))
 

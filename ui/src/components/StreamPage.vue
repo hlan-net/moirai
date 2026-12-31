@@ -430,7 +430,8 @@ const frontSubjectKey = computed(() => {
   return keys.length ? keys[keys.length - 1] : null
 })
 // What a column is about, for the row that names the open columns: an
-// article's title, or the name the stream gives an event or a trend.
+// article's title; for an event or a trend the title its column loaded, and
+// until then the name the stream gives it, if the stream has it.
 const issueNames = computed(() => {
   const names = new Map<string, string>()
   for (const article of articlesByLink.value.values()) {
@@ -440,15 +441,30 @@ const issueNames = computed(() => {
   }
   return names
 })
+const loadedIssueTitles = ref(new Map<string, string>())
+const onIssueNamed = (id: string, title: string) => {
+  if (loadedIssueTitles.value.get(id) === title) return
+  loadedIssueTitles.value = new Map(loadedIssueTitles.value).set(id, title)
+}
 const subjectName = (subject: SubjectRef) =>
   subject.type === 'article'
     ? articleOf(subject)?.title || 'Article'
-    : issueNames.value.get(subject.id) || 'Event or trend'
+    : loadedIssueTitles.value.get(subject.id) ||
+      issueNames.value.get(subject.id) ||
+      'Event or trend'
 
 const sidePanels = new Map<string, { reveal: () => void }>()
 const setSidePanel = (key: string, panel: unknown) => {
   if (panel) sidePanels.set(key, panel as { reveal: () => void })
   else sidePanels.delete(key)
+}
+// Putting the columns aside hides the control that did it: the focus goes to
+// the button that brings them back, which is then what is on the screen.
+const sidesReturn = ref<HTMLButtonElement | null>(null)
+const putColumnsAside = async () => {
+  columnsAside.value = true
+  await nextTick()
+  sidesReturn.value?.focus()
 }
 const bringToFront = async (key: string) => {
   frontKey.value = key
@@ -513,13 +529,14 @@ watch(
   }
 )
 
-// Escape closes one column: the one the focus is in, else the one in front.
+// Escape closes the column the focus is in. Elsewhere on the page it closes
+// none: a conversation goes only when the reader means it to.
 const onEscape = (event: KeyboardEvent) => {
   // The menu handles its own Escape first.
   if (event.defaultPrevented || shownSubjects.value.length === 0) return
   const column =
     event.target instanceof Element ? event.target.closest<HTMLElement>('[data-subject]') : null
-  const key = column?.dataset.subject ?? frontSubjectKey.value
+  const key = column?.dataset.subject
   const shown = shownSubjects.value.find((one) => one.key === key)
   if (!shown) return
   event.preventDefault()
@@ -1260,7 +1277,7 @@ const toggleTheme = () => {
       <!-- Only where a column covers the stream: back to the stream without
            closing anything, and the open columns by name. -->
       <nav class="sides-bar" aria-label="Open conversations">
-        <button type="button" class="sides-stream" @click="columnsAside = true">‹ Stream</button>
+        <button type="button" class="sides-stream" @click="putColumnsAside">‹ Stream</button>
         <div v-if="shownSubjects.length > 1" class="sides-tabs">
           <button
             v-for="shown in shownSubjects"
@@ -1287,10 +1304,12 @@ const toggleTheme = () => {
         :articles-by-link="articlesByLink"
         @close="closeSubject(shown.subject)"
         @open="openSubjectRef"
+        @named="onIssueNamed"
       />
     </div>
     <button
       v-if="showSidePanel && columnsAside"
+      ref="sidesReturn"
       type="button"
       class="sides-return"
       @click="frontSubjectKey && bringToFront(frontSubjectKey)"

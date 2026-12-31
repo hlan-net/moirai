@@ -710,7 +710,8 @@ test('on a narrow screen one column covers the stream, and the others are a tap 
   // Back to the stream without closing the conversation, to open another.
   await bar.getByRole('button', { name: 'Stream' }).click()
   await expect(panel(page)).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '1 conversation open' })).toBeVisible()
+  // The focus is on what leads back, not on the hidden button.
+  await expect(page.getByRole('button', { name: '1 conversation open' })).toBeFocused()
   await discuss(page, 'Opera Premiere').click()
 
   await expect(column(page, 'Opera Premiere')).toBeVisible()
@@ -744,9 +745,13 @@ test('the subject is read from the URL, and Back and Escape close a column', asy
   await expect(panel(page).getByRole('heading', { name: 'Derby aftermath' })).toBeVisible()
   expect(calls.api.some((c) => c === 'GET /api/issues/ev-1?expand=issues')).toBe(true)
 
-  // Escape closes the column the focus is in, and only that one.
+  // Escape closes the column the focus is in, and only that one; with the
+  // focus on the stream it closes none.
   await discuss(page, 'Opera Premiere').click()
   await expect(closeIn(page, 'Opera Premiere')).toBeFocused()
+  await page.getByLabel('Search articles').focus()
+  await page.keyboard.press('Escape')
+  await expect(panel(page)).toHaveCount(2)
   await closeIn(page, 'Derby aftermath').focus()
   await page.keyboard.press('Escape')
   await expect(panel(page)).toHaveCount(1)
@@ -994,4 +999,29 @@ test('an event names the trends that hold it, and opens them', async ({ page }) 
   await parents.getByRole('button', { name: 'Storms of the autumn' }).click()
   await expect(panel(page).getByRole('heading', { name: 'Storms of the autumn' })).toBeVisible()
   await expect(panel(page).getByTestId('trend-timeline')).toBeVisible()
+})
+
+test('on a narrow screen a column opened by its address is named once it has loaded', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 412, height: 800 })
+  await mockApi(page)
+  // Neither is named by an article of the stream.
+  await page.goto('/#/stream?open=issue:ev-odd&open=issue:tr-auto')
+
+  const bar = page.getByRole('navigation', { name: 'Open conversations' })
+  await expect(bar.getByRole('button', { name: 'Odd members' })).toBeVisible()
+  await expect(bar.getByRole('button', { name: 'Event or trend' })).toHaveCount(0)
+})
+
+test('an address that names more subjects than the limit opens the last of them', async ({
+  page,
+}) => {
+  const calls = await mockApi(page)
+  const many = Array.from({ length: 40 }, (_, index) => `open=issue:none-${index}`).join('&')
+  await page.goto(`/#/stream?${many}`)
+
+  await expect(panel(page)).toHaveCount(12)
+  await expect(page.locator('[data-subject="issue:none-39"]')).toBeVisible()
+  expect(calls.api.filter((c) => c.startsWith('GET /api/issues/'))).toHaveLength(12)
 })
